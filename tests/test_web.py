@@ -1039,6 +1039,35 @@ class TestWebAdmin(unittest.TestCase):
         self.assertNotIn(b'name="enabled"', response.data)
         self.assertNotIn(b'name="merchant_id"', response.data)
 
+    def test_stars_rate_can_be_updated_from_web_and_is_shared(self):
+        page = self.client.get("/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'name="stars_per_1000_toman"', page.data)
+        response = self.client.post("/payments/stars", data={
+            "_csrf": self.csrf, "stars_per_1000_toman": "25"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='stars_per_1000_toman'"
+            ).fetchone()[0]
+        self.assertEqual(value, "25")
+        refreshed = self.client.get("/payments")
+        self.assertIn(b'value="25"', refreshed.data)
+
+    def test_stars_rate_rejects_out_of_range_and_non_integer_values(self):
+        self.client.get("/payments")
+        for value in ("0", "1001", "-1", "1.5", "abc", ""):
+            response = self.client.post("/payments/stars", data={
+                "_csrf": self.csrf, "stars_per_1000_toman": value
+            })
+            self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='stars_per_1000_toman'"
+            ).fetchone()
+        self.assertIsNone(value)
+
     def test_legacy_gateway_endpoint_cannot_enable_unimplemented_provider(self):
         response = self.client.post("/payments/gateway/zarinpal", data={
             "_csrf": self.csrf, "enabled": "1", "merchant_id": "merchant-test"
