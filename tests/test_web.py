@@ -161,7 +161,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b"#6", response.data)
         self.assertIn(b'value="5"', response.data)
         self.assertIn(b'disabled', response.data)
-        self.assertIn(b'تمام Inboundهای دریافت‌شده', response.data)
+        self.assertIn("تمام Inboundهای دریافت‌شده".encode(), response.data)
         self.assertIn(b"plan-inbound", response.data)
 
 
