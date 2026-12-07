@@ -177,13 +177,19 @@ def checkout_start(raw_token):
             if not row or row["status"]!="pending" or row["order_status"]!="awaiting_receipt": abort(404)
             cfg=get_provider_config(c,row["provider"])
             if not cfg or not cfg["enabled"]: raise ValueError("این درگاه در حال حاضر فعال نیست.")
-            base=_public_base()
-            callback=base+"/payments/callback/"+row["provider"]
-            gateway_token,pay_url=create_gateway_payment(row["provider"],cfg["secret"],cfg["sandbox"],
-              row["amount_toman"],callback,int(row["order_id"]),f"AMIN SALES order {row['order_id']}")
-            c.execute("UPDATE gateway_payments SET gateway_token=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",
-              (gateway_token,int(row["id"])))
-            c.commit()
+            if row["gateway_token"]:
+                if row["provider"]=="zarinpal":
+                    pay_base="https://sandbox.zarinpal.com" if cfg["sandbox"] else "https://www.zarinpal.com"
+                    pay_url=pay_base+"/pg/StartPay/"+row["gateway_token"]
+                else:
+                    pay_url="https://gateway.zibal.ir/start/"+row["gateway_token"]
+            else:
+                callback=_public_base()+"/payments/callback/"+row["provider"]
+                gateway_token,pay_url=create_gateway_payment(row["provider"],cfg["secret"],cfg["sandbox"],
+                  row["amount_toman"],callback,int(row["order_id"]),f"AMIN SALES order {row['order_id']}")
+                c.execute("UPDATE gateway_payments SET gateway_token=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",
+                  (gateway_token,int(row["id"])))
+                c.commit()
         return redirect(pay_url,code=303)
     except Exception as exc:
         app.logger.exception("gateway payment request failed")
