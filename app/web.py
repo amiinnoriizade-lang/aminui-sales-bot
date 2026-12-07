@@ -678,6 +678,7 @@ def account_action(account_id,action):
 
 # Register additional admin pages after the core Flask app and routes exist.
 from . import web_extra  # noqa: E402,F401
+from . import web_payments  # noqa: E402,F401
 
 from . import host_monitor  # noqa: E402,F401
 from . import web_representatives  # noqa: E402,F401
