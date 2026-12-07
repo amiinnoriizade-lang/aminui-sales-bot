@@ -1,6 +1,7 @@
 """Web checkout and verified callbacks for bank payment providers."""
 import hashlib
 import os
+import re
 import sqlite3
 from contextlib import closing
 from html import escape
