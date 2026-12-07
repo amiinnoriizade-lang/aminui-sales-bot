@@ -13,6 +13,7 @@ from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
 from .protocols import SUPPORTED_PROTOCOLS
+from .renewals import run_renewal_reminder_cycle
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
@@ -935,10 +936,43 @@ async def main():
   await m.answer(f'ارسال شد: {sent}')
  @dp.message(Command('cancel'))
  async def cancel(m:Message,state): await state.clear(); await m.answer('لغو شد.')
+ async def renewal_reminder_worker():
+  while True:
+   try:
+    enabled=await get_setting(cfg.database_path,'renewal_reminders_enabled','1')
+    if enabled!='0':
+     raw_days=await get_setting(cfg.database_path,'renewal_reminder_days','3,1')
+     days=[]
+     for value in raw_days.split(','):
+      value=value.strip()
+      if value.isdigit() and 1<=int(value)<=30:
+       days.append(int(value))
+     async def send_reminder(uid,text,account_id):
+      await bot.send_message(
+       uid,text,
+       reply_markup=kb([[('🔄 تمدید همین سرویس',f'renew:{account_id}')]])
+      )
+     result=await run_renewal_reminder_cycle(
+      cfg.database_path,send_reminder,days=days or (3,1)
+     )
+     if result['sent'] or result['failed']:
+      logging.info('renewal reminders: %s',result)
+   except asyncio.CancelledError:
+    raise
+   except Exception:
+    logging.exception('renewal reminder cycle failed')
+   await asyncio.sleep(6*60*60)
+
+ reminder_task=asyncio.create_task(renewal_reminder_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
   await dp.start_polling(bot)
  finally:
+  reminder_task.cancel()
+  try:
+   await reminder_task
+  except asyncio.CancelledError:
+   pass
   await panel.close()
   await bot.session.close()
 if __name__=='__main__': asyncio.run(main())
