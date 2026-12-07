@@ -266,6 +266,8 @@ class TestWebAdmin(unittest.TestCase):
     def test_manual_payment_settings_are_saved(self):
         import app.web as web
         self.assertEqual(str(web.dbpath()), self.db_path)
+        manual_rule = next(rule for rule in self.app.url_map.iter_rules() if str(rule) == "/payments/manual")
+        self.assertEqual(self.app.view_functions[manual_rule.endpoint].__module__, "app.web_payments")
         response = self.client.post("/payments/manual", data={
             "_csrf": self.csrf, "card_number": "1234",
             "cardholder_name": "Test Owner",
