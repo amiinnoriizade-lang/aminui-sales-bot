@@ -173,6 +173,48 @@ def payment_crypto_save():
     flash("تنظیمات رمزارز ذخیره شد؛ تأیید خودکار تراکنش هنوز پیاده‌سازی نشده است.")
     return redirect("/payments")
 
+
+@bp.get("/services")
+@auth
+def dynamic_service_admin():
+    with closing(db()) as c:
+        rows=c.execute("SELECT * FROM dynamic_services ORDER BY protocol,months").fetchall()
+    body='<section class="grid">'
+    for r in rows:
+        code=escape(str(r["code"]),quote=True)
+        body+=(f'<article class="glass panel"><div style="display:flex;justify-content:space-between"><b>{escape(r["protocol"].upper())}</b><span class="pill">{"فعال" if r["enabled"] else "غیرفعال"}</span></div>'
+          f'<p class="muted">Inbound #{r["inbound_id"]} · {r["months"]} ماه · {escape(r["transport"].upper())}</p>'
+          f'<form method="post" action="/services/{code}" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))"><input type="hidden" name="_csrf" value="{token()}">'
+          f'<div><label>قیمت هر گیگ در ماه (تومان)</label><input class="field" type="number" name="rate" min="1" max="10000000" value="{r["rate"]}" required></div>'
+          f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="{r["months"]}" required></div>'
+          f'<div><label>حداقل حجم</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="{r["min_gb"]}" required></div>'
+          f'<div><label>حداکثر حجم</label><input class="field" type="number" name="max_gb" min="1" max="1000" value="{r["max_gb"]}" required></div>'
+          f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
+          f'<div><button class="btn">ذخیره سرویس</button></div></form></article>')
+    if not rows: body+='<div class="empty">سرویس حجمی تعریف نشده است.</div>'
+    return page("مدیریت سرویس‌های حجمی",body+'</section>')
+
+@bp.post("/services/<code>")
+@auth
+def dynamic_service_update(code):
+    check()
+    try:
+        rate=int(request.form["rate"]); months=int(request.form["months"])
+        minimum=int(request.form["min_gb"]); maximum=int(request.form["max_gb"])
+        enabled=int(request.form["enabled"])
+        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=maximum<=1000 and enabled in (0,1)):
+            raise ValueError()
+        with closing(db()) as c:
+            cur=c.execute("UPDATE dynamic_services SET rate=?,months=?,min_gb=?,max_gb=?,enabled=? WHERE code=?",
+                          (rate,months,minimum,maximum,enabled,code))
+            c.commit()
+        if not cur.rowcount: abort(404)
+        _audit("service.update",f"dynamic service {code} updated")
+        flash("سرویس حجمی ذخیره شد.")
+    except (ValueError,KeyError):
+        flash("مقادیر سرویس نامعتبر است.")
+    return redirect("/services")
+
 @bp.get("/reports")
 @auth
 def reports():
