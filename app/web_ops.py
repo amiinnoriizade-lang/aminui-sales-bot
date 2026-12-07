@@ -129,6 +129,14 @@ async def _approve_order_async(order_id):
 async def _reject_order_async(order_id):
     cfg = load_config()
     async with connect(cfg.database_path) as db:
+        star_payment = await (await db.execute(
+            "SELECT status FROM telegram_star_payments WHERE order_id=?", (int(order_id),)
+        )).fetchone()
+        if star_payment and star_payment["status"] == "paid":
+            raise ValueError(
+                "این سفارش با Telegram Stars پرداخت شده است؛ رد عادی مجاز نیست. "
+                "برای استرداد امن، از منوی سفارش‌های ربات و گزینه استرداد Stars استفاده کنید."
+            )
         cur = await db.execute(
             "UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP "
             "WHERE id=? AND status='review'", (order_id,))
