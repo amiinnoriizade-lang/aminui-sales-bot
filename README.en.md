@@ -151,3 +151,15 @@ The updater backs up source, `.env`, and the default SQLite database; installs d
 ## Additional security notes
 
 Back up `.env` and SQLite together. Keep `APP_ENCRYPTION_KEY`. TLS verification is mandatory. Never publish secrets or databases to GitHub. Run only one polling instance per Telegram bot token.
+
+## Sales web admin
+
+After installing the bot, run `sudo bash install-web.sh`. The web admin uses the same SQLite database and provides dashboard, orders, customers, accounts, fixed plans, and volume-service management.
+
+**Live inbound inventory:** The Plans and Volume Services pages fetch the current inbound list directly from the configured VPN-UI API. Every inbound returned by the panel is displayed with its real ID, protocol, port, remark, and enabled/disabled state. The list is refreshed on each page load; no fake or hard-coded inbound entries are added. If the panel API cannot be reached, the page reports the error instead of showing a fabricated list.
+
+**Provisioning boundary:** Seeing an inbound does not mean account creation is supported for it. The current sales engine provisions and renews VLESS, L2TP, and OpenVPN accounts only. Other real inbounds remain visible for inventory but are not selectable for sales until their provisioning and delivery flows are implemented and tested.
+
+**Volume services:** Administrators can create, edit, and deactivate volume services, select a live enabled inbound of the same supported protocol, and configure price per GB per month, duration, minimum/maximum volume, and OpenVPN TCP/UDP transport. Deactivation preserves the service record for order history. The selected inbound is revalidated against the live panel API on save.
+
+The web service listens only on `127.0.0.1:8091`; expose it through an HTTPS reverse proxy. See `install-web.sh` and `deploy/nginx-sales.conf.example` for setup. Do not expose port 8091 directly to the internet.
