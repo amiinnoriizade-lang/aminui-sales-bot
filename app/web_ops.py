@@ -57,8 +57,8 @@ async def _approve_order_async(order_id):
                 expiry = await renew_panel_account(
                     panel, existing, order["months"], order["volume_gb"])
                 if existing["protocol"] == "openvpn":
-                    connection = (f"OpenVPN {existing['transport'].upper()}\\n"
-                                  f"نام کاربری: {existing['username']}\\n"
+                    connection = (f"OpenVPN {existing['transport'].upper()}\n"
+                                  f"نام کاربری: {existing['username']}\n"
                                   f"رمز عبور: {box.dec(existing['credential_enc'])}")
                 else:
                     connection = render_connection(
@@ -84,8 +84,8 @@ async def _approve_order_async(order_id):
                     order["username"], order["telegram_id"], order["volume_gb"],
                     order["months"], transport=order["transport"], inbound_obj=inbound)
                 if order["protocol"] == "openvpn":
-                    connection = (f"OpenVPN {order['transport'].upper()}\\n"
-                                  f"نام کاربری: {order['username']}\\n"
+                    connection = (f"OpenVPN {order['transport'].upper()}\n"
+                                  f"نام کاربری: {order['username']}\n"
                                   f"رمز عبور: {made['credential']}")
                 else:
                     connection = render_connection(
@@ -115,13 +115,13 @@ async def _approve_order_async(order_id):
                 await bot.send_document(
                     order["telegram_id"],
                     BufferedInputFile(profile, filename=f"{username}-{transport}.ovpn"),
-                    caption=(f"پرداخت سفارش #{order_id} تأیید شد.\\n"
-                             f"نام کاربری: <code>{username}</code>\\n"
+                    caption=(f"پرداخت سفارش #{order_id} تأیید شد.\n"
+                             f"نام کاربری: <code>{username}</code>\n"
                              f"رمز عبور: <code>{credential}</code>"))
             else:
                 await bot.send_message(
                     order["telegram_id"],
-                    f"پرداخت سفارش #{order_id} تأیید شد.\\n{connection}",
+                    f"پرداخت سفارش #{order_id} تأیید شد.\n{connection}",
                     disable_web_page_preview=True)
         except Exception:
             logging.exception("VPN account saved but Telegram delivery failed: %s", order_id)
