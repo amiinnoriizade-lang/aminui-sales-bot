@@ -1102,12 +1102,12 @@ def support_inbox():
         macros=c.execute("SELECT id,name FROM support_macros ORDER BY name").fetchall()
         if status=="all":
             rows=c.execute("""SELECT *,CASE WHEN sla_due_at IS NOT NULL AND sla_due_at<datetime('now')
-                AND status!='closed' THEN 1 ELSE 0 END sla_overdue
+                AND first_response_at IS NULL AND status!='closed' THEN 1 ELSE 0 END sla_overdue
                 FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
                 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300""").fetchall()
         else:
             rows=c.execute("""SELECT *,CASE WHEN sla_due_at IS NOT NULL AND sla_due_at<datetime('now')
-                AND status!='closed' THEN 1 ELSE 0 END sla_overdue
+                AND first_response_at IS NULL AND status!='closed' THEN 1 ELSE 0 END sla_overdue
                 FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0
                 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300""",(status,)).fetchall()
         ids=[int(row["id"]) for row in rows]
