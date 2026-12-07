@@ -87,6 +87,14 @@ class VPNUIClient:
    raise VPNUIError('فایل دریافتی از پنل، پروفایل OpenVPN معتبر یا دارای auth-user-pass نیست.')
   if 'json' in content_type: raise VPNUIError('پنل به‌جای فایل .ovpn پاسخ JSON برگرداند.')
   return body
+ async def get_generated_configs(self,inbound_id,kind,email):
+  allowed={'wgc','awg','gre','ssh'}
+  if kind not in allowed: raise VPNUIError('نوع تنظیمات درخواستی معتبر نیست.')
+  d=await self.request('GET',f'/panel/api/inbounds/{int(inbound_id)}/{kind}-configs',params={'email':str(email)})
+  obj=d.get('obj') if isinstance(d,dict) else None
+  if not isinstance(obj,list): raise VPNUIError(f'ساختار تنظیمات {kind} از پنل نامعتبر است.')
+  return obj
+
  async def get_client_traffic(self,identity):
   from urllib.parse import quote
   d=await self.request('GET',f'/panel/api/inbounds/getClientTrafficsById/{quote(str(identity),safe="")}')
