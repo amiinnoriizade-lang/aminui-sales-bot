@@ -141,3 +141,9 @@ sudo bash update.sh
 ## 安全
 
 请在安全位置同时备份 `.env` 和 SQLite 数据库，并妥善保存 `APP_ENCRYPTION_KEY`。必须验证 TLS 证书。不要将密钥或数据库上传到 GitHub。每个 Telegram Bot Token 只运行一个 polling 实例。
+
+## 销售管理网页面板
+
+安装机器人后运行 `sudo bash install-web.sh`。套餐和流量服务页面会在每次加载时直接通过 VPN-UI API 获取 Inbound 列表，并显示面板实际返回的全部项目，包括 ID、真实协议、端口和启用状态；不会添加虚构条目。若 API 不可用，页面会显示错误，而不是使用假列表。
+
+显示 Inbound 不代表支持为其创建账号。当前销售引擎仅支持创建和续期 VLESS、L2TP、OpenVPN 账号。其他真实 Inbound 仅供查看，必须等对应 provisioning 流程实现并测试后才能销售。网页面板支持新增、编辑和停用流量服务，选择受支持协议的启用 Inbound，并设置每 GB 每月价格、期限、流量范围以及 OpenVPN TCP/UDP。停用会保留服务记录以维护订单历史。
