@@ -7,6 +7,11 @@ from html import escape
 from flask import abort, flash, redirect, request, session
 
 from .web import app, auth, check, db, page, token, run_receipt_download, fetch_live_inbounds
+from .representative_finance import (
+    ensure_finance_schema, wallet_balance, available_balance, adjust_wallet,
+    request_settlement, process_settlement,
+)
+
 from .resellers import (
     authenticate_representative, create_representative, ensure_schema,
     hash_password, verify_password,
@@ -55,7 +60,7 @@ def _rep_page(title, body):
         '<nav style="display:flex;gap:12px;flex-wrap:wrap;margin:15px 0">'
         '<a href="/rep">داشبورد</a><a href="/rep/orders">سفارش‌های من</a>'
         '<a href="/rep/customers">مشتریان من</a><a href="/rep/accounts">اشتراک‌های من</a>'
-        '<a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
+        '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
     return page(title, nav + body, nav=False)
 
@@ -190,15 +195,19 @@ def representative_dashboard():
         profit = conn.execute(
             "SELECT COALESCE(SUM(profit),0) FROM representative_ledger WHERE representative_id=? AND status='paid'", (rid,)
         ).fetchone()[0]
+        ensure_finance_schema(conn)
         rep_finance = conn.execute(
-            "SELECT wallet_balance,credit_limit FROM representatives WHERE id=?", (rid,)
+            "SELECT credit_limit FROM representatives WHERE id=?", (rid,)
         ).fetchone()
+        rep_wallet = wallet_balance(conn, rid)
+        rep_available = available_balance(conn, rid)
     body = '<section class="grid">' + "".join(
         f'<article class="glass stat"><small>{label}</small><strong>{value}</strong></article>'
         for label, value in (("مشتریان من", customers), ("سفارش‌ها", orders),
                              ("اشتراک‌های فعال", active), ("فروش قطعی (تومان)", f"{revenue:,}"),
                              ("سود فروش (تومان)", f"{profit:,}"),
-                             ("کیف پول (تومان)", f"{rep_finance['wallet_balance']:,}"),
+                             ("کیف پول (تومان)", f"{rep_wallet:,}"),
+                             ("قابل تسویه (تومان)", f"{rep_available:,}"),
                              ("اعتبار مجاز (تومان)", f"{rep_finance['credit_limit']:,}"))
     ) + "</section>"
     body += '<section class="glass panel"><p>فروش از طریق ربات مرکزی با لینک اختصاصی شما ثبت می‌شود. مشتریان و سفارش‌های این بخش فقط متعلق به حساب نمایندگی شما هستند.</p></section>'
@@ -426,7 +435,7 @@ def representative_settings(rep_id):
         ("سقف فروش روزانه (تعداد)", "daily_sales_limit", row["daily_sales_limit"]),
         ("سقف فروش ماهانه (تعداد)", "monthly_sales_limit", row["monthly_sales_limit"]),
         ("اعتبار مجاز (تومان)", "credit_limit", row["credit_limit"]),
-        ("موجودی کیف پول (تومان)", "wallet_balance", row["wallet_balance"]),
+        ("درصد کمیسیون نماینده (۰ تا ۵۰)", "commission_percent", row["commission_percent"]),
     ]
     body = '<section class="glass panel"><form method="post" class="form-grid">'
     body += f'<input type="hidden" name="_csrf" value="{token()}">'
@@ -447,6 +456,8 @@ def representative_settings(rep_id):
         ("sales", "ثبت فروش"), ("orders.view", "مشاهده سفارش‌ها"),
         ("customers.view", "مشاهده مشتریان"), ("accounts.view", "مشاهده اشتراک‌ها"),
         ("accounts.manage", "مدیریت اشتراک‌های خود"),
+        ("finance.view", "مشاهده گردش مالی و کیف پول"),
+        ("finance.request", "درخواست تسویه کیف پول"),
     ):
         body += f'<label style="display:inline-flex;gap:8px;margin:8px 18px 8px 0"><input type="checkbox" name="perm_{key}" value="1" {checked(key)}>{label}</label>'
     body += '</div><div><button class="btn">ذخیره محدودیت‌ها و دسترسی‌ها</button></div></form></section>'
@@ -489,12 +500,16 @@ def representative_settings_save(rep_id):
                     + ", ".join(str(x) for x in missing_ids)
                 )
         permissions = {key: request.form.get("perm_" + key) == "1" for key in (
-            "sales", "orders.view", "customers.view", "accounts.view", "accounts.manage"
+            "sales", "orders.view", "customers.view", "accounts.view", "accounts.manage",
+            "finance.view", "finance.request"
         )}
         markup = float(request.form.get("markup_percent", "0") or 0)
         discount = float(request.form.get("discount_percent", "0") or 0)
+        commission = float(request.form.get("commission_percent", "0") or 0)
         if not 0 <= markup <= 500 or not 0 <= discount <= 100:
             raise ValueError("درصد افزایش یا تخفیف نامعتبر است.")
+        if not 0 <= commission <= 50:
+            raise ValueError("درصد کمیسیون باید بین صفر تا ۵۰ باشد.")
         price_rules_json = json.dumps(
             {"markup_percent": markup, "discount_percent": discount}
         )
@@ -507,16 +522,16 @@ def representative_settings_save(rep_id):
             optional_int("max_active_accounts", 10**9),
             optional_int("daily_sales_limit", 10**9),
             optional_int("monthly_sales_limit", 10**9),
-            optional_int("wallet_balance"),
             optional_int("credit_limit"),
+            float(request.form.get("commission_percent", "0") or 0),
             rep_id,
         )
         with closing(db()) as conn:
             cur = conn.execute(
                 """UPDATE representatives SET permissions_json=?,price_rules_json=?,allowed_protocols_json=?,
                 allowed_inbounds_json=?,max_customers=?,max_active_accounts=?,daily_sales_limit=?,
-                monthly_sales_limit=?,wallet_balance=COALESCE(?,wallet_balance),
-                credit_limit=COALESCE(?,credit_limit),updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                monthly_sales_limit=?,credit_limit=COALESCE(?,credit_limit),
+                commission_percent=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                 values,
             )
             conn.commit()
@@ -526,6 +541,172 @@ def representative_settings_save(rep_id):
     except (ValueError, TypeError) as exc:
         flash(str(exc)[:250] or "مقادیر نامعتبر است.")
     return redirect(f"/representatives/{rep_id}/settings")
+
+
+
+
+@app.get("/representatives/<int:rep_id>/finance")
+@auth
+def representative_finance_admin(rep_id):
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        ensure_finance_schema(conn)
+        rep = conn.execute(
+            "SELECT id,display_name,commission_percent FROM representatives WHERE id=?",
+            (rep_id,),
+        ).fetchone()
+        if not rep:
+            abort(404)
+        balance = wallet_balance(conn, rep_id)
+        available = available_balance(conn, rep_id)
+        ledger = conn.execute(
+            "SELECT * FROM representative_finance_ledger WHERE representative_id=? ORDER BY id DESC LIMIT 200",
+            (rep_id,),
+        ).fetchall()
+        requests = conn.execute(
+            "SELECT * FROM representative_settlements WHERE representative_id=? ORDER BY id DESC LIMIT 100",
+            (rep_id,),
+        ).fetchall()
+    body = (
+        f'<section class="grid"><article class="glass stat"><small>موجودی کیف پول</small><strong>{balance:,} تومان</strong></article>'
+        f'<article class="glass stat"><small>قابل تسویه</small><strong>{available:,} تومان</strong></article>'
+        f'<article class="glass stat"><small>کمیسیون</small><strong>{float(rep["commission_percent"] or 0):g}%</strong></article></section>'
+        '<section class="glass panel"><h3>ثبت افزایش یا کاهش موجودی</h3>'
+        f'<form method="post" action="/representatives/{rep_id}/finance/adjust" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>مبلغ (مثبت برای افزایش، منفی برای کاهش)</label><input class="field" type="number" name="amount" required></div>'
+        '<div><label>شرح تراکنش</label><input class="field" name="description" maxlength="300" required></div>'
+        '<div><button class="btn">ثبت تراکنش</button></div></form></section>'
+        '<section class="glass panel"><h3>درخواست‌های تسویه</h3><table><tr><th>#</th><th>مبلغ</th><th>وضعیت</th><th>یادداشت نماینده</th><th>عملیات</th></tr>'
+    )
+    for item in requests:
+        action = "—"
+        if item["status"] == "pending":
+            action = (
+                f'<form method="post" action="/representative-settlements/{item["id"]}/approve" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و تسویه</button></form> '
+                f'<form method="post" action="/representative-settlements/{item["id"]}/reject" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">رد</button></form>'
+            )
+        body += (
+            f'<tr><td>{item["id"]}</td><td>{item["amount"]:,}</td>'
+            f'<td>{escape(item["status"])}</td><td>{escape(item["note"])}</td><td>{action}</td></tr>'
+        )
+    body += '</table></section><section class="glass panel"><h3>گردش مالی</h3><table><tr><th>زمان</th><th>نوع</th><th>مبلغ</th><th>شرح</th></tr>'
+    for item in ledger:
+        body += (
+            f'<tr><td>{escape(item["created_at"])}</td><td>{escape(item["entry_type"])}</td>'
+            f'<td>{item["amount"]:,}</td><td>{escape(item["description"])}</td></tr>'
+        )
+    body += '</table></section>'
+    return page("کیف پول نماینده · " + escape(rep["display_name"]), body)
+
+
+@app.post("/representatives/<int:rep_id>/finance/adjust")
+@auth
+def representative_finance_adjust(rep_id):
+    check()
+    try:
+        amount = int(request.form.get("amount", "0"))
+        description = request.form.get("description", "")
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            adjust_wallet(conn, rep_id, amount, description, str(session.get("user", "admin")))
+            conn.execute(
+                """INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,
+                entity_type,entity_id,detail) VALUES(?, 'admin', ?, 'wallet.adjust',
+                'representative', ?, ?)""",
+                (rep_id, str(session.get("user", "admin")), str(rep_id), description[:300]),
+            )
+            conn.commit()
+        flash("تراکنش کیف پول ثبت شد.")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc)[:250])
+    return redirect(f"/representatives/{rep_id}/finance")
+
+
+@app.post("/representative-settlements/<int:settlement_id>/<action>")
+@auth
+def representative_settlement_process(settlement_id, action):
+    check()
+    if action not in ("approve", "reject"):
+        abort(404)
+    try:
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            process_settlement(
+                conn, settlement_id, action == "approve",
+                str(session.get("user", "admin")),
+                request.form.get("admin_note", ""),
+            )
+        flash("درخواست تسویه بررسی شد.")
+    except ValueError as exc:
+        flash(str(exc)[:250])
+    return redirect(request.referrer or "/representatives")
+
+
+@app.get("/rep/finance")
+@rep_auth
+def representative_finance_page():
+    if not _can("finance.view"):
+        abort(403)
+    rid = _rep_id()
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        balance = wallet_balance(conn, rid)
+        available = available_balance(conn, rid)
+        ledger = conn.execute(
+            "SELECT * FROM representative_finance_ledger WHERE representative_id=? ORDER BY id DESC LIMIT 100",
+            (rid,),
+        ).fetchall()
+        requests = conn.execute(
+            "SELECT * FROM representative_settlements WHERE representative_id=? ORDER BY id DESC LIMIT 50",
+            (rid,),
+        ).fetchall()
+    body = (
+        f'<section class="grid"><article class="glass stat"><small>موجودی کیف پول</small><strong>{balance:,} تومان</strong></article>'
+        f'<article class="glass stat"><small>قابل تسویه</small><strong>{available:,} تومان</strong></article></section>'
+    )
+    if _can("finance.request"):
+        body += (
+            '<section class="glass panel"><h3>درخواست تسویه</h3>'
+            '<form method="post" action="/rep/finance/request" class="form-grid">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            '<div><label>مبلغ به تومان</label><input class="field" type="number" name="amount" min="1" required></div>'
+            '<div><label>یادداشت (اختیاری)</label><input class="field" name="note" maxlength="500"></div>'
+            '<div><button class="btn">ارسال درخواست تسویه</button></div></form></section>'
+        )
+    body += '<section class="glass panel"><h3>درخواست‌های تسویه من</h3><table><tr><th>#</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
+    for item in requests:
+        body += (
+            f'<tr><td>{item["id"]}</td><td>{item["amount"]:,}</td>'
+            f'<td>{escape(item["status"])}</td><td>{escape(item["created_at"])}</td></tr>'
+        )
+    body += '</table></section><section class="glass panel"><h3>گردش کیف پول</h3><table><tr><th>زمان</th><th>نوع</th><th>مبلغ</th><th>شرح</th></tr>'
+    for item in ledger:
+        body += (
+            f'<tr><td>{escape(item["created_at"])}</td><td>{escape(item["entry_type"])}</td>'
+            f'<td>{item["amount"]:,}</td><td>{escape(item["description"])}</td></tr>'
+        )
+    body += '</table></section>'
+    return _rep_page("کیف پول و تسویه", body)
+
+
+@app.post("/rep/finance/request")
+@rep_auth
+def representative_finance_request():
+    check()
+    if not _can("finance.request"):
+        abort(403)
+    try:
+        amount = int(request.form.get("amount", "0"))
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            request_settlement(conn, _rep_id(), amount, request.form.get("note", ""))
+        flash("درخواست تسویه برای بررسی مدیر ارسال شد.")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/finance")
 
 
 @app.post("/representatives/transfer")
