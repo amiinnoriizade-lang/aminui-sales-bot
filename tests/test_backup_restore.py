@@ -20,7 +20,7 @@ class TestFullBackupRestore(unittest.TestCase):
         self.env.write_text(
             "BOT_TOKEN=123:token\nAPP_ENCRYPTION_KEY=old-key\n"
             "VPNUI_BASE_URL=https://old-panel.example\nVPNUI_USERNAME=old\nVPNUI_PASSWORD=old-pass\n"
-            "WEB_ADMIN_USER=admin\nWEB_ADMIN_PASSWORD=old-admin-pass\n",
+            "VPN_PUBLIC_HOST=198.51.100.10\nWEB_ADMIN_USER=admin\nWEB_ADMIN_PASSWORD=old-admin-pass\n",
             encoding="utf-8",
         )
         with sqlite3.connect(self.db) as db:
@@ -91,6 +91,7 @@ class TestFullBackupRestore(unittest.TestCase):
             "VPNUI_PASSWORD": "new-pass",
             "VPNUI_VERIFY_TLS": "true",
             "DATABASE_PATH": "./data/bot.sqlite3",
+            "VPN_PUBLIC_HOST": "",
         }
         staged = self.root / "staged.env"
         result = prepare_environment(self.env.read_bytes(), current, staged)
@@ -99,6 +100,9 @@ class TestFullBackupRestore(unittest.TestCase):
         self.assertIn("APP_ENCRYPTION_KEY=old-key", text)
         self.assertIn("VPNUI_BASE_URL='https://new-panel.example'", text)
         self.assertIn("VPNUI_PASSWORD='new-pass'", text)
+        import io
+        from dotenv import dotenv_values
+        self.assertEqual(dotenv_values(stream=io.StringIO(text))["VPN_PUBLIC_HOST"], "")
 
     def test_atomic_install_keeps_safety_copy(self):
         old_db = self.db.read_bytes()
