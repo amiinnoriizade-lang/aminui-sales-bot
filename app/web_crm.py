@@ -47,6 +47,13 @@ def ensure_customer_crm_schema(conn):
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    support_columns = {row[1] for row in conn.execute("PRAGMA table_info(support_messages)")}
+    for column, definition in (
+        ("status", "TEXT NOT NULL DEFAULT 'open'"),
+        ("priority", "TEXT NOT NULL DEFAULT 'normal'"),
+    ):
+        if column not in support_columns:
+            conn.execute("ALTER TABLE support_messages ADD COLUMN %s %s" % (column, definition))
     conn.commit()
 
 
@@ -62,12 +69,18 @@ def render_customers():
         tags = conn.execute("SELECT id,name FROM customer_tags ORDER BY name").fetchall()
         sql = """
             SELECT u.telegram_id,u.username,u.first_seen,
-                   COUNT(DISTINCT a.id) AS account_count,
-                   COUNT(DISTINCT o.id) AS order_count,
-                   COALESCE(SUM(DISTINCT CASE WHEN o.status='paid' THEN o.amount END),0) AS paid_total
+                   COALESCE(a.account_count,0) AS account_count,
+                   COALESCE(o.order_count,0) AS order_count,
+                   COALESCE(o.paid_total,0) AS paid_total
             FROM users u
-            LEFT JOIN accounts a ON a.telegram_id=u.telegram_id
-            LEFT JOIN orders o ON o.telegram_id=u.telegram_id
+            LEFT JOIN (
+                SELECT telegram_id,COUNT(*) account_count FROM accounts GROUP BY telegram_id
+            ) a ON a.telegram_id=u.telegram_id
+            LEFT JOIN (
+                SELECT telegram_id,COUNT(*) order_count,
+                       SUM(CASE WHEN status='paid' THEN amount ELSE 0 END) paid_total
+                FROM orders GROUP BY telegram_id
+            ) o ON o.telegram_id=u.telegram_id
             WHERE 1=1
         """
         params = []
@@ -80,7 +93,7 @@ def render_customers():
                            WHERE ta.telegram_id=u.telegram_id AND ta.tag_id=?)
             """
             params.append(tag_id)
-        sql += " GROUP BY u.telegram_id ORDER BY u.first_seen DESC LIMIT 500"
+        sql += " ORDER BY u.first_seen DESC LIMIT 500"
         rows = conn.execute(sql, params).fetchall()
         tag_map = {}
         for row in conn.execute("""
