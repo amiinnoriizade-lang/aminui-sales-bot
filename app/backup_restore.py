@@ -198,11 +198,12 @@ def remap_inbound_ids(database_path: str | Path, mapping: dict[int, int]) -> Non
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()}
         for table in tables:
-            columns = {r[1] for r in db.execute(f'PRAGMA table_info("{table}")').fetchall()}
+            safe_table = str(table).replace('"', '""')
+            columns = {r[1] for r in db.execute(f'PRAGMA table_info("{safe_table}")').fetchall()}
             if "inbound_id" not in columns:
                 continue
             for old_id, new_id in mapping.items():
-                db.execute(f'UPDATE "{table}" SET inbound_id=? WHERE inbound_id=?',
+                db.execute(f'UPDATE "{safe_table}" SET inbound_id=? WHERE inbound_id=?',
                            (int(new_id), int(old_id)))
         db.commit()
         check = db.execute("PRAGMA integrity_check").fetchone()
