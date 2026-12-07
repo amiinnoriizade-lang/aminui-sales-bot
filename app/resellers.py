@@ -115,6 +115,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                 "CREATE INDEX IF NOT EXISTS idx_%s_representative ON %s(representative_id)"
                 % (table, table)
             )
+    from .representative_finance import ensure_finance_schema
+    ensure_finance_schema(conn)
     conn.commit()
 
 
