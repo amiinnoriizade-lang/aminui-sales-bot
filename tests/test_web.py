@@ -176,7 +176,7 @@ class TestWebAdmin(unittest.TestCase):
         ]):
             response = self.client.get("/services")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"wireguard", response.data)
+        self.assertIn(b"WIREGUARD", response.data)
         self.assertIn(b"#5", response.data)
 
     @patch("app.web.live_plan_inbounds", return_value=[
