@@ -466,6 +466,39 @@ class TestWebAdmin(unittest.TestCase):
         page = self.client.get("/support?status=in_progress")
         self.assertIn(b"VPN connection help", page.data)
 
+
+    def test_scoped_api_key_can_read_summary_and_be_revoked(self):
+        response = self.client.post("/api-keys/add", data={
+            "_csrf": self.csrf, "name": "reporting integration",
+            "scopes": ["summary.read"]
+        })
+        self.assertEqual(response.status_code, 302)
+        page = self.client.get("/api-keys")
+        self.assertEqual(page.status_code, 200)
+        match = re.search(rb'<code>(amin_[A-Za-z0-9_-]+)</code>', page.data)
+        self.assertIsNotNone(match)
+        api_key = match.group(1).decode()
+        summary = self.client.get("/api/v1/summary", headers={
+            "Authorization": "Bearer " + api_key
+        })
+        self.assertEqual(summary.status_code, 200)
+        self.assertTrue(summary.json["ok"])
+        forbidden = self.client.get("/api/v1/orders", headers={
+            "Authorization": "Bearer " + api_key
+        })
+        self.assertEqual(forbidden.status_code, 401)
+        with sqlite3.connect(self.db_path) as db:
+            key_id = db.execute("SELECT id FROM api_keys").fetchone()[0]
+        revoked = self.client.post(f"/api-keys/{key_id}/revoke", data={"_csrf": self.csrf})
+        self.assertEqual(revoked.status_code, 302)
+        denied = self.client.get("/api/v1/summary", headers={
+            "Authorization": "Bearer " + api_key
+        })
+        self.assertEqual(denied.status_code, 401)
+
+    def test_api_v1_rejects_missing_bearer_key(self):
+        self.assertEqual(self.client.get("/api/v1/summary").status_code, 401)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
