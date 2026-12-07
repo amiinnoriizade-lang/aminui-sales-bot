@@ -1,6 +1,7 @@
 import base64
 import calendar
 import json
+import secrets
 import time
 import uuid
 from datetime import datetime, timezone
@@ -123,7 +124,13 @@ async def create_panel_account(
         if protocol == "naive":
             client["username"] = username
     elif protocol == "shadowsocks":
-        credential = password()
+        inbound_settings = _json_object(inbound_obj.get("settings"))
+        method = str(inbound_settings.get("method") or "")
+        if method.startswith("2022-"):
+            key_size = 16 if "aes-128" in method else 32
+            credential = base64.b64encode(secrets.token_bytes(key_size)).decode()
+        else:
+            credential = password()
         client.update({"password": credential, "method": ""})
     elif protocol in ("hysteria", "hysteria2"):
         credential = password()
@@ -272,7 +279,9 @@ def render_connection(cfg, protocol, inbound_obj, username, credential, identity
         naive_user = client.get("username") or username
         return f"Naive Proxy:\nhttps://{quote(naive_user, safe='')}:{quote(credential, safe='')}@{host}:{port}"
     if protocol in ("hysteria", "hysteria2"):
-        return f"لینک Hysteria2:\nhysteria2://{quote(credential, safe='')}@{host}:{port}?{urlencode({'sni': sni, 'alpn': 'h3'})}#{name}"
+        version = int(settings.get("version") or 2)
+        scheme = "hysteria2" if version == 2 else "hysteria"
+        return f"لینک Hysteria:\\n{scheme}://{quote(credential, safe='')}@{host}:{port}?{urlencode({'sni': sni, 'alpn': 'h3'})}#{name}"
     return f"پروتکل {protocol.upper()} ساخته شد؛ دریافت تنظیمات از پنل لازم است."
 
 
