@@ -323,3 +323,13 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Reconciliation states: matched, needs review, and disputed, with bank reference and admin notes.
 - CSV export includes sales, expenses, other income, refunds, representative settlements, and accrued commissions.
 - Reconciliation is manual in this version; no direct bank/payment-gateway integration or automatic bank transfer is claimed.
+
+
+### Stage 7 — Advanced support center
+- Full ticket conversation history for customer messages and admin/operator replies.
+- Reusable support macros managed from the web panel.
+- Configurable response-time SLA for urgent, high, normal, and low priorities, with overdue indicators.
+- SLA deadlines recalculate when priority changes or a ticket is reopened; first-response and close timestamps are recorded.
+- Customers can rate a closed ticket from 1–5; only the ticket owner can submit one rating.
+- Telegram and web replies are attached to the same ticket; legacy user-based reply buttons remain supported.
+- Existing tickets are backfilled into the conversation history without duplicating messages.
