@@ -287,3 +287,12 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Unified activity timeline for orders, subscriptions, support messages, and internal notes.
 - Separate staff permissions for viewing customer profiles and managing notes/tags.
 - Stored VPN credentials and connection secrets are excluded from CRM profile output.
+
+
+### Stage 3 — Smart renewal reminders
+- Background checks for active paid accounts with an expiry date.
+- Admin settings to enable/disable reminders and choose up to five thresholds from 1–30 days.
+- Pre-expiry reminders and a one-time expiry notice during the following seven days.
+- Each message includes a quick-renew button for the exact account and reuses the existing renewal flow.
+- Test accounts, unlimited accounts, and accounts with a pending renewal order are skipped.
+- Idempotent reminder keys prevent duplicate messages; failed sends can retry, and a changed expiry starts a new reminder cycle.
