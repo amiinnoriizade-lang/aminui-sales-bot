@@ -27,7 +27,8 @@ def auth(fn):
   return fn(*a,**kw)
  return inner
 
-SUPPORTED_PLAN_PROTOCOLS={"vless","l2tp","openvpn"}
+from .protocols import SUPPORTED_PROTOCOLS
+SUPPORTED_PLAN_PROTOCOLS=SUPPORTED_PROTOCOLS
 
 def fetch_live_inbounds():
  """Fetch Inbounds from the configured VPN-UI instance for this request."""
