@@ -244,10 +244,32 @@ async def main():
     if a['volume_gb']: usage+=f" از {a['volume_gb']} GB"
    except Exception as e: logging.warning('traffic lookup failed for account %s: %s',a['id'],e)
    buttons=[]
-   if a['status']=='active': buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-   if a['protocol']=='openvpn': buttons.append([('📥 دریافت مجدد فایل OpenVPN',f'getovpn:{a["id"]}')])
-   await c.message.answer(f"{a['protocol'].upper()} | {a['username']}\\nحجم: {'نامحدود' if a['volume_gb']==0 else str(a['volume_gb'])+' GB'}{usage}\\nانقضا: {exp}\\nوضعیت: {a['status']}\\nرمز/شناسه: <code>{escape(cred)}</code>",
+   if a['status']=='active':
+    buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
+    buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
+   await c.message.answer(f"{a['protocol'].upper()} | {a['username']}\\nحجم: {'نامحدود' if a['volume_gb']==0 else str(a['volume_gb'])+' GB'}{usage}\\nانقضا: {exp}\\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
+ @dp.callback_query(F.data.startswith('getconfig:'))
+ async def get_account_config(c:CallbackQuery):
+  await c.answer()
+  try: aid=int(c.data.split(':',1)[1])
+  except Exception: return await c.message.answer('شناسه حساب نامعتبر است.')
+  async with connect(cfg.database_path) as db:
+   a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
+  if not a: return await c.message.answer('حساب فعال پیدا نشد.')
+  try:
+   inbound_obj=await panel.get_inbound(a['inbound_id'])
+   conn,filename,content=await get_connection_details(
+    panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
+    a['panel_identity'],a['transport'])
+   if content is not None:
+    await bot.send_document(c.from_user.id,BufferedInputFile(content,filename=filename or f"{a['username']}-config.txt"),caption=f"{a['protocol'].upper()} | {a['username']}")
+   else:
+    await c.message.answer(escape(conn),disable_web_page_preview=True)
+  except Exception as e:
+   logging.exception('connection config retrieval failed for account %s',aid)
+   await c.message.answer('دریافت تنظیمات اتصال از پنل ناموفق بود: '+escape(str(e)[:250]))
+
  @dp.callback_query(F.data.startswith('getovpn:'))
  async def get_openvpn_profile(c:CallbackQuery):
   await c.answer()
