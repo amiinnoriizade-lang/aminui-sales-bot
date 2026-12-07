@@ -328,22 +328,116 @@ def dynamic_service_delete(code):
     flash("سرویس غیرفعال شد؛ سابقه آن حفظ شد.")
     return redirect("/services")
 
+def _report_filters():
+    from datetime import date
+    start=request.args.get("from","").strip()
+    end=request.args.get("to","").strip()
+    status=request.args.get("status","all").strip()
+    for value in (start,end):
+        if value:
+            try: date.fromisoformat(value)
+            except ValueError: abort(400,"تاریخ باید با قالب YYYY-MM-DD باشد.")
+    if start and end and start>end:
+        abort(400,"تاریخ شروع نباید بعد از تاریخ پایان باشد.")
+    if status not in ("all","paid","pending","rejected"):
+        abort(400,"فیلتر وضعیت نامعتبر است.")
+    clauses=[]; params=[]
+    if start: clauses.append("date(updated_at)>=date(?)"); params.append(start)
+    if end: clauses.append("date(updated_at)<=date(?)"); params.append(end)
+    if status=="paid": clauses.append("status='paid'")
+    elif status=="pending": clauses.append("status IN ('review','awaiting_receipt','processing','provisioning_unknown')")
+    elif status=="rejected": clauses.append("status='rejected'")
+    where=(" WHERE "+" AND ".join(clauses)) if clauses else ""
+    return start,end,status,where,params
+
+
+def _report_rows(c, where, params):
+    return c.execute(
+        "SELECT id,telegram_id,username,protocol,volume_gb,months,amount,status,"
+        "date(updated_at) AS report_day,created_at,updated_at "
+        "FROM orders"+where+" ORDER BY id DESC LIMIT 10000",params
+    ).fetchall()
+
+
 @bp.get("/reports")
 @auth
 def reports():
+    start,end,status,where,params=_report_filters()
     with closing(db()) as c:
-        total=c.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
-        paid=c.execute("SELECT COUNT(*) FROM orders WHERE status='paid'").fetchone()[0]
-        pending=c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('review','awaiting_receipt','processing')").fetchone()[0]
-        revenue=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid'").fetchone()[0]
-        today=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid' AND date(updated_at)=date('now','localtime')").fetchone()[0]
-        month=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid' AND strftime('%Y-%m',updated_at)=strftime('%Y-%m','now','localtime')").fetchone()[0]
-        rows=c.execute("SELECT date(updated_at) day,COUNT(*) orders,SUM(amount) revenue FROM orders WHERE status='paid' GROUP BY date(updated_at) ORDER BY day DESC LIMIT 30").fetchall()
-    stats=[("کل سفارش‌ها",total),("سفارش‌های پرداخت‌شده",paid),("در انتظار",pending),("کل درآمد",f"{revenue:,} تومان"),("درآمد امروز",f"{today:,} تومان"),("درآمد این ماه",f"{month:,} تومان")]
-    body='<section class="grid">'+''.join(f'<div class="glass stat"><small>{escape(str(k))}</small><strong>{escape(str(v))}</strong></div>' for k,v in stats)+'</section>'
-    body+='<section class="glass panel"><h3>گزارش روزانه فروش</h3><table><tr><th>روز</th><th>تعداد سفارش موفق</th><th>درآمد</th></tr>'
-    body+=''.join(f'<tr><td>{escape(str(r["day"]))}</td><td>{r["orders"]}</td><td>{r["revenue"]:,} تومان</td></tr>' for r in rows) or '<tr><td colspan="3">داده‌ای موجود نیست.</td></tr>'
-    return page("گزارش فروش",body+'</table></section>')
+        rows=_report_rows(c,where,params)
+    paid=[r for r in rows if r["status"]=="paid"]
+    pending=sum(1 for r in rows if r["status"] in ("review","awaiting_receipt","processing","provisioning_unknown"))
+    daily={}
+    for row in paid:
+        day=str(row["report_day"] or "نامشخص")
+        item=daily.setdefault(day,[0,0])
+        item[0]+=1; item[1]+=int(row["amount"] or 0)
+    stats=[("سفارش‌های بازه",len(rows)),("پرداخت‌شده",len(paid)),
+           ("در انتظار",pending),("درآمد پرداخت‌شده",f"{sum(int(r['amount'] or 0) for r in paid):,} تومان")]
+    body='<section class="glass panel"><form method="get" action="/reports" class="form-grid">'
+    body+='<div><label>از تاریخ</label><input class="field" type="date" name="from" value="'+escape(start,quote=True)+'"></div>'
+    body+='<div><label>تا تاریخ</label><input class="field" type="date" name="to" value="'+escape(end,quote=True)+'"></div>'
+    body+='<div><label>وضعیت سفارش</label><select class="field" name="status">'
+    for value,label in (("all","همه وضعیت‌ها"),("paid","پرداخت‌شده"),("pending","در انتظار"),("rejected","ردشده")):
+        body+=f'<option value="{value}" {"selected" if status==value else ""}>{label}</option>'
+    body+='</select></div><div><button class="btn">اعمال فیلتر</button> '
+    query=request.query_string.decode("ascii","ignore")
+    body+='<a class="btn" href="/reports/export.xlsx'+("?"+escape(query,quote=True) if query else "")+'">دریافت فایل Excel</a></div></form></section>'
+    body+='<section class="grid">'+''.join(f'<div class="glass stat"><small>{escape(str(k))}</small><strong>{escape(str(v))}</strong></div>' for k,v in stats)+'</section>'
+    body+='<section class="glass panel"><h3>گزارش روزانه فروش موفق</h3><table><tr><th>روز</th><th>تعداد سفارش موفق</th><th>درآمد</th></tr>'
+    body+=''.join(f'<tr><td>{escape(day)}</td><td>{count}</td><td>{amount:,} تومان</td></tr>' for day,(count,amount) in sorted(daily.items(),reverse=True)) or '<tr><td colspan="3">داده‌ای موجود نیست.</td></tr>'
+    body+='</table></section><section class="glass panel"><h3>سفارش‌های بازه انتخاب‌شده</h3><table><tr><th>شماره</th><th>شناسه مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>ماه</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
+    body+=''.join(f'<tr><td>{r["id"]}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"] or ""))}</td><td>{escape(str(r["protocol"] or ""))}</td><td>{r["volume_gb"]}</td><td>{r["months"]}</td><td>{int(r["amount"] or 0):,}</td><td>{escape(str(r["status"]))}</td><td>{escape(str(r["report_day"] or ""))}</td></tr>' for r in rows[:300]) or '<tr><td colspan="9">سفارشی وجود ندارد.</td></tr>'
+    body+='</table><p class="muted">حداکثر ۳۰۰ سفارش در صفحه نمایش داده می‌شود؛ خروجی Excel تا ۱۰٬۰۰۰ سفارش را شامل می‌شود.</p></section>'
+    return page("گزارش تحلیلی فروش",body)
+
+
+@bp.get("/reports/export.xlsx")
+@auth
+def reports_export_xlsx():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    start,end,status,where,params=_report_filters()
+    with closing(db()) as c:
+        rows=_report_rows(c,where,params)
+    paid=[r for r in rows if r["status"]=="paid"]
+    wb=Workbook()
+    summary=wb.active; summary.title="خلاصه فروش"
+    summary.append(["گزارش AMIN SALES"])
+    summary.append(["از تاریخ",start or "ابتدای سوابق","تا تاریخ",end or "امروز","فیلتر",status])
+    summary.append(["تعداد سفارش",len(rows)])
+    summary.append(["سفارش پرداخت‌شده",len(paid)])
+    summary.append(["درآمد پرداخت‌شده (تومان)",sum(int(r["amount"] or 0) for r in paid)])
+    summary.append([])
+    summary.append(["روز","تعداد فروش موفق","درآمد (تومان)"])
+    daily={}
+    for row in paid:
+        day=str(row["report_day"] or "نامشخص")
+        item=daily.setdefault(day,[0,0]); item[0]+=1; item[1]+=int(row["amount"] or 0)
+    for day,(count,amount) in sorted(daily.items(),reverse=True):
+        summary.append([day,count,amount])
+    details=wb.create_sheet("سفارش‌ها")
+    details.append(["شماره سفارش","شناسه تلگرام","نام کاربری","پروتکل","حجم GB","مدت ماه","مبلغ تومان","وضعیت","تاریخ ثبت","آخرین تغییر"])
+    for row in rows:
+        details.append([row["id"],row["telegram_id"],row["username"],row["protocol"],
+                        row["volume_gb"],row["months"],row["amount"],row["status"],
+                        row["created_at"],row["updated_at"]])
+    for sheet in wb.worksheets:
+        sheet.freeze_panes="A2"
+        sheet.auto_filter.ref=sheet.dimensions
+        for cell in sheet[1]:
+            cell.font=Font(bold=True,color="FFFFFF")
+            cell.fill=PatternFill("solid",fgColor="17324D")
+            cell.alignment=Alignment(horizontal="center")
+        for column in sheet.columns:
+            letter=column[0].column_letter
+            width=min(34,max(12,max((len(str(cell.value or "")) for cell in column),default=10)+2))
+            sheet.column_dimensions[letter].width=width
+    output=BytesIO(); wb.save(output); output.seek(0)
+    _audit("reports.export",f"xlsx export rows={len(rows)} status={status}")
+    stamp=datetime.now().strftime("%Y%m%d-%H%M%S")
+    return send_file(output,mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     as_attachment=True,download_name=f"amin-sales-report-{stamp}.xlsx")
 
 @bp.get("/support")
 @auth
