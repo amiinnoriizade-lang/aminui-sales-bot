@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS payment_reconciliations(
  CHECK(status IN ('matched','needs_review','disputed')),
  reconciled_by TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
  reconciled_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_payment_reconciliation_status ON payment_reconciliations(status,reconciled_at);
 CREATE TABLE IF NOT EXISTS finance_expenses(
  id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL,
