@@ -6,7 +6,7 @@ from flask import abort, flash, redirect, session
 
 from .web import (
     app, auth, check, db, page, token,
-    _ensure_security_tables, _record_security_event,
+    _ensure_security_tables, _record_security_event, _security_identity,
 )
 
 
