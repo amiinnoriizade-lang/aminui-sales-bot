@@ -187,10 +187,19 @@ def representative_dashboard():
         revenue = conn.execute(
             "SELECT COALESCE(SUM(amount),0) FROM orders WHERE representative_id=? AND status='paid'", (rid,)
         ).fetchone()[0]
+        profit = conn.execute(
+            "SELECT COALESCE(SUM(profit),0) FROM representative_ledger WHERE representative_id=? AND status='paid'", (rid,)
+        ).fetchone()[0]
+        rep_finance = conn.execute(
+            "SELECT wallet_balance,credit_limit FROM representatives WHERE id=?", (rid,)
+        ).fetchone()
     body = '<section class="grid">' + "".join(
         f'<article class="glass stat"><small>{label}</small><strong>{value}</strong></article>'
         for label, value in (("مشتریان من", customers), ("سفارش‌ها", orders),
-                             ("اشتراک‌های فعال", active), ("فروش قطعی (تومان)", f"{revenue:,}"))
+                             ("اشتراک‌های فعال", active), ("فروش قطعی (تومان)", f"{revenue:,}"),
+                             ("سود فروش (تومان)", f"{profit:,}"),
+                             ("کیف پول (تومان)", f"{rep_finance['wallet_balance']:,}"),
+                             ("اعتبار مجاز (تومان)", f"{rep_finance['credit_limit']:,}"))
     ) + "</section>"
     body += '<section class="glass panel"><p>فروش از طریق ربات مرکزی با لینک اختصاصی شما ثبت می‌شود. مشتریان و سفارش‌های این بخش فقط متعلق به حساب نمایندگی شما هستند.</p></section>'
     return _rep_page("داشبورد نماینده · " + escape(session.get("representative_name", "")), body)
