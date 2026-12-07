@@ -11,7 +11,8 @@ from .config import load_config
 from .db import *
 from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
-from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport
+from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
+from .protocols import SUPPORTED_PROTOCOLS
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
@@ -389,7 +390,7 @@ async def main():
     lines=[]
     for x in entries:
      proto=str(x.get('protocol') or 'نامشخص').lower(); iid=x.get('id'); port=x.get('port','-'); name=x.get('remark') or x.get('tag') or 'بدون نام'; enabled='فعال' if x.get('enable') else 'غیرفعال'
-     support='قابل فروش خودکار' if proto in ('vless','l2tp','openvpn') else 'فقط نمایش؛ ساخت حساب هنوز پیاده‌سازی نشده'
+     support='قابل فروش خودکار' if proto in SUPPORTED_PROTOCOLS else 'فقط نمایش؛ ساخت حساب هنوز پیاده‌سازی نشده'
      lines.append(f"#{iid} | {escape(str(name))} | {proto.upper()} | پورت {port} | {enabled}\n{support}")
     chunks=[]; current='Inboundهای موجود در پنل:\n\n'
     for line in lines:
@@ -433,7 +434,7 @@ async def main():
    buttons=[]
    for x in entries:
     proto=str(x.get('protocol') or '').lower()
-    if proto in ('vless','l2tp','openvpn') and x.get('enable'):
+    if proto in SUPPORTED_PROTOCOLS and x.get('enable'):
      label=f"#{x.get('id')} {str(x.get('remark') or proto).strip()[:18]} | {proto.upper()}:{x.get('port','-')}"
      buttons.append([(label,f"admin:svcproto:{x.get('id')}:{proto}")])
    buttons.append([('لغو','admin:services')])
@@ -477,7 +478,7 @@ async def main():
     buttons=[]
     for entry in entries:
      proto=str(entry.get('protocol') or '').lower()
-     if proto in ('vless','l2tp','openvpn') and entry.get('enable'):
+     if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
       buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:svcsetinbound:{code}:{entry.get('id')}:{proto}")])
     buttons.append([('لغو','admin:svc:'+code)])
     return await c.message.answer('Inbound جدید را انتخاب کنید:',reply_markup=kb(buttons))
@@ -535,7 +536,7 @@ async def main():
    buttons=[]
    for entry in entries:
     proto=str(entry.get('protocol') or '').lower()
-    if proto in ('vless','l2tp','openvpn') and entry.get('enable'):
+    if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
      buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:staticproto:{entry.get('id')}:{proto}")])
    buttons.append([('لغو','admin:plans')])
    return await c.message.answer('Inbound پلن ثابت را انتخاب کنید:',reply_markup=kb(buttons))
