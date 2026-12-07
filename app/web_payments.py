@@ -225,9 +225,13 @@ def payment_callback(provider):
             if not order or int(order["amount"])!=int(row["amount_toman"]) or order["status"]!="awaiting_receipt":
                 c.rollback(); abort(409)
             c.execute("UPDATE orders SET status='review',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,error=NULL WHERE id=? AND status='awaiting_receipt'",(int(row["order_id"]),))
-            c.execute("""INSERT OR IGNORE INTO payment_reconciliations
+            c.execute("""INSERT INTO payment_reconciliations
               (order_id,telegram_id,amount,method,reference,receipt_file_id,status,reconciled_by,reconciled_at,updated_at)
-              VALUES(?,?,?,?,?,NULL,'matched','gateway',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
+              VALUES(?,?,?,?,?,NULL,'matched','gateway',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+              ON CONFLICT(order_id) DO UPDATE SET telegram_id=excluded.telegram_id,
+              amount=excluded.amount,method=excluded.method,reference=excluded.reference,
+              receipt_file_id=NULL,status='matched',reconciled_by='gateway',
+              reconciled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP""",
               (int(row["order_id"]),int(order["telegram_id"]),int(order["amount"]),provider,str(reference)[:200]))
             c.commit()
         return page("پرداخت موفق",'<section class="glass panel"><h2>پرداخت با موفقیت تأیید شد</h2><p>سفارش برای بررسی و تحویل سرویس به مدیر ارسال شد. از پرداخت دوباره خودداری کنید.</p></section>')
