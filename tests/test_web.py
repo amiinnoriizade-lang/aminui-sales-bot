@@ -103,7 +103,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(row, (250000, 0, 25, 3))
 
     @patch("app.web.live_plan_inbounds", return_value=[
-        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"}
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound", "enable": True}
     ])
     def test_plan_creation_is_persisted(self, _inbounds):
         response = self.client.post("/plans/add", data={
@@ -120,7 +120,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(row, ("vless", 4, 50, 2, 300000, 1, "udp"))
 
     @patch("app.web.live_plan_inbounds", return_value=[
-        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"}
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound", "enable": True}
     ])
     def test_plan_creation_rejects_protocol_mismatch(self, _inbounds):
         response = self.client.post("/plans/add", data={
