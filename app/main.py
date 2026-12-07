@@ -276,7 +276,15 @@ async def main():
   digest=hashlib.sha256(raw.encode()).hexdigest()
   expiry=(datetime.now(timezone.utc)+timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
   await save_customer_portal_token(cfg.database_path,c.from_user.id,digest,expiry)
-  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\\n'+escape(base+'/portal/'+raw)+'\\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.')
+  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\\n'+escape(base+'/portal/'+raw)+'\\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.',reply_markup=kb([[('🚫 لغو لینک پنل مشتری','portal:revoke')]]))
+ @dp.callback_query(F.data=='portal:revoke')
+ async def revoke_customer_portal(c:CallbackQuery):
+  await c.answer()
+  revoked=await revoke_customer_portal_tokens(cfg.database_path,c.from_user.id)
+  if revoked:
+   await c.message.answer('تمام لینک‌های قبلی پنل مشتری شما لغو شدند. برای ساخت لینک جدید، دوباره از گزینه «پنل مشتری من» استفاده کنید.')
+  else:
+   await c.message.answer('لینک فعالی برای لغو وجود ندارد.')
  @dp.callback_query(F.data=='account')
  async def account(c:CallbackQuery):
   await c.answer(); rows=await user_accounts(cfg.database_path,c.from_user.id)
