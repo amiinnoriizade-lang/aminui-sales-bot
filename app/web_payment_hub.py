@@ -425,6 +425,11 @@ def pay_page(raw_token):
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
         wallet=c.execute("""SELECT p.*,o.username,o.plan_code FROM crypto_wallet_payments p
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
+        if wallet and wallet["status"]=="pending" and wallet["expires_at"]<=datetime.now(timezone.utc).isoformat():
+            c.execute("UPDATE crypto_wallet_payments SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(wallet["id"]),))
+            c.commit()
+            wallet=c.execute("""SELECT p.*,o.username,o.plan_code FROM crypto_wallet_payments p
+              JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
     if row:
         if row["status"]=="paid": return page("پرداخت تأیید شد",'<section class="glass panel">این سفارش قبلاً پرداخت شده است.</section>')
         body=('<section class="glass panel"><h2>پرداخت امن سفارش</h2>'
@@ -435,6 +440,8 @@ def pay_page(raw_token):
         return page("پرداخت سفارش",body)
     if wallet:
         if wallet["status"] in ("paid","rejected","expired"): return page("وضعیت پرداخت",f'<section class="glass panel">وضعیت: {escape(wallet["status"])}</section>')
+        if wallet["status"]=="submitted":
+            return page("شناسه تراکنش ثبت شد",'<section class="glass panel">شناسه تراکنش شما ثبت شده و در انتظار بررسی مدیر است. لطفاً از ارسال مجدد وجه خودداری کنید.</section>')
         body=('<section class="glass panel"><h2>واریز مستقیم رمزارز</h2>'
           f'<p>سفارش: {escape(str(wallet["plan_code"]))}</p><p>مبلغ سفارش: {int(wallet["amount_toman"]):,} تومان</p>'
           f'<p>مقدار دقیق قابل واریز: <strong>{escape(wallet["expected_amount"])} {escape(wallet["asset"])}</strong></p>'
