@@ -90,6 +90,20 @@ class TestWebAdmin(unittest.TestCase):
             row = db.execute("SELECT price,enabled FROM plans WHERE code='basic'").fetchone()
         self.assertEqual(row, (250000, 0))
 
+    def test_plan_creation_is_persisted(self):
+        response = self.client.post("/plans/add", data={
+            "_csrf": self.csrf, "code": "vless-50g-2m", "protocol": "vless",
+            "inbound_id": "4", "volume_gb": "50", "months": "2",
+            "price": "300000", "transport": "udp"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT protocol,inbound_id,volume_gb,months,price,enabled,transport "
+                "FROM plans WHERE code='vless-50g-2m'"
+            ).fetchone()
+        self.assertEqual(row, ("vless", 4, 50, 2, 300000, 1, "udp"))
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
