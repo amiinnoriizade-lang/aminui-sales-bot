@@ -352,6 +352,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(enabled, 0)
 
     def test_promotion_admin_rejects_discount_over_90_percent(self):
+        self.client.get("/promotions")
         response = self.client.post("/promotions/add", data={
             "_csrf": self.csrf, "code": "TOOMUCH", "discount_type": "percent",
             "discount_value": "100", "max_uses": ""
