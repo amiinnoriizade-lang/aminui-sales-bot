@@ -1046,6 +1046,41 @@ def support_inbox():
     return page("مرکز تیکت و پشتیبانی",body+'</section>')
 
 
+def _send_support_satisfaction_request(telegram_id,ticket_id):
+    from .config import load_config
+    from aiogram import Bot
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    cfg=load_config()
+    async def send():
+        bot=Bot(cfg.bot_token)
+        try:
+            keyboard=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text=str(score),callback_data=f"supportrate:{ticket_id}:{score}")
+                for score in range(1,6)
+            ]])
+            await bot.send_message(
+                int(telegram_id),
+                f"تیکت پشتیبانی #{ticket_id} بسته شد. لطفاً کیفیت پاسخ‌گویی را از ۱ تا ۵ ارزیابی کنید:",
+                reply_markup=keyboard,
+            )
+        finally:
+            await bot.session.close()
+    asyncio.run(send())
+
+
+def _send_support_reply(telegram_id,message):
+    from .config import load_config
+    from aiogram import Bot
+    cfg=load_config()
+    async def send():
+        bot=Bot(cfg.bot_token)
+        try:
+            await bot.send_message(int(telegram_id),"پاسخ پشتیبانی:\n"+escape(message))
+        finally:
+            await bot.session.close()
+    asyncio.run(send())
+
+
 @bp.post("/support/<int:message_id>/update")
 @auth
 def support_ticket_update(message_id):
@@ -1057,13 +1092,45 @@ def support_ticket_update(message_id):
     if status not in ("open","in_progress","answered","closed") or priority not in ("low","normal","high","urgent") or category not in ("general","payment","technical","account"):
         flash("وضعیت، اولویت یا دسته‌بندی تیکت معتبر نیست.")
         return redirect("/support")
+    should_request=False
+    telegram_id=None
     with closing(db()) as c:
         _ensure_tables(c)
-        cur=c.execute("UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=? WHERE id=?",
-                      (status,priority,category,assigned,message_id))
+        before=c.execute(
+            "SELECT telegram_id,status,priority,satisfaction_requested_at FROM support_messages WHERE id=?",
+            (message_id,),
+        ).fetchone()
+        if not before: abort(404)
+        try:
+            sla=json.loads(_setting(c,"support_sla_hours",'{"urgent":4,"high":8,"normal":24,"low":48}'))
+            sla_hours=int(sla.get(priority,24))
+            if not 1<=sla_hours<=720: sla_hours=24
+        except (ValueError,TypeError,AttributeError,json.JSONDecodeError):
+            sla_hours=24
+        due_modifier=f"+{sla_hours} hours"
+        if status=="closed" and not before["satisfaction_requested_at"]:
+            should_request=True
+            telegram_id=int(before["telegram_id"])
+        c.execute("""
+            UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=?,
+                sla_due_at=CASE WHEN priority<>? OR sla_due_at IS NULL
+                    THEN datetime('now',?) ELSE sla_due_at END,
+                closed_at=CASE WHEN ?='closed' THEN COALESCE(closed_at,CURRENT_TIMESTAMP) ELSE NULL END,
+                satisfaction_requested_at=CASE WHEN ?='closed' AND satisfaction_requested_at IS NULL
+                    THEN CURRENT_TIMESTAMP ELSE satisfaction_requested_at END,
+                updated_at=CURRENT_TIMESTAMP
+            WHERE id=?
+        """,(status,priority,category,assigned,priority,due_modifier,status,status,message_id))
         c.commit()
-    if not cur.rowcount: abort(404)
     _audit("support.ticket.update",f"ticket {message_id} status={status} priority={priority}")
+    if should_request and telegram_id:
+        try:
+            _send_support_satisfaction_request(telegram_id,message_id)
+        except Exception:
+            app.logger.exception("support satisfaction request failed for ticket %s",message_id)
+            with closing(db()) as c:
+                c.execute("UPDATE support_messages SET satisfaction_requested_at=NULL WHERE id=?",(message_id,))
+                c.commit()
     flash("اطلاعات تیکت ذخیره شد.")
     return redirect("/support")
 
@@ -1073,28 +1140,39 @@ def support_ticket_update(message_id):
 def support_reply(message_id):
     check()
     reply=request.form.get("reply","").strip()
-    if not reply or len(reply)>3000:
-        flash("متن پاسخ نامعتبر است."); return redirect("/support")
+    macro_id=request.form.get("macro_id","").strip()
     with closing(db()) as c:
         _ensure_tables(c)
         row=c.execute("SELECT telegram_id FROM support_messages WHERE id=?",(message_id,)).fetchone()
+        macro=None
+        if macro_id:
+            try: macro=c.execute("SELECT body FROM support_macros WHERE id=?",(int(macro_id),)).fetchone()
+            except ValueError: macro=None
     if not row: abort(404)
+    if macro:
+        macro_body=str(macro["body"]).strip()
+        reply=(macro_body+"\n\n"+reply).strip() if reply else macro_body
+    if not reply or len(reply)>3000:
+        flash("متن پاسخ نامعتبر است."); return redirect("/support")
     try:
-        from .config import load_config
-        from aiogram import Bot
-        async def send():
-            cfg=load_config(); bot=Bot(cfg.bot_token)
-            try: await bot.send_message(int(row["telegram_id"]), "پاسخ پشتیبانی:\\n"+reply)
-            finally: await bot.session.close()
-        asyncio.run(send())
+        _send_support_reply(int(row["telegram_id"]),reply)
     except Exception:
-        app.logger.exception("support reply delivery failed for message %s",message_id)
+        app.logger.exception("support reply delivery failed for ticket %s",message_id)
         flash("ارسال پاسخ در تلگرام ناموفق بود؛ پاسخ ذخیره نشد.")
         return redirect("/support")
     with closing(db()) as c:
-        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP,status='answered' WHERE id=?",(reply,message_id))
+        c.execute("""
+            INSERT INTO support_replies(ticket_id,actor_type,actor_id,message)
+            VALUES(?,'admin',?,?)
+        """,(message_id,str(session.get("user","admin")),reply))
+        c.execute("""
+            UPDATE support_messages SET admin_reply=?,replied_at=COALESCE(replied_at,CURRENT_TIMESTAMP),
+                first_response_at=COALESCE(first_response_at,CURRENT_TIMESTAMP),
+                status=CASE WHEN status='closed' THEN status ELSE 'answered' END,
+                updated_at=CURRENT_TIMESTAMP WHERE id=?
+        """,(reply,message_id))
         c.commit()
-    _audit("support.reply",f"support message {message_id} replied")
+    _audit("support.reply",f"support ticket {message_id} replied")
     flash("پاسخ برای مشتری در تلگرام ارسال شد.")
     return redirect("/support")
 
