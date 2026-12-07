@@ -852,9 +852,10 @@ class TestWebAdmin(unittest.TestCase):
                 "SELECT actor_type,message FROM support_replies WHERE ticket_id=? ORDER BY id",
                 (ticket_id,),
             ).fetchall()
-        self.assertEqual(len(thread), 1)
-        self.assertEqual(thread[0][0], "admin")
-        self.assertIn("در حال بررسی", thread[0][1])
+        self.assertEqual(len(thread), 2)
+        self.assertEqual(thread[0][0], "customer")
+        self.assertEqual(thread[1][0], "admin")
+        self.assertIn("در حال بررسی", thread[1][1])
         with patch("app.web_extra._send_support_satisfaction_request") as satisfaction:
             closed = self.client.post(
                 f"/support/{ticket_id}/update",
