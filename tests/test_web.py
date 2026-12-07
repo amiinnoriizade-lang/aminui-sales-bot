@@ -264,6 +264,8 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(value, "سلام مشتری عزیز")
 
     def test_manual_payment_settings_are_saved(self):
+        import app.web as web
+        self.assertEqual(str(web.dbpath()), self.db_path)
         response = self.client.post("/payments/manual", data={
             "_csrf": self.csrf, "card_number": "1234",
             "cardholder_name": "Test Owner",
