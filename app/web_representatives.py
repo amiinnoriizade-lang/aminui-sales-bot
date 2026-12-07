@@ -377,6 +377,10 @@ def representative_settings(rep_id):
         permissions = json.loads(row["permissions_json"] or "{}")
     except (TypeError, ValueError):
         permissions = {}
+    try:
+        price_rules = json.loads(row["price_rules_json"] or "{}")
+    except (TypeError, ValueError):
+        price_rules = {}
     def checked(key):
         return "checked" if permissions.get(key, True) else ""
     fields = [
@@ -391,6 +395,8 @@ def representative_settings(rep_id):
     body += f'<input type="hidden" name="_csrf" value="{token()}">'
     body += f'<div><label>پروتکل‌های مجاز (خالی = همه)</label><input class="field" name="protocols" value="{escape(protocols, quote=True)}"></div>'
     body += f'<div><label>شناسه Inboundهای مجاز (خالی = همه)</label><input class="field" name="inbounds" value="{escape(inbounds, quote=True)}"></div>'
+    body += f'<div><label>درصد افزایش قیمت (۰ تا ۵۰۰)</label><input class="field" type="number" min="0" max="500" step="0.1" name="markup_percent" value="{price_rules.get("markup_percent", 0)}"></div>'
+    body += f'<div><label>درصد تخفیف (۰ تا ۱۰۰)</label><input class="field" type="number" min="0" max="100" step="0.1" name="discount_percent" value="{price_rules.get("discount_percent", 0)}"></div>'
     for label, key, value in fields:
         body += f'<div><label>{label}</label><input class="field" type="number" name="{key}" min="0" value="{"" if value is None else value}"></div>'
     body += '<div class="wide"><label>دسترسی‌ها</label>'
@@ -425,8 +431,16 @@ def representative_settings_save(rep_id):
         permissions = {key: request.form.get("perm_" + key) == "1" for key in (
             "sales", "orders.view", "customers.view", "accounts.view", "accounts.manage"
         )}
+        markup = float(request.form.get("markup_percent", "0") or 0)
+        discount = float(request.form.get("discount_percent", "0") or 0)
+        if not 0 <= markup <= 500 or not 0 <= discount <= 100:
+            raise ValueError("درصد افزایش یا تخفیف نامعتبر است.")
+        price_rules_json = json.dumps(
+            {"markup_percent": markup, "discount_percent": discount}
+        )
         values = (
             json.dumps(permissions, ensure_ascii=False),
+            price_rules_json,
             json.dumps(protocols),
             json.dumps(inbounds),
             optional_int("max_customers", 10**9),
@@ -439,7 +453,7 @@ def representative_settings_save(rep_id):
         )
         with closing(db()) as conn:
             cur = conn.execute(
-                """UPDATE representatives SET permissions_json=?,allowed_protocols_json=?,
+                """UPDATE representatives SET permissions_json=?,price_rules_json=?,allowed_protocols_json=?,
                 allowed_inbounds_json=?,max_customers=?,max_active_accounts=?,daily_sales_limit=?,
                 monthly_sales_limit=?,wallet_balance=COALESCE(?,wallet_balance),
                 credit_limit=COALESCE(?,credit_limit),updated_at=CURRENT_TIMESTAMP WHERE id=?""",
