@@ -82,18 +82,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             conn.execute(
                 "ALTER TABLE %s ADD COLUMN representative_id INTEGER" % table
             )
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_users_representative
-        ON users(representative_id)
-    """)
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_orders_representative
-        ON orders(representative_id)
-    """)
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_accounts_representative
-        ON accounts(representative_id)
-    """)
+            columns.add("representative_id")
+        if columns:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_%s_representative ON %s(representative_id)"
+                % (table, table)
+            )
     conn.commit()
 
 
