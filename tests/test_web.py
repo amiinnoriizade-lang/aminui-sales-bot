@@ -1084,8 +1084,8 @@ class TestWebAdmin(unittest.TestCase):
             db.commit()
         response = self.client.post("/payments/hub/order/checkout-link", data={
             "_csrf": self.csrf, "order_id": "8"
-        }, follow_redirects=True)
-        self.assertEqual(response.status_code, 200)
+        }, follow_redirects=False)
+        self.assertEqual(response.status_code, 302)
         with self.client.session_transaction() as current_session:
             flashes = current_session.get("_flashes", [])
         link = next(message for category, message in flashes if "pay/select/" in message)
