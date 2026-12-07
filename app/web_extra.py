@@ -258,90 +258,76 @@ def welcome_save():
 def payment_settings():
     with closing(db()) as c:
         _ensure_tables(c)
-        values={k:_setting(c,k,d) for k,d in {
-            "card_number":"","cardholder_name":"","payment_instructions":"رسید کارت‌به‌کارت را ارسال کنید.",
-            "gateway_zarinpal_enabled":"0","gateway_zarinpal_merchant":"",
-            "gateway_zibal_enabled":"0","gateway_zibal_merchant":"",
-            "gateway_crypto_enabled":"0","gateway_crypto_provider":"",
-            "gateway_crypto_network":"TRC20","gateway_crypto_address":""
-        }.items()}
-    cards=[
-      ("کارت‌به‌کارت","card_number","cardholder_name","payment_instructions"),
-    ]
-    body='<section class="grid">'
-    body+=('<article class="glass panel"><h3>کارت‌به‌کارت</h3><form method="post" action="/payments/manual">'
-           '<input type="hidden" name="_csrf" value="'+token()+'">'
-           +_field("شماره کارت","card_number",values["card_number"])
-           +_field("نام صاحب کارت","cardholder_name",values["cardholder_name"])
-           +'<div><label>راهنمای پرداخت</label><textarea class="field" name="payment_instructions" rows="4" style="width:100%;max-width:none">'
-           +escape(values["payment_instructions"])+'</textarea></div><button class="btn">ذخیره تنظیمات</button></form></article>')
-    for slug,title,merchant in [("zarinpal","زرین‌پال","gateway_zarinpal_merchant"),("zibal","زیبال","gateway_zibal_merchant")]:
-        enabled=values[f"gateway_{slug}_enabled"]=="1"
-        body+=(f'<article class="glass panel"><h3>{title}</h3><form method="post" action="/payments/gateway/{slug}">'
-          f'<input type="hidden" name="_csrf" value="{token()}"><label><input type="checkbox" name="enabled" value="1" {"checked" if enabled else ""}> فعال‌سازی</label>'
-          +_field("Merchant ID", "merchant_id",values[merchant])
-          +'<p class="muted">برای فعال‌کردن پرداخت خودکار، اتصال و تأیید تراکنش سمت سرور باید تکمیل و با اطلاعات پذیرنده آزمایش شود.</p>'
-          '<button class="btn">ذخیره تنظیمات</button></form></article>')
-    body+=('<article class="glass panel"><h3>پرداخت رمزارزی</h3><form method="post" action="/payments/crypto">'
-      '<input type="hidden" name="_csrf" value="'+token()+'">'
-      f'<label><input type="checkbox" name="enabled" value="1" {"checked" if values["gateway_crypto_enabled"]=="1" else ""}> فعال‌سازی نمایش روش رمزارزی</label>'
-      +_field("ارائه‌دهنده درگاه","provider",values["gateway_crypto_provider"])
-      +_field("شبکه","network",values["gateway_crypto_network"])
-      +_field("آدرس دریافت","address",values["gateway_crypto_address"])
-      +'<p class="muted">این تنظیمات فعلاً فقط ذخیره می‌شوند؛ پرداخت خودکار تا زمان اتصال تأیید تراکنش شبکه فعال نمی‌شود.</p>'
-      '<button class="btn">ذخیره تنظیمات</button></form></article></section>')
+        rate=_setting(c,"stars_per_1000_toman","1")
+    body=(
+        '<section class="glass panel"><h3>⭐ پرداخت رسمی داخل ربات — Telegram Stars</h3>'
+        '<p>اشتراک و دسترسی VPN خدمت دیجیتال است. خرید داخل ربات فقط با Telegram Stars و ارز XTR انجام می‌شود. '
+        'توکن درگاه بانکی جداگانه لازم نیست؛ تلگرام پرداخت را تأیید می‌کند و ربات نتیجه را ثبت می‌کند.</p>'
+        '<form method="post" action="/payments/stars" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>نرخ فروش Stars به‌ازای هر ۱٬۰۰۰ تومان</label>'
+        f'<input class="field" type="number" name="stars_per_1000_toman" min="1" max="1000" step="1" required value="{escape(str(rate),quote=True)}"></div>'
+        '<div><button class="btn">ذخیره نرخ Stars</button></div></form>'
+        '<p class="muted">فرمول فاکتور: گرد کردن رو به بالا (مبلغ نهایی تومان × نرخ ÷ ۱٬۰۰۰). '
+        'این نرخ، قیمت‌گذاری فروشگاه شماست و نرخ رسمی تبدیل ارز نیست. نرخ جدید روی سفارش‌های قبلی اثر ندارد.</p>'
+        '<p class="muted">پرداخت موفق فقط پس از دریافت successful_payment از تلگرام ثبت می‌شود؛ '
+        'رسید یا بازگشت از صفحه پرداخت به‌تنهایی تأیید پرداخت نیست.</p></section>'
+        '<section class="glass panel"><h3>درگاه‌های بانکی و رمزارزی</h3>'
+        '<p>اتصال عملیاتی زرین‌پال، زیبال و درگاه رمزارزی در این نسخه وجود ندارد و از این صفحه قابل فعال‌سازی نیست. '
+        'گزینه‌های قدیمی صرفاً تنظیمات ذخیره‌شده‌ی نسخه‌های قبلی بودند و هیچ تراکنشی را دریافت یا تأیید نمی‌کنند.</p>'
+        '<p>برای فروش خدمات دیجیتال داخل ربات، روش پرداخت باید Telegram Stars باشد. '
+        'اتصال درگاه شخص ثالث فقط برای یک فروشگاه وب مستقل و خارج از جریان خرید داخل تلگرام قابل بررسی است؛ '
+        'در آن حالت به قرارداد پذیرنده، کلید محرمانه، callback امن و آزمون sandbox نیاز است.</p></section>'
+    )
     return page("روش‌های پرداخت",body)
 
+
+@bp.post("/payments/stars")
+@auth
+def payment_stars_save():
+    check()
+    raw=request.form.get("stars_per_1000_toman","").strip()
+    try:
+        rate=int(raw)
+        if str(rate)!=raw or not 1<=rate<=1000:
+            raise ValueError()
+    except (TypeError,ValueError):
+        flash("نرخ Stars باید عدد صحیحی بین ۱ تا ۱٬۰۰۰ باشد.")
+        return redirect("/payments")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute(
+            "INSERT INTO settings(key,value) VALUES('stars_per_1000_toman',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(rate),),
+        )
+        c.commit()
+    _audit("payments.stars.update",f"Telegram Stars pricing rate updated to {rate}")
+    flash("نرخ قیمت‌گذاری Telegram Stars ذخیره شد.")
+    return redirect("/payments")
+
+
+# Legacy settings endpoints intentionally reject writes: they never initiated or
+# verified a payment and must not be mistaken for live payment integrations.
 @bp.post("/payments/manual")
 @auth
 def payment_manual_save():
     check()
-    vals={k:request.form.get(k,"").strip() for k in ("card_number","cardholder_name","payment_instructions")}
-    if len(vals["card_number"])>64 or len(vals["cardholder_name"])>120 or len(vals["payment_instructions"])>2000:
-        flash("یکی از مقادیر بیش از حد مجاز طولانی است."); return redirect("/payments")
-    with closing(db()) as c:
-        _ensure_tables(c)
-        for k,v in vals.items():
-            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v))
-        c.commit()
-    _audit("payments.manual.update","manual transfer settings updated")
-    flash("تنظیمات کارت‌به‌کارت ذخیره شد.")
-    return redirect("/payments")
+    abort(410,description="Manual card transfer is not an active in-bot payment method. Use Telegram Stars.")
+
 
 @bp.post("/payments/gateway/<slug>")
 @auth
 def payment_gateway_save(slug):
     check()
-    if slug not in ("zarinpal","zibal"): abort(404)
-    merchant=request.form.get("merchant_id","").strip()
-    if len(merchant)>256: flash("شناسه پذیرنده نامعتبر است."); return redirect("/payments")
-    enabled="1" if request.form.get("enabled")=="1" and merchant else "0"
-    with closing(db()) as c:
-        _ensure_tables(c)
-        for k,v in ((f"gateway_{slug}_merchant",merchant),(f"gateway_{slug}_enabled",enabled)):
-            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v))
-        c.commit()
-    _audit("payments.gateway.update",f"{slug} settings saved; enabled={enabled}")
-    flash("تنظیمات ذخیره شد. اتصال خودکار درگاه هنوز فعال نشده است؛ تا تکمیل و آزمون verify، فروش از این روش انجام نمی‌شود.")
-    return redirect("/payments")
+    abort(410,description="No live bank-gateway integration is configured in this release.")
+
 
 @bp.post("/payments/crypto")
 @auth
 def payment_crypto_save():
     check()
-    vals={"gateway_crypto_provider":request.form.get("provider","").strip()[:100],
-          "gateway_crypto_network":request.form.get("network","").strip()[:50],
-          "gateway_crypto_address":request.form.get("address","").strip()[:256],
-          "gateway_crypto_enabled":"1" if request.form.get("enabled")=="1" else "0"}
-    with closing(db()) as c:
-        _ensure_tables(c)
-        for k,v in vals.items():
-            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v))
-        c.commit()
-    _audit("payments.crypto.update","crypto payment settings saved")
-    flash("تنظیمات رمزارز ذخیره شد؛ تأیید خودکار تراکنش هنوز پیاده‌سازی نشده است.")
-    return redirect("/payments")
-
+    abort(410,description="No on-chain payment verification is configured in this release.")
 
 
 @bp.get("/admins")
