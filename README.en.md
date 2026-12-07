@@ -370,3 +370,13 @@ The **Accounting** menu supports expense entries, other-income/refund adjustment
 ## Telegram system health and automation settings
 
 The main administrator can inspect the bot host's CPU, RAM, disk, uptime, public IP, and VPN-UI API reachability from Telegram. The bot also supports enabling/disabling renewal reminders, editing reminder days, enabling/disabling unpaid-order follow-ups, editing reminder hours, and changing the reminder message template. See the [Telegram operations guide](docs/TELEGRAM_OPS.md) for limits and details.
+
+
+### Stage 8 — Security sessions and event monitoring
+- Server-side sessions for admins, staff, and representatives; only SHA-256 token hashes are stored.
+- Sliding eight-hour session expiry and per-request validation bound to the authenticated account.
+- View active sessions, revoke one session, or sign out all other sessions while keeping the current one.
+- Audit successful/failed logins, rate-limit lockouts, new-IP logins, and IP changes during active sessions.
+- Risk levels and recent security events are shown in the security dashboard.
+- Separate `security.view` and `security.manage` staff permissions.
+- Two-factor authentication (2FA) remains intentionally out of scope, as requested.
