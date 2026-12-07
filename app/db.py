@@ -1,3 +1,4 @@
+from .protocols import SUPPORTED_PROTOCOLS
 from pathlib import Path
 from contextlib import asynccontextmanager
 import aiosqlite, json
@@ -80,7 +81,7 @@ async def init_db(path,plans,inbounds=None):
   cur=await db.execute('SELECT COUNT(*) n FROM plans'); n=(await cur.fetchone())['n']
   if not n:
    for p in plans:
-    if p.get('protocol') in ('vless','l2tp','openvpn') and int(p.get('months',0))>0 and int(p.get('volume_gb',-1))>=0:
+    if p.get('protocol') in SUPPORTED_PROTOCOLS and int(p.get('months',0))>0 and int(p.get('volume_gb',-1))>=0:
      await db.execute('INSERT OR IGNORE INTO plans(code,protocol,inbound_id,volume_gb,months,price) VALUES(?,?,?,?,?,?)',(p['code'],p['protocol'],int((inbounds or {}).get(p['protocol'],0)),int(p['volume_gb']),int(p['months']),int(p['price'])))
   await db.commit()
 async def save_user(path,user,referral_code=None):
@@ -248,7 +249,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound):
   if not row: raise ValueError('سرویس در دسترس نیست')
   await _validate_representative_sale(db,uid,row['protocol'],row['inbound_id'] or inbound)
   if row['inbound_id'] and int(row['inbound_id']) != inbound: raise ValueError('Inbound این سرویس تغییر کرده؛ دوباره خرید را شروع کنید')
-  if row['protocol'] not in ('vless','l2tp','openvpn'): raise ValueError('ساخت خودکار حساب فقط برای VLESS، L2TP و OpenVPN پیاده‌سازی شده است')
+  if row['protocol'] not in SUPPORTED_PROTOCOLS: raise ValueError('پروتکل در آداپتورهای فروش پشتیبانی نمی‌شود')
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
   if type(row['rate']) is not int or not 1 <= row['rate'] <= 10000000: raise ValueError('قیمت سرویس نامعتبر است')
   if volume < row['min_gb'] or volume > row['max_gb']: raise ValueError('حجم خارج از محدوده مجاز است')
