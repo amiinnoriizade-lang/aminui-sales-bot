@@ -4,11 +4,13 @@ set -Eeuo pipefail
 APP_DIR="${APP_DIR:-/opt/aminui-sales-bot}"
 if [[ ! -d "$APP_DIR" && -d /opt/vpnui-sales-bot ]]; then APP_DIR="/opt/vpnui-sales-bot"; fi
 SERVICE="${SERVICE:-aminui-sales-bot}"
+WEB_SERVICE="aminui-sales-web"
 if [[ "$SERVICE" == "aminui-sales-bot" ]] && ! systemctl cat "$SERVICE" >/dev/null 2>&1 && systemctl cat vpnui-sales-bot.service >/dev/null 2>&1; then SERVICE="vpnui-sales-bot"; fi
 REPO="https://github.com/amiinnoriizade-lang/aminui-sales-bot.git"
 if [[ "${EUID}" -ne 0 ]]; then echo "با root اجرا کنید: sudo bash update.sh" >&2; exit 1; fi
 cd "$APP_DIR"
 if systemctl is-active --quiet "$SERVICE"; then WAS_ACTIVE=1; else WAS_ACTIVE=0; fi
+if systemctl is-active --quiet "$WEB_SERVICE"; then WAS_WEB_ACTIVE=1; else WAS_WEB_ACTIVE=0; fi
 if [[ -d .git ]]; then
   LOCAL_CHANGES="$(git status --porcelain --untracked-files=all | awk '
     /^\?\? \.env(\.backup.*)?$/ { next }
@@ -39,6 +41,7 @@ rollback() {
   tar -C "$APP_DIR" -xzf "$SOURCE_BACKUP"
   if [[ "$HAD_GIT" -eq 1 ]]; then git reset --hard "$OLD_HEAD" >/dev/null 2>&1 || true; else rm -rf .git; fi
   if [[ "$WAS_ACTIVE" -eq 1 ]]; then systemctl restart "$SERVICE" || true; fi
+  if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl restart "$WEB_SERVICE" || true; fi
 }
 trap rollback ERR
 
@@ -84,5 +87,7 @@ UNIT
 systemctl daemon-reload
 trap - ERR
 if [[ "$WAS_ACTIVE" -eq 1 ]]; then systemctl restart "$SERVICE"; fi
+if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl restart "$WEB_SERVICE"; fi
 systemctl --no-pager --full status "$SERVICE" || true
+if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl --no-pager --full status "$WEB_SERVICE" || true; fi
 echo "سورس پشتیبان: $SOURCE_BACKUP"
