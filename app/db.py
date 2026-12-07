@@ -189,10 +189,22 @@ async def customer_referral_stats(path,uid):
   return {"total":int(row['total'] or 0),"rewarded":int(row['rewarded'] or 0),"balance":int(wallet['balance'] if wallet else 0),"earned":int(earned['total'] or 0)}
 async def plans(path):
  async with connect(path) as db: return await (await db.execute('SELECT * FROM plans WHERE enabled=1 ORDER BY protocol,months,volume_gb')).fetchall()
-async def _representative_price(db,uid,base_amount):
+async def _representative_price(db,uid,base_amount,plan_code=None,protocol=None,inbound_id=None):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
  rid=row['representative_id'] if row else None
  if rid is None: return int(base_amount)
+ if plan_code or protocol or inbound_id:
+  override=await (await db.execute("""SELECT price FROM representative_price_rules
+   WHERE representative_id=? AND enabled=1 AND (
+    (scope_type='plan' AND scope_key=? COLLATE NOCASE) OR
+    (scope_type='inbound' AND scope_key=?) OR
+    (scope_type='protocol' AND scope_key=? COLLATE NOCASE))
+   ORDER BY CASE scope_type WHEN 'plan' THEN 0 WHEN 'inbound' THEN 1 ELSE 2 END
+   LIMIT 1""",(rid,str(plan_code or ''),str(int(inbound_id or 0)),str(protocol or '').lower()))).fetchone()
+  if override:
+   amount=int(override['price'])
+   if not 0<amount<=10**12: raise ValueError('قیمت اختصاصی نماینده خارج از محدوده مجاز است.')
+   return amount
  rep=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=?',(rid,))).fetchone()
  try: rules=json.loads(rep['price_rules_json'] or '{}') if rep else {}
  except (TypeError,ValueError): rules={}
@@ -205,7 +217,7 @@ async def _representative_price(db,uid,base_amount):
  return amount
 
 
-async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False):
+async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False,amount=0):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
  rid=row['representative_id'] if row else None
  if rid is None: return
@@ -237,6 +249,25 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
    AND strftime('%Y-%m',created_at)=strftime('%Y-%m','now')
    AND status IN ('awaiting_receipt','review','processing','paid')""",(rid,))).fetchone())['n']
   if n>=int(rep['monthly_sales_limit']): raise ValueError('سقف فروش ماهانه نماینده تکمیل شده است.')
+ pending_statuses="'awaiting_receipt','review','processing','provisioning_unknown'"
+ if rep['max_pending_orders'] is not None:
+  pending=(await (await db.execute(f"SELECT COUNT(*) n FROM orders WHERE representative_id=? AND status IN ({pending_statuses})",(rid,))).fetchone())['n']
+  if pending>=int(rep['max_pending_orders']): raise ValueError('سقف سفارش‌های در انتظار نماینده تکمیل شده است.')
+ if rep['max_order_amount'] is not None and int(amount)>int(rep['max_order_amount']):
+  raise ValueError('مبلغ سفارش از سقف مجاز این نماینده بیشتر است.')
+ if int(rep['credit_limit'] or 0)>0:
+  exposure=(await (await db.execute(f"SELECT COALESCE(SUM(amount),0) total FROM orders WHERE representative_id=? AND status IN ({pending_statuses})",(rid,))).fetchone())['total']
+  if int(exposure or 0)+int(amount)>int(rep['credit_limit']):
+   raise ValueError('سقف اعتبار باز نماینده تکمیل شده است.')
+ for field,period,label in (
+  ('daily_sales_amount_limit',"date(created_at)=date('now')",'روزانه'),
+  ('monthly_sales_amount_limit',"strftime('%Y-%m',created_at)=strftime('%Y-%m','now')",'ماهانه'),
+ ):
+  limit=rep[field]
+  if limit is not None:
+   total=(await (await db.execute(f"SELECT COALESCE(SUM(amount),0) total FROM orders WHERE representative_id=? AND {period} AND status IN ('awaiting_receipt','review','processing','paid')",(rid,))).fetchone())['total']
+   if int(total or 0)+int(amount)>int(limit):
+    raise ValueError('سقف مبلغ فروش '+label+' نماینده تکمیل شده است.')
 
 
 async def _promotion_price(db,uid,base_amount,code):
@@ -271,11 +302,12 @@ async def add_order(path,uid,plan,username,inbound,promotion_code=None):
   await db.execute('BEGIN IMMEDIATE')
   cur=await db.execute('SELECT * FROM plans WHERE code=? AND enabled=1',(plan,)); p=await cur.fetchone()
   if not p: raise ValueError('پلن در دسترس نیست.')
-  await _validate_representative_sale(db,uid,p['protocol'],p['inbound_id'] or inbound)
   if p['inbound_id'] and int(p['inbound_id']) != int(inbound): raise ValueError('Inbound پلن تغییر کرده؛ دوباره خرید را شروع کنید')
   inbound=int(p['inbound_id'] or inbound)
-  base_amount=int(p['price']); amount=await _representative_price(db,uid,base_amount)
+  base_amount=int(p['price'])
+  amount=await _representative_price(db,uid,base_amount,plan_code=plan,protocol=p['protocol'],inbound_id=inbound)
   amount,promo=await _promotion_price(db,uid,amount,promotion_code)
+  await _validate_representative_sale(db,uid,p['protocol'],inbound,amount=amount)
   cur=await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))
   if await cur.fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است.')
   cur=await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))
@@ -418,19 +450,19 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   await db.execute('BEGIN IMMEDIATE')
   row=await (await db.execute('SELECT * FROM dynamic_services WHERE code=? AND enabled=1',(service_code,))).fetchone()
   if not row: raise ValueError('سرویس در دسترس نیست')
-  await _validate_representative_sale(db,uid,row['protocol'],row['inbound_id'] or inbound)
   if row['inbound_id'] and int(row['inbound_id']) != inbound: raise ValueError('Inbound این سرویس تغییر کرده؛ دوباره خرید را شروع کنید')
   if row['protocol'] not in SUPPORTED_PROTOCOLS: raise ValueError('پروتکل در آداپتورهای فروش پشتیبانی نمی‌شود')
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
   if type(row['rate']) is not int or not 1 <= row['rate'] <= 10000000: raise ValueError('قیمت سرویس نامعتبر است')
   if volume < row['min_gb'] or volume > row['max_gb']: raise ValueError('حجم خارج از محدوده مجاز است')
   base_amount=volume*row['rate']*row['months']
-  price=await _representative_price(db,uid,base_amount)
+  plan_code=f"dyn-{row['id']}-{volume}-{row['months']}"
+  price=await _representative_price(db,uid,base_amount,plan_code=plan_code,protocol=row['protocol'],inbound_id=inbound)
   price,promo=await _promotion_price(db,uid,price,promotion_code)
+  await _validate_representative_sale(db,uid,row['protocol'],inbound,amount=price)
   if not 0 < price <= 1000000000000: raise ValueError('مبلغ سفارش خارج از محدوده مجاز است')
   if await (await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))).fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است')
   if await (await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))).fetchone(): raise ValueError('این نام کاربری در سفارش دیگری رزرو شده است')
-  plan_code=f"dyn-{row['id']}-{volume}-{row['months']}"
   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport']))
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],uid))
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
@@ -444,10 +476,11 @@ async def add_renewal_order(path,uid,account_id,plan_code):
   a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(account_id,uid))).fetchone()
   p=await (await db.execute('SELECT * FROM plans WHERE code=? AND enabled=1',(plan_code,))).fetchone()
   if not a or not p: raise ValueError('حساب یا پلن معتبر نیست.')
-  await _validate_representative_sale(db,uid,a['protocol'],a['inbound_id'],renewal=True)
   if a['protocol'] != p['protocol']: raise ValueError('پروتکل پلن با حساب یکسان نیست.')
   if p['inbound_id'] and int(a['inbound_id']) != int(p['inbound_id']): raise ValueError('Inbound پلن با حساب یکسان نیست؛ پلن همان Inbound را انتخاب کنید.')
-  base_amount=int(p['price']); amount=await _representative_price(db,uid,base_amount)
+  base_amount=int(p['price'])
+  amount=await _representative_price(db,uid,base_amount,plan_code=plan_code,protocol=a['protocol'],inbound_id=a['inbound_id'])
+  await _validate_representative_sale(db,uid,a['protocol'],a['inbound_id'],renewal=True,amount=amount)
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,renewal_account_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(uid,plan_code,a['username'],a['protocol'],a['inbound_id'],p['volume_gb'],p['months'],amount,base_amount,account_id,a['transport'],a['representative_id']))
   await db.commit()
   plan_data=dict(p); plan_data['price']=amount; return cur.lastrowid,plan_data
