@@ -36,6 +36,14 @@ class TestWebAdmin(unittest.TestCase):
                     code TEXT PRIMARY KEY, protocol TEXT, inbound_id INTEGER, volume_gb INTEGER,
                     months INTEGER, price INTEGER, enabled INTEGER, transport TEXT
                 );
+                CREATE TABLE dynamic_services(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, protocol TEXT,
+                    inbound_id INTEGER DEFAULT 0, months INTEGER, rate INTEGER,
+                    min_gb INTEGER, max_gb INTEGER, enabled INTEGER DEFAULT 1,
+                    transport TEXT DEFAULT 'udp'
+                );
+                INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport)
+                VALUES('volume-vless','vless',4,1,7000,1,100,1,'udp');
                 INSERT INTO users VALUES(12345,'buyer','2026-12-01 10:00:00');
                 INSERT INTO accounts VALUES(1,12345,'buyer1','vless',4,'uuid','enc','buyer1',20,0,'active',NULL,'udp','2026-12-01');
                 INSERT INTO orders VALUES(7,12345,'basic','buyer2','vless',4,20,1,100000,'review','telegram-file',NULL,NULL,NULL,'udp','2026-12-02','2026-12-02');
@@ -156,10 +164,22 @@ class TestWebAdmin(unittest.TestCase):
 
 
     def test_new_admin_pages_render(self):
-        for path in ("/welcome", "/payments", "/reports", "/support",
+        for path in ("/welcome", "/payments", "/reports", "/support", "/services",
                      "/system", "/activity"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200, path)
+
+    def test_dynamic_service_update_is_persisted(self):
+        response = self.client.post("/services/volume-vless", data={
+            "_csrf": self.csrf, "rate": "9000", "months": "2",
+            "min_gb": "2", "max_gb": "80", "enabled": "0"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT rate,months,min_gb,max_gb,enabled FROM dynamic_services WHERE code='volume-vless'"
+            ).fetchone()
+        self.assertEqual(row, (9000, 2, 2, 80, 0))
 
     def test_welcome_message_is_saved_to_shared_settings(self):
         response = self.client.post("/welcome", data={
