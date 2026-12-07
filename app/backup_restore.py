@@ -249,8 +249,7 @@ def prepare_environment(data: bytes, current_environment: dict[str, str], temp_p
     path = Path(temp_path)
     path.write_bytes(data)
     for key, value in target.items():
-        if value:
-            set_key(str(path), key, str(value), quote_mode="always")
+        set_key(str(path), key, str(value), quote_mode="always")
     path.chmod(0o600)
     return path.read_bytes()
 
