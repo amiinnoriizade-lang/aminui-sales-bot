@@ -117,7 +117,7 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 @media(max-width:480px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{padding:15px 13px}.stat small{font-size:11px}.stat strong{font-size:22px}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.login{padding:25px 20px}.login-brand .logo{font-size:27px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/support">🎧 پشتیبانی</a><a href="/system">▣ منابع میزبان</a><a href="/backup">💾 پشتیبان‌گیری</a><a href="/activity">◷ رخدادها</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 @app.get("/login")
@@ -194,10 +194,23 @@ def plans():
  html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inbound فعال</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">ابتدا پروتکل را انتخاب کن</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'<p class="muted">Inbound هنگام ذخیره نیز از پنل VPN-UI دوباره بررسی می‌شود.</p></section>'
  inbound_json=json.dumps(inbounds,separators=(",",":")).replace("<","\\u003c")
  html+='<script>(function(){const all='+inbound_json+';const protocol=document.getElementById("plan-protocol");const inbound=document.getElementById("plan-inbound");function filter(){const wanted=protocol.value;const matches=all.filter(x=>x.protocol===wanted);inbound.innerHTML="";const first=document.createElement("option");first.value="";first.textContent=matches.length?"انتخاب Inbound":"برای این پروتکل Inbound فعالی وجود ندارد";inbound.appendChild(first);matches.forEach(x=>{const o=document.createElement("option");o.value=String(x.id);o.textContent="#"+x.id+" · "+x.protocol.toUpperCase()+" · Port "+x.port+" · "+(x.remark||"بدون توضیح");inbound.appendChild(o)});inbound.disabled=matches.length===0;}protocol.addEventListener("change",filter);filter();})();</script>'
- html+='<section class="glass panel"><h3>پلن‌های موجود</h3><table><tr><th>کد</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>ماه</th><th>قیمت</th><th>وضعیت</th><th>ذخیره</th></tr>'
- html+='<section class="glass panel"><h3>پلن‌های موجود</h3><table><tr><th>کد</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>ماه</th><th>قیمت</th><th>وضعیت</th><th>ذخیره</th></tr>'
+ html+='<section class="grid plan-cards">'
  for r in rows:
-  html+=f'<tr><form method="post" action="/plans/{escape(str(r["code"]), quote=True)}"><input type="hidden" name="_csrf" value="{token()}"><td>{escape(str(r["code"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{r["volume_gb"]}</td><td>{r["months"]}</td><td><input class="field" type="number" min="0" max="1000000000000" name="price" value="{r["price"]}" required></td><td><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></td><td><button class="btn">ذخیره</button></td></form></tr>'
+  code=escape(str(r["code"]),quote=True)
+  volume="نامحدود" if int(r["volume_gb"])==0 else f'{r["volume_gb"]} GB'
+  protocol=escape(str(r["protocol"]).upper())
+  status="فعال" if r["enabled"] else "غیرفعال"
+  html+=(f'<article class="glass panel plan-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="pill">{status}</span><b>{protocol}</b></div>'
+    f'<h2 style="font-size:26px;margin:15px 0 5px">{volume}</h2><p class="muted">{r["months"]} ماه · Inbound #{r["inbound_id"]}</p>'
+    f'<h3 style="color:var(--cyan)">{r["price"]:,} تومان</h3>'
+    f'<form method="post" action="/plans/{code}" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">'
+    f'<input type="hidden" name="_csrf" value="{token()}">'
+    f'<div><label>حجم (GB)</label><input class="field" type="number" min="0" max="10000" name="volume_gb" value="{r["volume_gb"]}" required></div>'
+    f'<div><label>مدت (ماه)</label><input class="field" type="number" min="1" max="36" name="months" value="{r["months"]}" required></div>'
+    f'<div><label>قیمت (تومان)</label><input class="field" type="number" min="0" max="1000000000000" name="price" value="{r["price"]}" required></div>'
+    f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
+    f'<div><button class="btn">ذخیره تغییرات</button></div></form></article>')
+ html+='</section>'
  return page("مدیریت پلن‌های فروش",html+'</table></section>')
 @app.post("/plans/add")
 @auth
@@ -239,10 +252,10 @@ def plan_add():
 def plan_update(code):
  check()
  try:
-  price=int(request.form["price"]);enabled=int(request.form["enabled"])
-  if not 0<=price<=10**12 or enabled not in (0,1):raise ValueError()
+  price=int(request.form["price"]);enabled=int(request.form["enabled"]);volume=int(request.form["volume_gb"]);months=int(request.form["months"])
+  if not 0<=price<=10**12 or enabled not in (0,1) or not 0<=volume<=10000 or not 1<=months<=36:raise ValueError()
   with db() as c:
-   cur=c.execute("update plans set price=?,enabled=? where code=?",(price,enabled,code))
+   cur=c.execute("update plans set price=?,enabled=?,volume_gb=?,months=? where code=?",(price,enabled,volume,months,code))
    if cur.rowcount!=1:abort(404)
    c.commit()
   flash("پلن ذخیره شد.")
@@ -316,3 +329,7 @@ def account_action(account_id,action):
   app.logger.exception("web account operation failed")
   flash(str(exc)[:400])
  return redirect("/accounts")
+
+
+# Register additional admin pages after the core Flask app and routes exist.
+from . import web_extra  # noqa: E402,F401
