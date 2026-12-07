@@ -345,6 +345,12 @@ def finance_export_csv():
               AND date(COALESCE(processed_at,created_at)) BETWEEN ? AND ?
         """, (start, end)).fetchall():
             rows.append((row["dt"], "representative_settlement", row["id"], str(row["representative_id"]), row["amount"], "outflow", ""))
+        for row in conn.execute("""
+            SELECT created_at dt,id,amount,representative_id
+            FROM representative_finance_ledger WHERE entry_type='commission'
+              AND date(created_at) BETWEEN ? AND ?
+        """, (start, end)).fetchall():
+            rows.append((row["dt"], "commission_accrual", row["id"], str(row["representative_id"]), row["amount"], "liability", "commission earned by representative"))
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["date", "type", "reference_id", "category", "amount_toman", "direction", "description"])
