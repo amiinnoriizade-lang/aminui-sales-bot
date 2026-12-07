@@ -142,3 +142,6 @@ echo "سرویس: $SERVICE"
 echo "ساخت حساب واقعی فعال است؛ Inbound و روش پرداخت را از منوی مدیریت ربات تنظیم کنید."
 echo "برای اجرا: systemctl start $SERVICE"
 echo "برای گزارش: journalctl -u $SERVICE -f"
+echo
+echo "=== نصب وب‌پنل مدیریت فروش ==="
+bash "$APP_DIR/install-web.sh"
