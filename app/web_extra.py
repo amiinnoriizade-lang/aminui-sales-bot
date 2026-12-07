@@ -402,6 +402,20 @@ def _panel_client():
     return VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)
 
 
+def _rollback_imported_inbounds(inbound_ids):
+    if not inbound_ids:
+        return
+    client=_panel_client()
+    async def rollback():
+        try:
+            for iid in reversed(inbound_ids):
+                try: await client.delete_inbound(iid)
+                except Exception: app.logger.exception("VPN-UI rollback failed for inbound %s",iid)
+        finally:
+            await client.close()
+    asyncio.run(rollback())
+
+
 def _schedule_restore_restart():
     import subprocess
     import threading
@@ -473,6 +487,9 @@ def restore_upload():
     if not uploaded or not uploaded.filename:
         flash("فایل بکاپ انتخاب نشده است."); return redirect("/restore")
     data=uploaded.read()
+    imported_ids=[]
+    restore_installed=False
+    bot_stopped=False
     try:
         bundle=read_archive(data)
         root=Path(__file__).resolve().parent.parent
@@ -490,7 +507,6 @@ def restore_upload():
             staged_db.write_bytes(bundle["database"])
 
             client=_panel_client()
-            imported=[]
             mapping={}
             async def import_panel():
                 try:
@@ -524,13 +540,14 @@ def restore_upload():
                                 f"پنل Inbound شماره {old_id} را وارد کرد اما شناسه جدید آن قابل تشخیص نیست؛ بازیابی متوقف شد."
                             )
                         new_id=int(new_id)
-                        imported.append(new_id)
+                        imported_ids.append(new_id)
                         mapping[old_id]=new_id
                     return True
                 except Exception:
-                    for iid in reversed(imported):
+                    for iid in reversed(imported_ids):
                         try: await client.delete_inbound(iid)
                         except Exception: app.logger.exception("VPN-UI rollback failed for inbound %s",iid)
+                    imported_ids.clear()
                     raise
                 finally:
                     await client.close()
@@ -548,9 +565,11 @@ def restore_upload():
                 if active:
                     subprocess.run(["systemctl","stop","aminui-sales-bot.service"],
                                    check=True,timeout=30)
+                    bot_stopped=True
             safety=atomic_install(
                 dbpath(),staged_db.read_bytes(),env_path,env_data,root/"data"/"restore-safety"
             )
+            restore_installed=True
         _audit("backup.restore",f"full restore completed; inbounds={len(bundle['inbounds'])}")
         _schedule_restore_restart()
         flash(
@@ -559,8 +578,16 @@ def restore_upload():
         )
         return redirect("/login")
     except BackupError as exc:
+        if imported_ids and not restore_installed:
+            try: _rollback_imported_inbounds(imported_ids)
+            except Exception: app.logger.exception("could not roll back imported VPN-UI Inbounds")
+        if bot_stopped and not restore_installed: _schedule_restore_restart()
         flash("بازیابی انجام نشد: "+str(exc)[:400])
     except Exception as exc:
+        if imported_ids and not restore_installed:
+            try: _rollback_imported_inbounds(imported_ids)
+            except Exception: app.logger.exception("could not roll back imported VPN-UI Inbounds")
+        if bot_stopped and not restore_installed: _schedule_restore_restart()
         app.logger.exception("full AMIN SALES restore failed")
         flash("بازیابی کامل ناموفق بود: "+str(exc)[:350])
     return redirect("/restore")
