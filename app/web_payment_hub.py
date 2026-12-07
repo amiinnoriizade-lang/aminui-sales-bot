@@ -272,14 +272,14 @@ def payment_method_select(raw_token):
     digest=hashlib.sha256(raw_token.encode()).hexdigest()
     with closing(db()) as c:
         ensure_hub_tables(c)
-        row=c.execute("""SELECT s.*,o.username,o.plan_code,o.status AS order_status
+        row=c.execute("""SELECT s.*,o.username,o.plan_code,o.status AS order_status,o.amount AS current_amount
           FROM payment_checkout_sessions s JOIN orders o ON o.id=s.order_id
           WHERE s.token_hash=?""",(digest,)).fetchone()
         methods=list_hosted_methods(c); wallets=list_wallet_methods(c,enabled_only=True)
         from .payment_gateways import get_provider_config
         banks=[(key,label) for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال"))
                if (get_provider_config(c,key) or {}).get("enabled")]
-    if not row or row["status"]!="pending" or row["order_status"]!="awaiting_receipt" or row["expires_at"]<=datetime.now(timezone.utc).isoformat(): abort(404)
+    if not row or row["status"]!="pending" or row["order_status"]!="awaiting_receipt" or int(row["current_amount"])!=int(row["amount_toman"]) or row["expires_at"]<=datetime.now(timezone.utc).isoformat(): abort(404)
     choices=[]
     for key,label in banks: choices.append((key,label,"پرداخت بانکی"))
     for m in methods:
@@ -305,9 +305,9 @@ def payment_method_select_submit(raw_token):
         base=_base()
         with closing(db()) as c:
             ensure_hub_tables(c)
-            session_row=c.execute("""SELECT s.*,o.status AS order_status FROM payment_checkout_sessions s
+            session_row=c.execute("""SELECT s.*,o.status AS order_status,o.amount AS current_amount FROM payment_checkout_sessions s
               JOIN orders o ON o.id=s.order_id WHERE s.token_hash=?""",(digest,)).fetchone()
-            if not session_row or session_row["status"]!="pending" or session_row["order_status"]!="awaiting_receipt" or session_row["expires_at"]<=datetime.now(timezone.utc).isoformat():
+            if not session_row or session_row["status"]!="pending" or session_row["order_status"]!="awaiting_receipt" or int(session_row["current_amount"])!=int(session_row["amount_toman"]) or session_row["expires_at"]<=datetime.now(timezone.utc).isoformat():
                 abort(404)
             order_id=int(session_row["order_id"]); order_amount=int(session_row["amount_toman"])
             prior=c.execute("SELECT status FROM payment_hub_transactions WHERE order_id=?",(order_id,)).fetchone()
@@ -323,14 +323,14 @@ def payment_method_select_submit(raw_token):
                 if not cfg or not cfg["enabled"]: raise ValueError("درگاه بانکی فعال نیست.")
                 child,child_hash=new_checkout_token()
                 c.execute("""INSERT INTO gateway_payments(order_id,provider,token_hash,amount_toman,amount_rial,status)
-                  VALUES(?,?,?,?,?,'pending')""",(order_id,method_key,child_hash,order_amount,order_amount*10))
+                  VALUES(?,?,?,?,?,'pending') ON CONFLICT(order_id) DO UPDATE SET provider=excluded.provider,token_hash=excluded.token_hash,amount_toman=excluded.amount_toman,amount_rial=excluded.amount_rial,gateway_token='',reference='',status='pending',updated_at=CURRENT_TIMESTAMP""",(order_id,method_key,child_hash,order_amount,order_amount*10))
                 link=base+"/checkout/"+child
             elif hosted and hosted["enabled"]:
                 child,child_hash=new_hub_token(); idem=secrets.token_urlsafe(24); cfg=hosted["config"]
                 amount=_amount_for_currency(order_amount,cfg["toman_per_unit"])
                 c.execute("""INSERT INTO payment_hub_transactions(order_id,method_key,token_hash,idempotency_key,
                   amount_toman,requested_amount,requested_currency,status)
-                  VALUES(?,?,?,?,?,?,?,'open')""",(order_id,method_key,child_hash,idem,order_amount,amount,cfg["currency"]))
+                  VALUES(?,?,?,?,?,?,?,'open') ON CONFLICT(order_id) DO UPDATE SET method_key=excluded.method_key,token_hash=excluded.token_hash,idempotency_key=excluded.idempotency_key,provider_payment_id='',checkout_url='',amount_toman=excluded.amount_toman,requested_amount=excluded.requested_amount,requested_currency=excluded.requested_currency,status='open',reference='',provider_payload='',updated_at=CURRENT_TIMESTAMP""",(order_id,method_key,child_hash,idem,order_amount,amount,cfg["currency"]))
                 link=base+"/pay/"+child
             elif wallet:
                 child,child_hash=new_hub_token()
@@ -338,7 +338,7 @@ def payment_method_select_submit(raw_token):
                 expires=(datetime.now(timezone.utc)+timedelta(minutes=60)).isoformat()
                 c.execute("""INSERT INTO crypto_wallet_payments(order_id,method_key,token_hash,amount_toman,
                   expected_amount,asset,network,wallet_address,confirmations,instructions,status,expires_at)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?)""",
+                  VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(order_id) DO UPDATE SET method_key=excluded.method_key,token_hash=excluded.token_hash,amount_toman=excluded.amount_toman,expected_amount=excluded.expected_amount,asset=excluded.asset,network=excluded.network,wallet_address=excluded.wallet_address,confirmations=excluded.confirmations,instructions=excluded.instructions,txid='',status='pending',expires_at=excluded.expires_at,updated_at=CURRENT_TIMESTAMP""",
                   (order_id,method_key,child_hash,order_amount,expected,wallet["asset"],wallet["network"],
                    wallet["wallet_address"],int(wallet["confirmations"]),wallet["instructions"],expires))
                 link=base+"/pay/"+child
