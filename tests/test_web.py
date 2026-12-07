@@ -252,8 +252,8 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"Telegram Stars", page.data)
         self.assertIn(b'name="stars_per_1000_toman"', page.data)
-        self.assertNotIn("زرین‌پال".encode(), page.data)
-        self.assertNotIn("زیبال".encode(), page.data)
+        self.assertNotIn(b'name="merchant_id"', page.data)
+        self.assertNotIn(b'name="enabled"', page.data)
         response = self.client.post("/payments/stars", data={
             "_csrf": self.csrf, "stars_per_1000_toman": "25"
         })
@@ -265,6 +265,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(value, "25")
 
     def test_stars_payment_rate_rejects_invalid_values(self):
+        self.client.get("/payments")
         for value in ("0", "1001", "-1", "1.5", "abc", ""):
             response = self.client.post("/payments/stars", data={
                 "_csrf": self.csrf, "stars_per_1000_toman": value
