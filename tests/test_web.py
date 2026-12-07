@@ -678,5 +678,43 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(days, "7,3,1")
 
 
+
+    def test_sales_automation_settings_validate_hours_and_template(self):
+        page = self.client.get("/automation")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("پیگیری خودکار سفارش".encode(), page.data)
+        saved = self.client.post(
+            "/automation",
+            data={
+                "_csrf": self.csrf,
+                "enabled": "1",
+                "hours": "2,24",
+                "template": "Order #{order_id} for {username}: {amount} toman",
+            },
+        )
+        self.assertEqual(saved.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            values = dict(db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'sales_reminder_%' OR key='sales_reminders_enabled'"
+            ).fetchall())
+        self.assertEqual(values["sales_reminders_enabled"], "1")
+        self.assertEqual(values["sales_reminder_hours"], "2,24")
+        self.assertIn("{order_id}", values["sales_reminder_template"])
+        invalid = self.client.post(
+            "/automation",
+            data={
+                "_csrf": self.csrf,
+                "enabled": "1",
+                "hours": "0,200",
+                "template": "invalid",
+            },
+        )
+        self.assertEqual(invalid.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            hours = db.execute(
+                "SELECT value FROM settings WHERE key='sales_reminder_hours'"
+            ).fetchone()[0]
+        self.assertEqual(hours, "2,24")
+
 if __name__ == "__main__":
     unittest.main()

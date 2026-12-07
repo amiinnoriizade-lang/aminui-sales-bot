@@ -13,6 +13,7 @@ from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
 from .protocols import SUPPORTED_PROTOCOLS
+from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
@@ -367,6 +368,22 @@ async def main():
   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number); cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name); paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
   card=(f'\\nشماره کارت: <code>{escape(card_number)}</code>\\nبه نام: {escape(cardholder)}' if card_number else '\\nاطلاعات کارت هنوز توسط مدیر تنظیم نشده است.')
   await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\\nمبلغ: <b>{plan["price"]:,} تومان</b>{card}\\n{escape(paytext)}\\nپس از واریز تصویر رسید را ارسال کنید.')
+
+ @dp.callback_query(F.data.startswith('remindorder:'))
+ async def resume_payment_receipt(c:CallbackQuery,state):
+  await c.answer()
+  try: oid=int(c.data.split(':',1)[1])
+  except Exception: return await c.message.answer('شناسه سفارش نامعتبر است.')
+  order=await get_order(cfg.database_path,oid)
+  if not order or int(order['telegram_id'])!=int(c.from_user.id):
+   return await c.message.answer('این سفارش متعلق به شما نیست.')
+  if order['status']!='awaiting_receipt':
+   return await c.message.answer('این سفارش دیگر در انتظار رسید نیست؛ وضعیت فعلی: '+escape(str(order['status'])))
+  await state.update_data(order_id=oid)
+  await state.set_state(Flow.receipt)
+  await c.message.answer(
+   f'ارسال رسید برای سفارش #{oid} فعال شد. مبلغ: {int(order["amount"]):,} تومان. تصویر رسید را همین‌جا ارسال کنید.'
+  )
 
  @dp.callback_query(F.data=='myorders')
  async def myorders(c:CallbackQuery):
@@ -963,16 +980,38 @@ async def main():
     logging.exception('renewal reminder cycle failed')
    await asyncio.sleep(6*60*60)
 
+ async def sales_automation_worker():
+  while True:
+   try:
+    async def send_payment_reminder(uid,message,order_id):
+     await bot.send_message(
+      uid,escape(message),
+      reply_markup=kb([[('📎 ارسال رسید سفارش',f'remindorder:{order_id}')]])
+     )
+    result=await run_sales_reminder_cycle(
+     cfg.database_path,send_payment_reminder
+    )
+    if result.get('sent') or result.get('failed'):
+     logging.info('sales automation reminders: %s',result)
+   except asyncio.CancelledError:
+    raise
+   except Exception:
+    logging.exception('sales automation reminder cycle failed')
+   await asyncio.sleep(15*60)
+
  reminder_task=asyncio.create_task(renewal_reminder_worker())
+ sales_task=asyncio.create_task(sales_automation_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
   await dp.start_polling(bot)
  finally:
   reminder_task.cancel()
-  try:
-   await reminder_task
-  except asyncio.CancelledError:
-   pass
+  sales_task.cancel()
+  for task in (reminder_task,sales_task):
+   try:
+    await task
+   except asyncio.CancelledError:
+    pass
   await panel.close()
   await bot.session.close()
 if __name__=='__main__': asyncio.run(main())

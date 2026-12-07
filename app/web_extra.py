@@ -1337,4 +1337,78 @@ def renewal_settings_save():
     return redirect("/renewals")
 
 
+
+
+@bp.get("/automation")
+@auth
+def sales_automation_settings():
+    from .sales_automation import DEFAULT_TEMPLATE
+    with closing(db()) as c:
+        _ensure_tables(c)
+        enabled = _setting(c, "sales_reminders_enabled", "1")
+        hours = _setting(c, "sales_reminder_hours", "2,24")
+        template = _setting(c, "sales_reminder_template", DEFAULT_TEMPLATE)
+    body = (
+        '<section class="glass panel"><h3>پیگیری خودکار سفارش‌های بدون رسید</h3>'
+        '<p class="muted">برای سفارش‌هایی که هنوز تصویر رسید ندارند، پیام پیگیری زمان‌بندی‌شده ارسال می‌شود. '
+        'با ثبت رسید یا تغییر وضعیت سفارش، یادآوری‌های باقی‌مانده لغو می‌شوند.</p>'
+        '<form method="post" action="/automation" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label><input type="checkbox" name="enabled" value="1" {"checked" if enabled == "1" else ""}> فعال‌سازی پیگیری خودکار</label></div>'
+        f'<div><label>ساعت پس از ثبت سفارش (۱ تا ۱۶۸؛ با کاما جدا کن)</label><input class="field" name="hours" value="{escape(hours, quote=True)}" required></div>'
+        '<div class="wide"><label>متن پیام یادآوری</label>'
+        f'<textarea class="field" name="template" rows="5" maxlength="1000" required>{escape(template)}</textarea>'
+        '<p class="muted">متغیرهای مجاز: {order_id} ، {username} ، {amount}</p></div>'
+        '<div><button class="btn">ذخیره تنظیمات اتوماسیون</button></div></form>'
+        '<p class="muted">ارسال‌ها در صف پایدار ذخیره می‌شوند؛ خطاها تا پنج بار با فاصله ۱۵ دقیقه تلاش مجدد می‌شوند. '
+        'برای ارسال رسید، مشتری دکمه پیام را می‌زند و حالت ارسال رسید همان سفارش فعال می‌شود.</p></section>'
+    )
+    return page("اتوماسیون فروش", body)
+
+
+@bp.post("/automation")
+@auth
+def sales_automation_settings_save():
+    check()
+    enabled = "1" if request.form.get("enabled") == "1" else "0"
+    raw_hours = request.form.get("hours", "")
+    template = request.form.get("template", "").strip()
+    try:
+        hours = []
+        for part in raw_hours.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if not part.isdigit() or not 1 <= int(part) <= 168:
+                raise ValueError("زمان پیگیری باید عددی بین ۱ تا ۱۶۸ ساعت باشد.")
+            if int(part) not in hours:
+                hours.append(int(part))
+        if not hours or len(hours) > 5:
+            raise ValueError("حداقل یک و حداکثر پنج زمان پیگیری وارد کنید.")
+        if not template or len(template) > 1000:
+            raise ValueError("متن یادآوری باید بین ۱ تا ۱۰۰۰ نویسه باشد.")
+        try:
+            template.format(order_id=123, username="sample_user", amount="10000")
+        except (KeyError, ValueError, IndexError):
+            raise ValueError("متن پیام فقط می‌تواند از متغیرهای order_id، username و amount استفاده کند.")
+        hours_value = ",".join(str(x) for x in sorted(hours))
+        with closing(db()) as c:
+            _ensure_tables(c)
+            for key, value in (
+                ("sales_reminders_enabled", enabled),
+                ("sales_reminder_hours", hours_value),
+                ("sales_reminder_template", template),
+            ):
+                c.execute(
+                    "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, value),
+                )
+            c.commit()
+        _audit("sales_automation.settings.update", f"enabled={enabled}; hours={hours_value}")
+        flash("تنظیمات اتوماسیون فروش ذخیره شد.")
+    except ValueError as exc:
+        flash(str(exc))
+    return redirect("/automation")
+
+
 app.register_blueprint(bp)

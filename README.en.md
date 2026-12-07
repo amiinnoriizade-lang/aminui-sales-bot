@@ -304,3 +304,13 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Enforced open-credit exposure, maximum order amount, maximum pending-order count, and daily/monthly sales amount caps.
 - Open credit is the total amount of awaiting-receipt, review, processing, and unknown-provisioning orders; zero means unlimited.
 - Representative performance reports show paid revenue, successful orders, customers, active accounts, commissions, settlements, wallet balance, pending exposure, and the last 30 days of sales.
+
+
+### Stage 5 — Automated sales follow-ups
+- Durable queue for payment reminders on orders that are still awaiting a receipt.
+- Admin-configurable reminder schedule (1–168 hours, up to five thresholds) and message template.
+- Supported template variables: `{order_id}`, `{username}`, and `{amount}`.
+- A secure quick action returns the customer to the exact order and reactivates receipt-upload state.
+- Pending reminders are cancelled when a receipt is attached or the order changes state.
+- Failed sends retry every 15 minutes up to five attempts; jobs older than seven days expire.
+- The worker runs with the bot process; no external cron is required.
