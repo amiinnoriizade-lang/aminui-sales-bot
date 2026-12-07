@@ -146,7 +146,7 @@ STAFF_PERMISSION_PREFIXES = {
  "/promotions": "promotions.manage", "/support": "support.manage",
  "/representatives": "representatives.manage", "/backup": "system.backup",
  "/restore": "system.restore", "/activity": "audit.view", "/system": "system.view",
- "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view",
+ "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view", "/api/system-health": "system.view",
  "/api/inbound-health": "monitoring.view"
 }
 def _staff_permission(path,method='GET'):
