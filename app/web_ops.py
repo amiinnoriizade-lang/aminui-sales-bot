@@ -132,6 +132,9 @@ async def _reject_order_async(order_id):
         cur = await db.execute(
             "UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP "
             "WHERE id=? AND status='review'", (order_id,))
+        await db.execute(
+            "UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",
+            (order_id,))
         await db.commit()
     if cur.rowcount != 1:
         raise ValueError("فقط سفارش‌های در انتظار بررسی قابل رد هستند.")
