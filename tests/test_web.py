@@ -283,6 +283,12 @@ class TestWebAdmin(unittest.TestCase):
             db.row_factory = sqlite3.Row
             ensure_hub_tables(db)
             ensure_payment_tables(db)
+            db.execute("ALTER TABLE orders ADD COLUMN paid_at TEXT")
+            db.execute("""CREATE TABLE IF NOT EXISTS payment_reconciliations(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,
+                telegram_id INTEGER NOT NULL,amount INTEGER NOT NULL,method TEXT NOT NULL DEFAULT 'manual_receipt',
+                reference TEXT NOT NULL DEFAULT '',receipt_file_id TEXT,status TEXT NOT NULL DEFAULT 'needs_review',
+                reconciled_by TEXT NOT NULL DEFAULT '',reconciled_at TEXT,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
             db.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
             db.executemany("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [
                 ("manual_payment_enabled","1"),("card_number","6037991234567890"),
