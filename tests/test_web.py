@@ -41,9 +41,12 @@ class TestWebAdmin(unittest.TestCase):
                 INSERT INTO orders VALUES(7,12345,'basic','buyer2','vless',4,20,1,100000,'review','telegram-file',NULL,NULL,NULL,'udp','2026-12-02','2026-12-02');
                 INSERT INTO plans VALUES('basic','vless',4,20,1,100000,1,'udp');
             """)
-        from app.web import app
-        app.config.update(TESTING=True)
-        self.app = app
+        import app.web as web
+        web.USER = "test"
+        web.PASSWORD = "test-only-password"
+        web.app.secret_key = "test-session-secret"
+        web.app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
+        self.app = web.app
         self.client = app.test_client()
         response = self.client.get("/login")
         match = re.search(rb'name="_csrf" value="([^"]+)"', response.data)
@@ -90,7 +93,10 @@ class TestWebAdmin(unittest.TestCase):
             row = db.execute("SELECT price,enabled FROM plans WHERE code='basic'").fetchone()
         self.assertEqual(row, (250000, 0))
 
-    def test_plan_creation_is_persisted(self):
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"}
+    ])
+    def test_plan_creation_is_persisted(self, _inbounds):
         response = self.client.post("/plans/add", data={
             "_csrf": self.csrf, "code": "vless-50g-2m", "protocol": "vless",
             "inbound_id": "4", "volume_gb": "50", "months": "2",
@@ -103,6 +109,49 @@ class TestWebAdmin(unittest.TestCase):
                 "FROM plans WHERE code='vless-50g-2m'"
             ).fetchone()
         self.assertEqual(row, ("vless", 4, 50, 2, 300000, 1, "udp"))
+
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"}
+    ])
+    def test_plan_creation_rejects_protocol_mismatch(self, _inbounds):
+        response = self.client.post("/plans/add", data={
+            "_csrf": self.csrf, "code": "wrong-protocol", "protocol": "l2tp",
+            "inbound_id": "4", "volume_gb": "10", "months": "1",
+            "price": "1000", "transport": "udp"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT count(*) FROM plans WHERE code='wrong-protocol'"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    @patch("app.web.live_plan_inbounds", return_value=[])
+    def test_plan_creation_rejects_missing_or_disabled_inbound(self, _inbounds):
+        response = self.client.post("/plans/add", data={
+            "_csrf": self.csrf, "code": "missing-inbound", "protocol": "vless",
+            "inbound_id": "999", "volume_gb": "10", "months": "1",
+            "price": "1000", "transport": "udp"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT count(*) FROM plans WHERE code='missing-inbound'"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"},
+        {"id": 5, "protocol": "pptp", "port": 1723, "remark": "unsupported"},
+        {"id": 6, "protocol": "openvpn", "port": 444, "remark": ""}
+    ])
+    def test_plans_page_lists_only_supported_live_inbounds(self, _inbounds):
+        response = self.client.get("/plans")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"#4", response.data)
+        self.assertIn(b"#6", response.data)
+        self.assertNotIn(b"#5", response.data)
+        self.assertIn(b"plan-inbound", response.data)
 
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
