@@ -74,6 +74,20 @@ class TestWebAdmin(unittest.TestCase):
         except FileNotFoundError:
             pass
 
+    def test_theme_toggle_is_available_and_persists_preference_in_browser(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'id="theme-toggle"', response.data)
+        self.assertIn(b'amin-sales-theme', response.data)
+        self.assertIn(b':root[data-theme="light"]', response.data)
+
+    def test_theme_toggle_is_also_available_on_login_page(self):
+        client = self.app.test_client()
+        response = client.get("/login")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'id="theme-toggle"', response.data)
+        self.assertIn(b'amin-sales-theme', response.data)
+
     def test_orders_show_receipt_and_safe_actions(self):
         response = self.client.get("/orders")
         self.assertEqual(response.status_code, 200)
