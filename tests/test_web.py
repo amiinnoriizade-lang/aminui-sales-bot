@@ -572,7 +572,7 @@ class TestWebAdmin(unittest.TestCase):
         response = self.client.get("/customers?q=buyer")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/customers/12345", response.data)
-        self.assertIn(b"پرونده مشتریان", response.data)
+        self.assertIn("پرونده مشتریان".encode(), response.data)
         missing = self.client.get("/customers?q=not-a-customer")
         self.assertIn("مشتری‌ای با این فیلتر".encode(), missing.data)
 
@@ -592,7 +592,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn("تماس برای تمدید".encode(), profile.data)
         self.assertIn(b"VIP", profile.data)
         self.assertIn("تمدید نزدیک".encode(), profile.data)
-        self.assertIn(b"تاریخچه فعالیت", profile.data)
+        self.assertIn("تاریخچه فعالیت".encode(), profile.data)
 
     def test_customer_profile_does_not_expose_saved_credentials(self):
         response = self.client.get("/customers/12345")
