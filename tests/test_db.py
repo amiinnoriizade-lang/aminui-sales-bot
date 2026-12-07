@@ -103,4 +103,34 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_promotion_codes_apply_once_and_respect_usage_limit(self):
+  async def go():
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses) VALUES('SAVE20','percent',20,1)")
+    await db.commit()
+   oid,plan=await add_order(f,41,'basic','couponuser',2,'SAVE20')
+   self.assertEqual(plan['price'],80000)
+   self.assertEqual(plan['discount_amount'],20000)
+   with self.assertRaises(ValueError):
+    await add_order(f,41,'basic','couponuser2',2,'SAVE20')
+   with self.assertRaises(ValueError):
+    await add_order(f,42,'basic','couponuser3',2,'SAVE20')
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_expired_promotion_code_is_rejected(self):
+  async def go():
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,ends_at) VALUES('OLD','fixed',10000,'2000-01-01 00:00:00')")
+    await db.commit()
+   with self.assertRaises(ValueError):
+    await add_order(f,43,'basic','expireduser',2,'OLD')
+   os.unlink(f)
+  asyncio.run(go())
+
 if __name__=='__main__': unittest.main()
