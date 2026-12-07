@@ -133,4 +133,42 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_customer_referral_rewards_only_after_first_paid_order(self):
+  async def go():
+   from types import SimpleNamespace
+   from app.db import save_user,customer_referral_code,customer_referral_stats,attach_receipt,claim_order,finish_order
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':5,'months':1,'price':50000}])
+   referrer=SimpleNamespace(id=1001,username='referrer')
+   invited=SimpleNamespace(id=1002,username='invited')
+   await save_user(f,referrer)
+   code=await customer_referral_code(f,1001)
+   await save_user(f,invited,customer_referral_code=code)
+   self.assertEqual((await customer_referral_stats(f,1001))['total'],1)
+   oid,_=await add_order(f,1002,'basic','frienduser',2)
+   await attach_receipt(f,oid,1002,'receipt')
+   self.assertTrue(await claim_order(f,oid))
+   await finish_order(f,oid,'panel-id',(1002,'frienduser','vless',2,'panel-id','encrypted','frienduser',5,9999999999999,'active',oid,'udp'))
+   stats=await customer_referral_stats(f,1001)
+   self.assertEqual(stats['rewarded'],1)
+   self.assertEqual(stats['balance'],10000)
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_customer_cannot_refer_themselves(self):
+  async def go():
+   from types import SimpleNamespace
+   from app.db import save_user,customer_referral_code,customer_referral_stats
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   user=SimpleNamespace(id=2001,username='self')
+   await save_user(f,user)
+   code=await customer_referral_code(f,2001)
+   await save_user(f,user,customer_referral_code=code)
+   stats=await customer_referral_stats(f,2001)
+   self.assertEqual(stats['total'],0)
+   os.unlink(f)
+  asyncio.run(go())
+
 if __name__=='__main__': unittest.main()
