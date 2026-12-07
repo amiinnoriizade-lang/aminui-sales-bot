@@ -81,6 +81,12 @@ def _public_ip():
                 sock.close()
         except OSError:
             value = "نامشخص"
+        try:
+            import ipaddress
+            if value != "نامشخص" and not ipaddress.ip_address(value).is_global:
+                value = "نامشخص"
+        except ValueError:
+            value = "نامشخص"
     with _ip_lock:
         _ip_cached = (value, now)
     return value
