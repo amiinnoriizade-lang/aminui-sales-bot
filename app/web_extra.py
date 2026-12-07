@@ -14,7 +14,7 @@ from contextlib import closing
 from html import escape
 from io import BytesIO
 
-from flask import Blueprint, request, redirect, flash, abort, send_file
+from flask import Blueprint, request, redirect, flash, abort, send_file, jsonify
 
 from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
 
@@ -279,6 +279,72 @@ def promotion_toggle(code):
     _audit("promotion.toggle",f"promotion {code} toggled")
     flash("وضعیت کد تخفیف تغییر کرد.")
     return redirect("/promotions")
+
+
+@bp.get("/monitoring")
+@auth
+def inbound_monitoring():
+    checked_at=datetime.now().astimezone().isoformat(timespec="seconds")
+    error=None
+    rows=[]
+    try:
+        live=fetch_live_inbounds()
+        for item in live or []:
+            if not isinstance(item,dict): continue
+            try: iid=int(item.get("id"))
+            except (TypeError,ValueError): continue
+            try: port=int(item.get("port") or 0)
+            except (TypeError,ValueError): port=0
+            enabled=item.get("enable") in (True,1,"1")
+            rows.append({"id":iid,"protocol":str(item.get("protocol") or "unknown").lower(),
+                         "port":port,"remark":str(item.get("remark") or "")[:100],
+                         "enabled":enabled,"status":"enabled" if enabled else "disabled"})
+    except Exception:
+        app.logger.exception("live inbound monitoring request failed")
+        error="اتصال یا API پنل پاسخ نداد؛ وضعیت Inboundها نامشخص است و نباید آن‌ها را Down تلقی کرد."
+    enabled_count=sum(1 for x in rows if x["enabled"])
+    body='<section class="grid">'
+    stats=[("وضعیت اتصال پنل","نامشخص" if error else "متصل"),
+           ("کل Inboundها",len(rows)),("فعال",enabled_count),("غیرفعال",len(rows)-enabled_count)]
+    body+=''.join(f'<article class="glass stat"><small>{escape(k)}</small><strong>{escape(str(v))}</strong></article>' for k,v in stats)
+    body+='</section><section class="glass panel"><h3>پایش Inboundهای VPN-UI</h3>'
+    body+=f'<p class="muted">آخرین بررسی: {escape(checked_at)}</p>'
+    if error: body+=f'<div class="flash">{escape(error)}</div>'
+    elif not rows: body+='<div class="empty">API پنل پاسخ داد اما Inboundی گزارش نکرد.</div>'
+    else:
+        body+='<table><tr><th>ID</th><th>پروتکل</th><th>پورت</th><th>توضیح</th><th>وضعیت گزارش‌شده</th></tr>'
+        for row in rows:
+            body+=(f'<tr><td>#{row["id"]}</td><td>{escape(row["protocol"].upper())}</td><td>{row["port"]}</td>'
+                   f'<td>{escape(row["remark"] or "—")}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td></tr>')
+        body+='</table>'
+    body+='<p class="muted">این پایش فقط‌خواندنی است؛ وضعیت غیرفعال با قطع API اشتباه گرفته نمی‌شود و هیچ Inbound یا سرویسی به‌صورت خودکار restart نمی‌شود.</p>'
+    body+='<a class="btn" href="/monitoring">بررسی دوباره</a></section>'
+    return page("پایش هوشمند Inboundها",body)
+
+
+@bp.get("/api/inbound-health")
+@auth
+def inbound_health_api():
+    checked_at=datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        live=fetch_live_inbounds()
+        rows=[]
+        for item in live or []:
+            if not isinstance(item,dict): continue
+            try: iid=int(item.get("id"))
+            except (TypeError,ValueError): continue
+            try: port=int(item.get("port") or 0)
+            except (TypeError,ValueError): port=0
+            enabled=item.get("enable") in (True,1,"1")
+            rows.append({"id":iid,"protocol":str(item.get("protocol") or "unknown").lower(),
+                         "port":port,"remark":str(item.get("remark") or "")[:100],
+                         "enabled":enabled,"status":"enabled" if enabled else "disabled"})
+        return jsonify({"ok":True,"checked_at":checked_at,"count":len(rows),
+                        "enabled":sum(1 for x in rows if x["enabled"]),"inbounds":rows})
+    except Exception:
+        app.logger.exception("inbound health API failed")
+        return jsonify({"ok":False,"checked_at":checked_at,"status":"unknown",
+                        "error":"VPN-UI API unavailable; inbound state is unknown"}),503
 
 
 @bp.get("/services")
