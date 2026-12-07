@@ -135,7 +135,9 @@ async def main():
   if not await claim_order(cfg.database_path,oid): return await c.message.answer('این سفارش قبلاً بررسی شده یا در وضعیت تأیید نیست.')
   o=await get_order(cfg.database_path,oid)
   try:
-   ovpn_profile=None
+   connection_file=None
+   connection_filename=None
+   connection_text=""
    write_started=False
    if o['renewal_account_id']:
     async with connect(cfg.database_path) as db:
@@ -145,26 +147,24 @@ async def main():
     if existing['protocol']!='openvpn': render_connection(cfg,existing['protocol'],inbound_obj,existing['username'],'PREFLIGHT')
     if existing['protocol']=='openvpn':
      validate_openvpn_transport(inbound_obj,existing['transport'])
-     ovpn_profile=await panel.download_openvpn_profile(existing['inbound_id'],existing['transport'])
+     await panel.download_openvpn_profile(existing['inbound_id'],existing['transport'])
     write_started=True
     new_expiry=await renew_panel_account(panel,existing,o['months'],o['volume_gb'])
-    if existing['protocol']=='openvpn':
-     conn=f"OpenVPN {existing['transport'].upper()}\nنام کاربری: {existing['username']}\nرمز عبور: {box.dec(existing['credential_enc'])}"
-    else:
-     conn=render_connection(cfg,existing['protocol'],inbound_obj,existing['username'],box.dec(existing['credential_enc']))
+    connection_text,connection_filename,connection_file=await get_connection_details(
+     panel,cfg,existing['protocol'],inbound_obj,existing['username'],
+     box.dec(existing['credential_enc']),existing['panel_identity'],existing['transport'])
     await finish_renewal(cfg.database_path,oid,existing['id'],new_expiry,o['volume_gb'])
    else:
     inbound_obj=await panel.get_inbound(o['inbound_id'])
     if o['protocol']!='openvpn': render_connection(cfg,o['protocol'],inbound_obj,o['username'],'PREFLIGHT')
     if o['protocol']=='openvpn':
      validate_openvpn_transport(inbound_obj,o['transport'])
-     ovpn_profile=await panel.download_openvpn_profile(o['inbound_id'],o['transport'])
+     await panel.download_openvpn_profile(o['inbound_id'],o['transport'])
     write_started=True
     made=await create_panel_account(panel,cfg,o['protocol'],o['inbound_id'],o['username'],o['telegram_id'],o['volume_gb'],o['months'],transport=o['transport'],inbound_obj=inbound_obj)
-    if o['protocol']=='openvpn':
-     conn=f"OpenVPN {o['transport'].upper()}\nنام کاربری: {o['username']}\nرمز عبور: {made['credential']}"
-    else:
-     conn=render_connection(cfg,o['protocol'],inbound_obj,o['username'],made['credential'])
+    connection_text,connection_filename,connection_file=await get_connection_details(
+     panel,cfg,o['protocol'],inbound_obj,o['username'],made['credential'],
+     made['identity'],o['transport'])
     account_values=(o['telegram_id'],o['username'],o['protocol'],o['inbound_id'],made['identity'],box.enc(made['credential']),made['email'],o['volume_gb'],made['expiry_ms'],'active',oid,o['transport'])
     await finish_order(cfg.database_path,oid,made['identity'],account_values)
   except Exception as e:
@@ -179,10 +179,10 @@ async def main():
     await c.message.answer('بررسی اولیه پنل ناموفق بود و هنوز ساخت حسابی انجام نشده است. سفارش برای تلاش مجدد به فهرست بررسی مدیر برگشت. خطا: '+escape(str(e)[:250]))
    return
   try:
-   if ovpn_profile is not None:
-    await bot.send_document(o['telegram_id'],BufferedInputFile(ovpn_profile,filename=f"{o['username']}-{o['transport']}.ovpn"),caption=f'پرداخت سفارش #{oid} تأیید شد.\nپروتکل: OpenVPN {o["transport"].upper()}\nنام کاربری: <code>{escape(o["username"])}</code>\nرمز عبور: <code>{escape(box.dec(existing["credential_enc"]) if o["renewal_account_id"] else made["credential"])}</code>')
+   if connection_file is not None:
+    await bot.send_document(o['telegram_id'],BufferedInputFile(connection_file,filename=connection_filename or f"{o['username']}-config.txt"),caption=f'پرداخت سفارش #{oid} تأیید شد.\nپروتکل: {escape(o["protocol"].upper())}\nنام کاربری: <code>{escape(o["username"])}</code>')
    else:
-    await bot.send_message(o['telegram_id'],f'پرداخت سفارش #{oid} تأیید شد.\n{escape(conn)}',disable_web_page_preview=True)
+    await bot.send_message(o['telegram_id'],f'پرداخت سفارش #{oid} تأیید شد.\n{escape(connection_text)}',disable_web_page_preview=True)
    await c.message.answer('حساب ساخته و برای مشتری ارسال شد.')
   except Exception:
    logging.exception('account created but Telegram delivery failed for order %s',oid)
