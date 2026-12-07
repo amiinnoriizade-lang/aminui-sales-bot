@@ -387,3 +387,10 @@ The main administrator can inspect the bot host's CPU, RAM, disk, uptime, public
 The main administrator can link existing web-panel operator accounts to Telegram IDs or revoke that link. Staff use `/staff` to open a permission-specific menu. Current web-panel permissions and account active state are checked on each request, so disabling the account or removing a permission revokes Telegram access as well.
 
 CRM, promotions, support, finance reports, finance mutations, host monitoring, and automation settings are gated separately. Sensitive payment credentials, backup restoration, and direct VPN service administration remain web-only. See the [Telegram staff access guide](docs/TELEGRAM_STAFF.md).
+
+
+## Telegram Stars payments
+
+Purchases and renewals of digital services inside the bot use official Telegram Stars invoices (`XTR`). The bot validates invoice ownership and amount, records successful Telegram charge IDs uniquely in the finance ledger, and queues paid orders for administrator provisioning. Payment reminders are cancelled after success. Administrators can refund a paid order before service delivery with a confirmation step. The bot also supports `/paysupport`.
+
+Configure the Stars pricing rule in **Bot Admin → Payment Settings**. The default is 1 Star per 1,000 Toman; this is a merchant pricing rule, not an official exchange rate. Iranian bank gateways such as Zarinpal and Zibal are not enabled as in-bot payment options; digital services sold inside Telegram must use Stars. See [Payment setup and compliance](docs/PAYMENTS.md).
