@@ -114,6 +114,41 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 @media(max-width:1050px){.layout{grid-template-columns:215px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.layout{grid-template-columns:1fr}.side{position:relative;height:auto;padding:12px 14px;border-left:0;border-bottom:1px solid #37e8ef44}.logo{margin:4px 8px 13px;font-size:20px}nav{display:flex;overflow-x:auto;gap:7px;padding-bottom:3px}nav a{white-space:nowrap;margin:0;padding:10px 12px;font-size:12px;flex:none}.layout main{padding:22px 14px}.panel{padding:16px;margin-top:16px}.stat{padding:18px;min-height:112px}}
 @media(max-width:480px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{padding:15px 13px}.stat small{font-size:11px}.stat strong{font-size:22px}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.login{padding:25px 20px}.login-brand .logo{font-size:27px}}
+
+/* Live host monitor */
+.host-monitor{margin:24px 0 8px;padding:24px;overflow:hidden;border-color:#37e8ef55;background:radial-gradient(ellipse at 92% 0%,#a879ff20,transparent 36%),radial-gradient(ellipse at 0% 100%,#37e8ef13,transparent 40%),linear-gradient(145deg,#131e35f5,#0d1426f7)}
+.host-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.host-title{display:flex;align-items:center;gap:12px}.host-orb{width:42px;height:42px;display:grid;place-items:center;border-radius:14px;color:#07131d;background:linear-gradient(135deg,var(--cyan),var(--violet),var(--pink));box-shadow:0 0 25px #37e8ef66;font-size:21px;animation:host-float 4s ease-in-out infinite}
+.host-title h3{margin:0}.host-title p{margin:3px 0 0;color:var(--muted);font-size:11px}
+.host-live{display:inline-flex;align-items:center;gap:8px;color:#8effc8;border:1px solid #4be0a155;background:#4be0a112;border-radius:30px;padding:7px 12px;font-size:11px}
+.host-live i{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green);animation:host-pulse 1.7s infinite}
+.host-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
+.host-card{position:relative;min-width:0;padding:17px;border-radius:17px;border:1px solid #50648670;background:linear-gradient(145deg,#1b2944c9,#0d1528d9);overflow:hidden;transition:.25s}
+.host-card:hover{transform:translateY(-4px);border-color:#54e8ef99;box-shadow:0 12px 30px #0006,0 0 22px #37e8ef18}
+.host-card:after{content:"";position:absolute;width:100px;height:100px;border-radius:50%;right:-42px;bottom:-55px;background:var(--glow);filter:blur(35px);opacity:.28;pointer-events:none}
+.host-card-top{display:flex;align-items:center;justify-content:space-between;color:#aebbd3;font-size:12px;font-weight:700}
+.host-icon{font-size:19px;filter:drop-shadow(0 0 8px var(--glow))}
+.host-value{font-size:25px;font-weight:900;direction:ltr;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:12px 0 3px;color:var(--glow);text-shadow:0 0 18px color-mix(in srgb,var(--glow) 35%,transparent)}
+.host-sub{font-size:10px;color:#92a2bf;direction:rtl}
+.host-meter{height:6px;border-radius:10px;background:#ffffff12;margin-top:14px;overflow:hidden}
+.host-meter span{display:block;width:0;height:100%;border-radius:10px;background:linear-gradient(90deg,var(--glow),#fff);box-shadow:0 0 12px var(--glow);transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.host-ring{width:48px;height:48px;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--glow) var(--pct,0%),#ffffff12 0);box-shadow:0 0 17px color-mix(in srgb,var(--glow) 22%,transparent);position:relative}
+.host-ring:before{content:"";position:absolute;inset:5px;border-radius:50%;background:#121c31}
+.host-ring b{position:relative;font-size:10px;color:#f5f8ff;direction:ltr}
+.host-meta{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px;margin-top:13px}
+.host-meta-item{padding:13px 15px;border-radius:14px;border:1px solid #50648655;background:#ffffff05;min-width:0}
+.host-meta-item small{display:block;color:#8fa1bf;font-size:10px;margin-bottom:5px}
+.host-meta-item strong{display:block;color:#e7f4ff;font-size:13px;direction:ltr;text-align:right;overflow-wrap:anywhere}
+.host-foot{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:13px;color:#7789a8;font-size:10px}
+.host-scan{height:2px;position:absolute;left:0;right:0;top:0;background:linear-gradient(90deg,transparent,var(--cyan),var(--pink),transparent);opacity:.65;animation:host-scan 5s linear infinite}
+.host-error{color:#ffb1c6;font-size:12px}
+@keyframes host-pulse{50%{opacity:.35;box-shadow:0 0 3px var(--green)}}
+@keyframes host-float{50%{transform:translateY(-4px) rotate(4deg)}}
+@keyframes host-scan{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}
+@media(max-width:1050px){.host-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.host-monitor{padding:16px}.host-grid{gap:9px}.host-card{padding:13px}.host-value{font-size:21px}.host-meta{grid-template-columns:1fr 1fr}.host-meta-item:first-child{grid-column:span 2}}
+@media(prefers-reduced-motion:reduce){.host-orb,.host-live i,.host-scan{animation:none!important}.host-card,.host-meter span{transition:none!important}}
+
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
 def page(title,body,nav=True):
  menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/support">🎧 پشتیبانی</a><a href="/system">▣ منابع میزبان</a><a href="/backup">💾 پشتیبان‌گیری</a><a href="/activity">◷ رخدادها</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
@@ -135,7 +170,21 @@ def logout(): session.clear();return redirect("/login")
 def dashboard():
  with closing(db()) as c:
   users=c.execute("select count(*) from users").fetchone()[0]; accounts=c.execute("select count(*) from accounts where status='active'").fetchone()[0]; revenue=c.execute("select coalesce(sum(amount),0) from orders where status='paid'").fetchone()[0]; pending=c.execute("select count(*) from orders where status='review'").fetchone()[0]; rows=c.execute("select id,username,protocol,amount,status,created_at from orders order by id desc limit 10").fetchall()
- body='<section class="grid">'+''.join(f'<div class="glass stat"><small>{label}</small><strong>{value}</strong></div>' for label,value in [('کل مشتریان',users),('اشتراک فعال',accounts),('درآمد (تومان)',format(revenue,',')),('رسیدهای در انتظار',pending)])+'</section><section class="glass panel"><h3>آخرین سفارش‌ها</h3>'+table(rows,['id','username','protocol','amount','status','created_at'])+'</section>'
+ body='<section class="grid">'+''.join(f'<div class="glass stat"><small>{label}</small><strong>{value}</strong></div>' for label,value in [('کل مشتریان',users),('اشتراک فعال',accounts),('درآمد (تومان)',format(revenue,',')),('رسیدهای در انتظار',pending)])+'</section>'
+ body+='<section class="glass host-monitor" id="host-monitor"><div class="host-scan"></div><div class="host-head"><div class="host-title"><span class="host-orb">⌁</span><div><h3>مرکز فرماندهی سرور</h3><p>پایش زنده منابع سخت‌افزاری میزبان</p></div></div><span class="host-live"><i></i> سیستم آنلاین</span></div>'
+ body+='<div class="host-grid">'
+ for key,label,icon,color,sub in [("cpu","پردازنده CPU","◉","#37e8ef","درصد استفاده لحظه‌ای"),("ram","حافظه RAM","▤","#a879ff","حافظه در حال استفاده"),("disk","فضای ذخیره‌سازی","▰","#ff63b7","فضای دیسک اصلی")]:
+  body+=f'<article class="host-card" id="host-{key}" style="--glow:{color}"><div class="host-card-top"><span>{label}</span><span class="host-icon">{icon}</span></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><div style="min-width:0"><div class="host-value" id="{key}-value">--</div><div class="host-sub" id="{key}-sub">{sub}</div></div><div class="host-ring" id="{key}-ring"><b id="{key}-pct">--</b></div></div><div class="host-meter"><span id="{key}-bar"></span></div></article>'
+ body+='</div><div class="host-meta"><div class="host-meta-item"><small>IP عمومی سرور</small><strong id="host-ip">در حال دریافت…</strong></div><div class="host-meta-item"><small>مدت روشن بودن</small><strong id="host-uptime">--</strong></div><div class="host-meta-item"><small>هسته‌های CPU</small><strong id="host-cores">--</strong></div><div class="host-meta-item"><small>Load Average · 1 / 5 / 15</small><strong id="host-load">--</strong></div><div class="host-meta-item"><small>نام میزبان</small><strong id="host-name">--</strong></div></div><div class="host-foot"><span id="host-updated">در انتظار اولین نمونه اطلاعات…</span><span>به‌روزرسانی خودکار هر ۵ ثانیه</span></div><div id="host-error" class="host-error" role="status"></div></section>'
+ body+='<section class="glass panel"><h3>آخرین سفارش‌ها</h3>'+table(rows,['id','username','protocol','amount','status','created_at'])+'</section>'
+ body+="""<script>
+ (()=>{const el=id=>document.getElementById(id),fmt=n=>new Intl.NumberFormat('en-US').format(n),gb=n=>(n/1073741824).toFixed(1)+' GB';
+ function meter(key,pct){const p=Math.max(0,Math.min(100,Number(pct)||0));el(key+'-bar').style.width=p+'%';el(key+'-ring').style.setProperty('--pct',p+'%');el(key+'-pct').textContent=Math.round(p)+'%'}
+ function duration(s){s=Math.max(0,Number(s)||0);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+' روز ':'')+h+' ساعت '+m+' دقیقه'}
+ async function refresh(){try{const r=await fetch('/api/host-stats',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error('HTTP '+r.status);const x=await r.json();const cpu=x.cpu_percent??0,ram=x.ram||{},disk=x.disk||{};el('cpu-value').textContent=x.cpu_percent==null?'—':cpu.toFixed(1)+'%';el('cpu-sub').textContent=(x.cpu_cores||'—')+' هسته · '+(x.platform||'');meter('cpu',cpu);el('ram-value').textContent=gb(ram.used||0);el('ram-sub').textContent=gb(ram.used||0)+' از '+gb(ram.total||0);meter('ram',ram.percent);el('disk-value').textContent=gb(disk.used||0);el('disk-sub').textContent=gb(disk.free||0)+' آزاد از '+gb(disk.total||0);meter('disk',disk.percent);el('host-ip').textContent=x.public_ip||'نامشخص';el('host-uptime').textContent=duration(x.uptime_seconds);el('host-cores').textContent=String(x.cpu_cores||'—');el('host-load').textContent=(x.load_average||[]).join(' / ')||'—';el('host-name').textContent=x.hostname||'—';el('host-updated').textContent='آخرین دریافت: '+new Date(x.updated_at*1000).toLocaleTimeString('fa-IR');el('host-error').textContent=''}catch(e){el('host-error').textContent='دریافت اطلاعات سرور ناموفق بود؛ اتصال را بررسی کنید.';el('host-updated').textContent='ارتباط با سرویس پایش برقرار نشد.'}}
+ refresh();setInterval(refresh,5000)})();
+ </script>"""
+
  return page("داشبورد فروش",body)
 def table(rows,fields):
  if not rows:return '<div class="empty">موردی برای نمایش وجود ندارد.</div>'
@@ -352,3 +401,5 @@ def account_action(account_id,action):
 
 # Register additional admin pages after the core Flask app and routes exist.
 from . import web_extra  # noqa: E402,F401
+
+from . import host_monitor  # noqa: E402,F401
