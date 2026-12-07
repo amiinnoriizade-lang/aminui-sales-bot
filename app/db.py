@@ -75,6 +75,33 @@ async def init_db(path,plans,inbounds=None):
   await db.execute('CREATE INDEX IF NOT EXISTS idx_users_representative ON users(representative_id)')
   await db.execute('CREATE INDEX IF NOT EXISTS idx_orders_representative ON orders(representative_id)')
   await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_representative ON accounts(representative_id)')
+
+  # Auditable representative wallet and settlement ledger.
+  repcols={r['name'] for r in await (await db.execute('PRAGMA table_info(representatives)')).fetchall()}
+  if 'commission_percent' not in repcols:
+   await db.execute("ALTER TABLE representatives ADD COLUMN commission_percent REAL NOT NULL DEFAULT 0")
+  await db.execute("""CREATE TABLE IF NOT EXISTS representative_finance_ledger(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+   entry_type TEXT NOT NULL CHECK(entry_type IN ('opening_balance','commission','admin_credit','admin_debit','settlement')),
+   amount INTEGER NOT NULL CHECK(amount != 0), order_id INTEGER, settlement_id INTEGER,
+   entry_key TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '',
+   actor TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+  await db.execute("""CREATE TABLE IF NOT EXISTS representative_settlements(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+   amount INTEGER NOT NULL CHECK(amount > 0),
+   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','rejected')),
+   note TEXT NOT NULL DEFAULT '', admin_note TEXT NOT NULL DEFAULT '',
+   processed_by TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+   processed_at TEXT)""")
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_rep_finance_ledger_rep ON representative_finance_ledger(representative_id,id DESC)')
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_rep_settlements_status ON representative_settlements(status,id DESC)')
+  legacy=await (await db.execute('SELECT id,wallet_balance FROM representatives WHERE wallet_balance != 0')).fetchall()
+  for rep in legacy:
+   await db.execute("""INSERT OR IGNORE INTO representative_finance_ledger
+    (representative_id,entry_type,amount,entry_key,description,actor)
+    VALUES(?,'opening_balance',?,?,'موجودی اولیه منتقل‌شده از نسخه قبلی','migration')""",
+    (int(rep['id']),int(rep['wallet_balance']),"opening:"+str(int(rep['id']))))
+
   pcols={r['name'] for r in await (await db.execute('PRAGMA table_info(plans)')).fetchall()}
   if pcols and 'inbound_id' not in pcols:
    await db.execute('ALTER TABLE plans ADD COLUMN inbound_id INTEGER NOT NULL DEFAULT 0')
@@ -275,6 +302,16 @@ async def finish_order(path,oid,identity,account_values):
     await db.execute("INSERT INTO customer_wallets(telegram_id,balance) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET balance=balance+excluded.balance",(ref['referrer_telegram_id'],reward_amount))
     await db.execute("INSERT OR IGNORE INTO customer_wallet_ledger(telegram_id,amount,reason,referral_user_id) VALUES(?,?,'referral_reward',?)",(ref['referrer_telegram_id'],reward_amount,o['telegram_id']))
     await db.execute("UPDATE customer_referrals SET status='rewarded',reward_amount=?,rewarded_at=CURRENT_TIMESTAMP WHERE invited_telegram_id=? AND status='pending'",(reward_amount,o['telegram_id']))
+
+  rep_fin=await (await db.execute("""SELECT o.representative_id,o.amount,r.commission_percent
+   FROM orders o JOIN representatives r ON r.id=o.representative_id WHERE o.id=?""",(oid,))).fetchone()
+  if rep_fin and float(rep_fin['commission_percent'] or 0)>0:
+   commission=int(int(rep_fin['amount'])*float(rep_fin['commission_percent'])/100)
+   if commission>0:
+    await db.execute("""INSERT OR IGNORE INTO representative_finance_ledger
+     (representative_id,entry_type,amount,order_id,entry_key,description,actor)
+     VALUES(?,'commission',?,?,?,'کمیسیون فروش موفق','system')""",
+     (int(rep_fin['representative_id']),commission,oid,"commission:order:"+str(oid)))
   await db.execute("""INSERT INTO representative_ledger(representative_id,order_id,base_amount,sale_amount,profit,status)
    SELECT representative_id,id,CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,
    amount,amount-CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,'paid'
@@ -411,6 +448,16 @@ async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
    raise ValueError('وضعیت سفارش تمدید تغییر کرده است.')
   await db.execute("UPDATE accounts SET expiry_ms=?,volume_gb=?,status='active' WHERE id=?",(expiry_ms,volume_gb,account_id))
   await db.execute("UPDATE orders SET status='paid',panel_client_id='renewed',updated_at=CURRENT_TIMESTAMP WHERE id=?",(oid,))
+
+  rep_fin=await (await db.execute("""SELECT o.representative_id,o.amount,r.commission_percent
+   FROM orders o JOIN representatives r ON r.id=o.representative_id WHERE o.id=?""",(oid,))).fetchone()
+  if rep_fin and float(rep_fin['commission_percent'] or 0)>0:
+   commission=int(int(rep_fin['amount'])*float(rep_fin['commission_percent'])/100)
+   if commission>0:
+    await db.execute("""INSERT OR IGNORE INTO representative_finance_ledger
+     (representative_id,entry_type,amount,order_id,entry_key,description,actor)
+     VALUES(?,'commission',?,?,?,'کمیسیون تمدید موفق','system')""",
+     (int(rep_fin['representative_id']),commission,oid,"commission:order:"+str(oid)))
   await db.execute("""INSERT INTO representative_ledger(representative_id,order_id,base_amount,sale_amount,profit,status)
    SELECT representative_id,id,CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,
    amount,amount-CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,'paid'
