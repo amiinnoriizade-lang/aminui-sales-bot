@@ -270,6 +270,7 @@ class TestWebAdmin(unittest.TestCase):
             "payment_instructions": "رسید را ارسال کنید"
         })
         self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers["Location"].endswith("/payments"), response.headers.get("Location"))
         with sqlite3.connect(self.db_path) as db:
             value = db.execute(
                 "SELECT value FROM settings WHERE key='card_number'"
