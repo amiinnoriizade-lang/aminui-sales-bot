@@ -1,4 +1,4 @@
-import os, hmac, secrets, sqlite3
+import os, hmac, secrets, sqlite3, asyncio, json
 from pathlib import Path
 from contextlib import closing
 from html import escape
@@ -26,6 +26,38 @@ def auth(fn):
   if not session.get("ok"): return redirect(url_for("login"))
   return fn(*a,**kw)
  return inner
+
+SUPPORTED_PLAN_PROTOCOLS={"vless","l2tp","openvpn"}
+
+def fetch_live_inbounds():
+ """Fetch Inbounds from the configured VPN-UI instance for this request."""
+ from .config import load_config
+ from .vpnui import VPNUIClient
+ cfg=load_config()
+ client=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)
+ async def fetch():
+  try: return await client.list_inbounds()
+  finally: await client.close()
+ return asyncio.run(fetch())
+
+def usable_plan_inbounds(rows):
+ """Keep only enabled Inbounds whose protocol is provisioned by AMIN SALES."""
+ result=[]
+ for row in rows or []:
+  if not isinstance(row,dict): continue
+  protocol=str(row.get("protocol") or "").strip().lower()
+  if protocol not in SUPPORTED_PLAN_PROTOCOLS: continue
+  if row.get("enable") not in (True,1,"1"): continue
+  try: inbound_id=int(row.get("id"))
+  except (TypeError,ValueError): continue
+  try: port=int(row.get("port") or 0)
+  except (TypeError,ValueError): port=0
+  result.append({"id":inbound_id,"protocol":protocol,"port":port,
+                 "remark":str(row.get("remark") or "")[:100]})
+ return result
+
+def live_plan_inbounds():
+ return usable_plan_inbounds(fetch_live_inbounds())
 STYLE="""@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap');
 :root{color-scheme:dark;--bg:#080b16;--panel:#11182a;--line:#28344e;--cyan:#37e8ef;--blue:#5797ff;--violet:#a879ff;--pink:#ff63b7;--gold:#f2c86c;--green:#4be0a1;--muted:#9eabc4}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;color:#f4f7ff;font-family:Vazirmatn,sans-serif;background:radial-gradient(ellipse at 12% 4%,#176a8830,transparent 34%),radial-gradient(ellipse at 88% 12%,#7735a52a,transparent 32%),radial-gradient(ellipse at 60% 100%,#1d4c8030,transparent 40%),var(--bg);background-attachment:fixed}
@@ -68,12 +100,18 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 .empty{text-align:center;padding:35px 20px;color:#aebbd3;border:1px dashed #506486;border-radius:14px;background:#ffffff04}
 .form-grid{display:grid;grid-template-columns:repeat(4,minmax(130px,1fr));gap:14px;align-items:end}
 .form-grid label{display:block;color:#aebbd3;font-size:12px;font-weight:700;margin-bottom:7px}.form-grid input,.form-grid select{width:100%;max-width:none}.form-grid .wide{grid-column:span 2}
-.login-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 20%,#9b74251e,transparent 48%),#070707}
-.login-wrap{width:min(100%,440px);text-align:center}.login-brand{margin-bottom:26px}.login-brand .logo{margin:0 0 10px;font-size:31px;justify-content:center;color:#f8e7b0}.login-brand p{color:#b9a77d;margin:0;font-size:13px;letter-spacing:2px}
-.login{padding:34px;text-align:right;border:1px solid #c9a34b99;background:linear-gradient(145deg,#191710f5,#0b0b0bf5);border-radius:24px;box-shadow:0 24px 80px #000b,0 0 34px #c99d3d18,inset 0 1px #fff2}
-.login h2{color:#f1d58b;text-align:center;margin:0 0 8px;font-size:22px}.login .hint{text-align:center;color:#a99b78;font-size:12px;margin:0 0 25px}
-.login label{display:block;color:#dfc98e;font-size:13px;margin:13px 0 7px}.login input{display:block;width:100%;margin:0 0 8px;max-width:none;padding:13px 14px;background:#090909;color:#fff4d6;border:1px solid #8e7137;border-radius:12px;outline:none}
-.login input:focus{border-color:#f0cc70;box-shadow:0 0 0 3px #d5ad5522}.login .btn{width:100%;margin-top:16px;padding:13px;background:linear-gradient(110deg,#8c6724,#e3c16b,#9b742c);border:1px solid #f4d98e;color:#171108;font-weight:900;box-shadow:0 8px 24px #b58a3033}
+.login-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 18%,#37e8ef18,transparent 48%),radial-gradient(ellipse at 80% 85%,#a879ff16,transparent 40%),var(--bg)}
+.login-wrap{width:min(100%,460px);text-align:center;padding:12px}
+.login-brand{padding:24px 24px 18px;border:1px solid #37e8ef66;border-bottom:0;border-radius:25px 25px 0 0;background:linear-gradient(135deg,#142238f5,#11172af5);box-shadow:0 0 35px #37e8ef18,inset 0 1px #ffffff18}
+.login-brand .logo{margin:0 0 8px;font-size:31px;justify-content:center;color:#f5f8ff}
+.login-brand p{color:#91e9f2;margin:0;font-size:11px;letter-spacing:2px}
+.login{padding:28px 34px 34px;text-align:right;border:1px solid #37e8ef66;border-top:1px solid #a879ff55;background:linear-gradient(145deg,#172139f5,#101729f5);border-radius:0 0 25px 25px;box-shadow:0 24px 80px #000b,0 0 34px #37e8ef12,inset 0 1px #ffffff12}
+.login h2{color:#eafaff;text-align:center;margin:0 0 8px;font-size:22px}
+.login .hint{text-align:center;color:#9eabc4;font-size:12px;margin:0 0 25px}
+.login label{display:block;color:#b9dbe8;font-size:13px;margin:13px 0 7px}
+.login input{display:block;width:100%;margin:0 0 8px;max-width:none;padding:13px 14px;background:#0b1222;color:#edfaff;border:1px solid #425575;border-radius:12px;outline:none}
+.login input:focus{border-color:var(--cyan);box-shadow:0 0 0 3px #37e8ef22}
+.login .btn{width:100%;margin-top:16px;padding:13px;background:linear-gradient(110deg,#26bfc9,#637dff 55%,#a879ff);border:1px solid #8ceef0;color:#07131e;font-weight:900;box-shadow:0 8px 24px #37e8ef33}
 @media(max-width:1050px){.layout{grid-template-columns:215px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.layout{grid-template-columns:1fr}.side{position:relative;height:auto;padding:12px 14px;border-left:0;border-bottom:1px solid #37e8ef44}.logo{margin:4px 8px 13px;font-size:20px}nav{display:flex;overflow-x:auto;gap:7px;padding-bottom:3px}nav a{white-space:nowrap;margin:0;padding:10px 12px;font-size:12px;flex:none}.layout main{padding:22px 14px}.panel{padding:16px;margin-top:16px}.stat{padding:18px;min-height:112px}}
 @media(max-width:480px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{padding:15px 13px}.stat small{font-size:11px}.stat strong{font-size:22px}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.login{padding:25px 20px}.login-brand .logo{font-size:27px}}
@@ -145,7 +183,18 @@ def accounts():
 @auth
 def plans():
  with closing(db()) as c: rows=c.execute("select * from plans order by protocol,months,volume_gb").fetchall()
- html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل</label><select class="field" name="protocol" required><option value="vless">VLESS</option><option value="l2tp">L2TP</option><option value="openvpn">OpenVPN</option></select></div><div><label>شناسه Inbound</label><input class="field" type="number" name="inbound_id" min="1" required></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn">＋ افزودن پلن</button></div></form><p class="muted">شناسه Inbound را از پنل VPN-UI وارد کن. کد پلن باید یکتا باشد.</p></section>'
+ inbound_error=None
+ try: inbounds=live_plan_inbounds()
+ except Exception:
+  app.logger.exception("could not load live VPN-UI Inbounds for plans page")
+  inbounds=[]; inbound_error="دریافت Inboundها از پنل VPN-UI ناموفق بود؛ اتصال و تنظیمات پنل را بررسی کن."
+ options=''.join(f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}">#{x["id"]} · {escape(x["protocol"].upper())} · Port {x["port"]} · {escape(x["remark"] or "بدون توضیح")}</option>' for x in inbounds)
+ protocol_options=''.join(f'<option value="{p}">{p.upper()}</option>' for p in ("vless","l2tp","openvpn"))
+ state_message=('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else ('<p class="muted">فقط Inboundهای فعال و دارای پشتیبانی فروش نمایش داده می‌شوند.</p>' if inbounds else '<p class="flash">هیچ Inbound فعال و پشتیبانی‌شده‌ای پیدا نشد.</p>'))
+ html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inbound فعال</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">ابتدا پروتکل را انتخاب کن</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'<p class="muted">Inbound هنگام ذخیره نیز از پنل VPN-UI دوباره بررسی می‌شود.</p></section>'
+ inbound_json=json.dumps([{"id":x["id"],"protocol":x["protocol"]} for x in inbounds],separators=(",",":")).replace("<","\\u003c")
+ html+='<script>(function(){const all='+inbound_json+';const protocol=document.getElementById("plan-protocol");const inbound=document.getElementById("plan-inbound");function filter(){const wanted=protocol.value;const matches=all.filter(x=>x.protocol===wanted);inbound.innerHTML="";const first=document.createElement("option");first.value="";first.textContent=matches.length?"انتخاب Inbound":"برای این پروتکل Inbound فعالی وجود ندارد";inbound.appendChild(first);matches.forEach(x=>{const o=document.createElement("option");o.value=String(x.id);o.textContent="#"+x.id;inbound.appendChild(o)});inbound.disabled=matches.length===0;}protocol.addEventListener("change",filter);filter();})();</script>'
+ html+='<section class="glass panel"><h3>پلن‌های موجود</h3><table><tr><th>کد</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>ماه</th><th>قیمت</th><th>وضعیت</th><th>ذخیره</th></tr>'
  html+='<section class="glass panel"><h3>پلن‌های موجود</h3><table><tr><th>کد</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>ماه</th><th>قیمت</th><th>وضعیت</th><th>ذخیره</th></tr>'
  for r in rows:
   html+=f'<tr><form method="post" action="/plans/{escape(str(r["code"]), quote=True)}"><input type="hidden" name="_csrf" value="{token()}"><td>{escape(str(r["code"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{r["volume_gb"]}</td><td>{r["months"]}</td><td><input class="field" type="number" min="0" max="1000000000000" name="price" value="{r["price"]}" required></td><td><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></td><td><button class="btn">ذخیره</button></td></form></tr>'
@@ -164,8 +213,15 @@ def plan_add():
   price=int(request.form.get("price",""))
   transport=request.form.get("transport","udp")
   if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}",code): raise ValueError("کد پلن باید ۲ تا ۴۰ نویسه انگلیسی، عدد، خط تیره یا زیرخط باشد.")
-  if protocol not in ("vless","l2tp","openvpn"): raise ValueError("پروتکل پشتیبانی نمی‌شود.")
+  if protocol not in SUPPORTED_PLAN_PROTOCOLS: raise ValueError("پروتکل پشتیبانی نمی‌شود.")
   if inbound_id<1 or not 0<=volume<=10000 or not 1<=months<=36 or not 0<=price<=10**12: raise ValueError("مقادیر پلن خارج از محدوده مجاز است.")
+  try: live_inbounds=live_plan_inbounds()
+  except Exception as exc:
+   app.logger.exception("could not validate submitted VPN-UI Inbound")
+   raise ValueError("ارتباط با پنل VPN-UI برقرار نشد؛ پلن ثبت نشد.") from exc
+  selected=next((x for x in live_inbounds if x["id"]==inbound_id),None)
+  if not selected: raise ValueError("Inbound انتخاب‌شده فعال نیست یا پشتیبانی نمی‌شود.")
+  if selected["protocol"]!=protocol: raise ValueError("نوع پروتکل با Inbound انتخاب‌شده مطابقت ندارد.")
   if transport not in ("tcp","udp"): raise ValueError("نوع انتقال نامعتبر است.")
   if protocol!="openvpn": transport="udp"
   with closing(db()) as c:
@@ -174,8 +230,9 @@ def plan_add():
   flash("پلن جدید با موفقیت اضافه شد.")
  except sqlite3.IntegrityError:
   flash("این کد پلن قبلاً ثبت شده است.")
- except (ValueError,TypeError):
-  flash("اطلاعات پلن نامعتبر است؛ همه فیلدها را بررسی کن.")
+ except (ValueError,TypeError) as exc:
+  message=str(exc)
+  flash(message if message and message!="invalid literal for int() with base 10: ''" else "اطلاعات پلن نامعتبر است؛ همه فیلدها را بررسی کن.")
  return redirect("/plans")
 @app.post("/plans/<code>")
 @auth
