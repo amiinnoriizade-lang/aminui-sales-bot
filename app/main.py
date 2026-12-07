@@ -27,7 +27,10 @@ async def main():
   raise ValueError('پروتکل پشتیبانی نمی‌شود.')
  @dp.message(CommandStart())
  async def start(m:Message):
-  await save_user(cfg.database_path,m.from_user)
+  parts=(m.text or '').split(maxsplit=1)
+  payload=parts[1].strip() if len(parts)>1 else ''
+  referral_code=payload[4:] if payload.startswith('ref_') else None
+  await save_user(cfg.database_path,m.from_user,referral_code=referral_code)
   rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
   if admin(m.from_user.id): rows.append([('⚙️ مدیریت ربات','admin:home')])
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
