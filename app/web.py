@@ -250,7 +250,8 @@ def login_post():
     session.permanent=True;token();return redirect("/rep")
  except sqlite3.Error:
   app.logger.exception("representative login lookup failed")
- _record_login_failure(ip,username)\n flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
+ _record_login_failure(ip,username)
+ flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
 @app.get("/logout")
 def logout(): session.clear();return redirect("/login")
 @app.get("/")
