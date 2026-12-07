@@ -947,7 +947,8 @@ class TestWebAdmin(unittest.TestCase):
         other = self._login_second_admin_client()
         with other.session_transaction() as other_session:
             other_id = other_session["security_session_id"]
-        current_id = self.client.session_transaction().__enter__()["security_session_id"]
+        with self.client.session_transaction() as current_session:
+            current_id = current_session["security_session_id"]
         response = self.client.post(
             "/security/sessions/revoke-others",
             data={"_csrf": self.csrf},
