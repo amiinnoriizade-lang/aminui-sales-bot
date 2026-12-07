@@ -21,6 +21,7 @@ class TestWebAdmin(unittest.TestCase):
         with sqlite3.connect(self.db_path) as db:
             db.executescript("""
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT);
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE accounts(
                     id INTEGER PRIMARY KEY, telegram_id INTEGER, username TEXT, protocol TEXT,
                     inbound_id INTEGER, panel_identity TEXT, credential_enc TEXT, email TEXT,
@@ -1196,17 +1197,18 @@ class TestWebAdmin(unittest.TestCase):
         self.assertNotIn("merchant-test-secret", row[0])
         self.assertEqual(row[1:], (1, 1))
 
-    def test_crypto_endpoint_cannot_enable_without_onchain_verification(self):
+    def test_legacy_crypto_toggle_does_not_force_disable_payment_methods(self):
         response = self.client.post("/payments/crypto", data={
             "_csrf": self.csrf, "enabled": "1", "provider": "example",
             "network": "TRC20", "address": "TExample"
         })
         self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers["Location"].endswith("/payments/hub"))
         with sqlite3.connect(self.db_path) as db:
             value = db.execute(
                 "SELECT value FROM settings WHERE key='gateway_crypto_enabled'"
-            ).fetchone()[0]
-        self.assertEqual(value, "0")
+            ).fetchone()
+        self.assertIsNone(value)
 
 if __name__ == "__main__":
     unittest.main()
