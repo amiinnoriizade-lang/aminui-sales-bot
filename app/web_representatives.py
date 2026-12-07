@@ -755,6 +755,10 @@ def representative_price_book(rep_id):
             "SELECT code,protocol,volume_gb,months FROM plans ORDER BY code LIMIT 500"
         ).fetchall()
     plan_codes = ", ".join(row["code"] for row in plans)
+    plan_options = "".join(
+        '<option value="' + escape(row["code"], quote=True) + '">'
+        for row in plans
+    )
     body = (
         '<section class="glass panel"><h3>افزودن یا به‌روزرسانی قیمت اختصاصی</h3>'
         f'<form method="post" action="/representatives/{rep_id}/price-book" class="form-grid">'
@@ -763,7 +767,7 @@ def representative_price_book(rep_id):
         '<option value="plan">پلن مشخص</option><option value="inbound">Inbound</option>'
         '<option value="protocol">پروتکل</option></select></div>'
         f'<div><label>کد پلن / شناسه Inbound / پروتکل</label><input class="field" name="scope_key" list="rep-plan-codes" maxlength="80" required>'
-        f'<datalist id="rep-plan-codes">{"".join(f"<option value=\\"{escape(row['code'], quote=True)}\\">" for row in plans)}</datalist></div>'
+        f'<datalist id="rep-plan-codes">{plan_options}</datalist></div>'
         '<div><label>قیمت نهایی به تومان</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
         '<div><button class="btn">ذخیره قیمت اختصاصی</button></div></form>'
         '<p class="muted">اولویت اعمال: پلن مشخص، سپس Inbound، سپس پروتکل. اگر قانون اختصاصی وجود نداشته باشد، درصد افزایش/تخفیف عمومی نماینده اعمال می‌شود.</p>'
