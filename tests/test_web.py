@@ -819,5 +819,81 @@ class TestWebAdmin(unittest.TestCase):
         )
         self.assertEqual(allowed.status_code, 302)
 
+
+    def test_support_macros_threads_sla_and_satisfaction_request(self):
+        from unittest.mock import patch
+        self.client.get("/support")
+        with sqlite3.connect(self.db_path) as db:
+            cur = db.execute(
+                "INSERT INTO support_messages(telegram_id,message,status,priority,category) VALUES(12345,'VPN is not connecting','open','normal','technical')"
+            )
+            ticket_id = cur.lastrowid
+        macro_page = self.client.get("/support/macros")
+        self.assertEqual(macro_page.status_code, 200)
+        created = self.client.post(
+            "/support/macros",
+            data={"_csrf": self.csrf, "name": "Greeting", "body": "سلام، درخواست شما دریافت شد."},
+        )
+        self.assertEqual(created.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            macro_id = db.execute(
+                "SELECT id FROM support_macros WHERE name='Greeting'"
+            ).fetchone()[0]
+        with patch("app.web_extra._send_support_reply") as send_reply:
+            response = self.client.post(
+                f"/support/{ticket_id}/reply",
+                data={"_csrf": self.csrf, "macro_id": str(macro_id), "reply": "در حال بررسی هستیم."},
+            )
+        self.assertEqual(response.status_code, 302)
+        send_reply.assert_called_once()
+        with sqlite3.connect(self.db_path) as db:
+            thread = db.execute(
+                "SELECT actor_type,message FROM support_replies WHERE ticket_id=? ORDER BY id",
+                (ticket_id,),
+            ).fetchall()
+        self.assertEqual(len(thread), 1)
+        self.assertEqual(thread[0][0], "admin")
+        self.assertIn("در حال بررسی", thread[0][1])
+        with patch("app.web_extra._send_support_satisfaction_request") as satisfaction:
+            closed = self.client.post(
+                f"/support/{ticket_id}/update",
+                data={
+                    "_csrf": self.csrf, "status": "closed", "priority": "urgent",
+                    "category": "technical", "assigned_to": "operator-a",
+                },
+            )
+        self.assertEqual(closed.status_code, 302)
+        satisfaction.assert_called_once_with(12345, ticket_id)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT status,priority,sla_due_at,closed_at,satisfaction_requested_at,first_response_at "
+                "FROM support_messages WHERE id=?",
+                (ticket_id,),
+            ).fetchone()
+        self.assertEqual(row[0:2], ("closed", "urgent"))
+        self.assertIsNotNone(row[2])
+        self.assertIsNotNone(row[3])
+        self.assertIsNotNone(row[4])
+        self.assertIsNotNone(row[5])
+        inbox = self.client.get("/support")
+        self.assertIn("تاریخچه گفتگو".encode(), inbox.data)
+
+    def test_support_sla_settings_are_validated_and_saved(self):
+        page = self.client.get("/support/settings")
+        self.assertEqual(page.status_code, 200)
+        response = self.client.post(
+            "/support/settings",
+            data={
+                "_csrf": self.csrf, "urgent": "1", "high": "4",
+                "normal": "12", "low": "48",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='support_sla_hours'"
+            ).fetchone()[0]
+        self.assertEqual(json.loads(value), {"urgent": 1, "high": 4, "normal": 12, "low": 48})
+
 if __name__ == "__main__":
     unittest.main()
