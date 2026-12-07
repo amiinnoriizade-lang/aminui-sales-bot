@@ -10,6 +10,7 @@ from app.telegram_finance import (
     finance_add_expense,
     finance_summary,
     reconciliation_list,
+    reconciliation_receipt,
     reconciliation_update,
 )
 
@@ -77,6 +78,7 @@ class TestTelegramFinance(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         item = rows[0]
         self.assertEqual(item["status"], "needs_review")
+        self.assertEqual(reconciliation_receipt(self.path, item["id"])["order_id"], item["order_id"])
         reconciliation_update(self.path, item["id"], "matched", "BANK-123", "تطبیق شد", "admin")
         self.assertEqual(reconciliation_list(self.path), [])
         with self.assertRaises(ValueError):
