@@ -1,7 +1,8 @@
 import os, hmac, secrets, sqlite3
 from pathlib import Path
 from contextlib import closing
-from html import escape\nfrom io import BytesIO
+from html import escape
+from io import BytesIO
 from functools import wraps
 from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file
 ROOT=Path(__file__).resolve().parent.parent
