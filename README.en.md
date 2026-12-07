@@ -296,3 +296,11 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Each message includes a quick-renew button for the exact account and reuses the existing renewal flow.
 - Test accounts, unlimited accounts, and accounts with a pending renewal order are skipped.
 - Idempotent reminder keys prevent duplicate messages; failed sends can retry, and a changed expiry starts a new reminder cycle.
+
+
+### Stage 4 — Advanced reseller price books, quotas, and performance
+- Per-representative fixed prices for a plan, Inbound, or protocol, with precedence: plan → Inbound → protocol → default markup/discount.
+- Campaign coupons are applied after the representative price rule.
+- Enforced open-credit exposure, maximum order amount, maximum pending-order count, and daily/monthly sales amount caps.
+- Open credit is the total amount of awaiting-receipt, review, processing, and unknown-provisioning orders; zero means unlimited.
+- Representative performance reports show paid revenue, successful orders, customers, active accounts, commissions, settlements, wallet balance, pending exposure, and the last 30 days of sales.
