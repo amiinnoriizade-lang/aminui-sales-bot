@@ -89,6 +89,11 @@ def support_settings():
         _ensure_tables(c)
         try: values=json.loads(_setting(c,"support_sla_hours",default))
         except (ValueError,TypeError): values=json.loads(default)
+    defaults={"urgent":4,"high":8,"normal":24,"low":48}
+    if not isinstance(values,dict): values=defaults
+    for key,default_value in defaults.items():
+        try: values[key]=min(720,max(1,int(values.get(key,default_value))))
+        except (TypeError,ValueError): values[key]=default_value
     body=('<section class="glass panel"><h3>زمان هدف پاسخ‌گویی (SLA)</h3>'
           '<form method="post" action="/support/settings" class="form-grid">'
           f'<input type="hidden" name="_csrf" value="{token()}">')
@@ -1230,14 +1235,16 @@ def support_ticket_update(message_id):
             telegram_id=int(before["telegram_id"])
         c.execute("""
             UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=?,
-                sla_due_at=CASE WHEN priority<>? OR sla_due_at IS NULL
+                sla_due_at=CASE WHEN priority<>? OR sla_due_at IS NULL OR (status='closed' AND ?<>'closed')
                     THEN datetime('now',?) ELSE sla_due_at END,
                 closed_at=CASE WHEN ?='closed' THEN COALESCE(closed_at,CURRENT_TIMESTAMP) ELSE NULL END,
-                satisfaction_requested_at=CASE WHEN ?='closed' AND satisfaction_requested_at IS NULL
-                    THEN CURRENT_TIMESTAMP ELSE satisfaction_requested_at END,
+                satisfaction_requested_at=CASE
+                    WHEN status='closed' AND ?<>'closed' AND satisfaction_score IS NULL THEN NULL
+                    WHEN ?='closed' AND satisfaction_requested_at IS NULL THEN CURRENT_TIMESTAMP
+                    ELSE satisfaction_requested_at END,
                 updated_at=CURRENT_TIMESTAMP
             WHERE id=?
-        """,(status,priority,category,assigned,priority,due_modifier,status,status,message_id))
+        """,(status,priority,category,assigned,priority,status,due_modifier,status,status,status,message_id))
         c.commit()
     _audit("support.ticket.update",f"ticket {message_id} status={status} priority={priority}")
     if should_request and telegram_id:
