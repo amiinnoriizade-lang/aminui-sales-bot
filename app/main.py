@@ -17,8 +17,9 @@ from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
+from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update)
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
@@ -457,7 +458,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -1231,6 +1232,85 @@ async def main():
   except Exception as e:
    await state.clear(); return await m.answer('ارسال یا ثبت پاسخ ناموفق بود: '+escape(str(e)[:250]))
 
+
+
+ @dp.callback_query(F.data.startswith('tgfinance:'))
+ async def telegram_finance_tools(c:CallbackQuery,state):
+  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
+  await c.answer()
+  action=c.data.split(':',1)[1]
+  if action=='reports':
+   return await c.message.answer('بازه گزارش را انتخاب کنید:',reply_markup=kb([[('امروز','tgfinance:summary:today'),('۷ روز اخیر','tgfinance:summary:week')],[('ماه جاری','tgfinance:summary:month')],[('⬅️ مدیریت ربات','admin:home')]]))
+  if action=='home':
+   return await c.message.answer('حسابداری و تطبیق مالی:',reply_markup=kb([[('📊 خلاصه ماه جاری','tgfinance:summary:month')],[('➕ ثبت هزینه','tgfinance:expense'),('↔️ درآمد/برگشت وجه','tgfinance:adjustment')],[('🧾 رسیدهای نیازمند بررسی','tgfinance:reconciliations')],[('⬅️ مدیریت ربات','admin:home')]]))
+  if action.startswith('summary:'):
+   from datetime import date,timedelta
+   period=action.split(':',1)[1]; today=date.today()
+   if period=='today': start=end=today
+   elif period=='week': start=today-timedelta(days=6); end=today
+   elif period=='month': start=today.replace(day=1); end=today
+   else: return await c.message.answer('بازه گزارش نامعتبر است.')
+   x=await asyncio.to_thread(finance_summary,cfg.database_path,start.isoformat(),end.isoformat())
+   daily='\n'.join(f"{v['day']} | {v['orders']} سفارش | {v['revenue']:,} تومان" for v in x['daily'])
+   text=(f"📊 <b>گزارش مالی</b>\nاز {x['start']} تا {x['end']}\n\n"
+    f"فروش قطعی: <b>{x['revenue']:,} تومان</b> ({x['orders']} سفارش)\n"
+    f"هزینه‌ها: <b>{x['expenses']:,} تومان</b> ({x['expense_count']} مورد)\n"
+    f"سود عملیاتی: <b>{x['gross_profit']:,} تومان</b>\nکمیسیون نمایندگان: <b>{x['commissions']:,} تومان</b>\n"
+    f"سود پس از کمیسیون: <b>{x['after_commission']:,} تومان</b>\nدرآمد متفرقه: {x['other_income']:,} تومان\n"
+    f"برگشت وجه: {x['refunds']:,} تومان\nتسویه نمایندگان: {x['payouts']:,} تومان\n"
+    f"خالص جریان نقدی: <b>{x['net_cash']:,} تومان</b>\nرسیدهای نیازمند بررسی/دارای مغایرت: {x['unmatched']}\n\n"
+    f"<b>فروش روزانه</b>\n{daily or 'فروشی در این بازه ثبت نشده است.'}")
+   return await c.message.answer(text,reply_markup=kb([[('بازه دیگر','tgfinance:reports')],[('حسابداری','tgfinance:home')]]))
+  if action=='expense':
+   await state.set_state(Flow.finance_expense)
+   return await c.message.answer('هزینه را با قالب زیر ارسال کنید:\nدسته|مبلغ|تاریخ YYYY-MM-DD|فروشنده|توضیحات\nمثال: سرور|250000|2026-12-07|Provider|هزینه ماهانه')
+  if action=='adjustment':
+   await state.set_state(Flow.finance_adjustment)
+   return await c.message.answer('گردش را با قالب زیر ارسال کنید:\nincome یا refund|دسته|مبلغ|مرجع|توضیحات\nمثال: income|درآمد متفرقه|50000|R-1|توضیح')
+  if action=='reconciliations':
+   items=await asyncio.to_thread(reconciliation_list,cfg.database_path,30); buttons=[]
+   for x in items:
+    buttons.append([(f"#{x['id']} سفارش {x['order_id']} | {x['amount']:,} | {x['status']}",f"tgfinance:reconcile:{x['id']}:matched")])
+   buttons.append([('⬅️ حسابداری','tgfinance:home')])
+   return await c.message.answer('رسیدهای نیازمند بررسی یا دارای مغایرت:',reply_markup=kb(buttons))
+  if action.startswith('reconcile:'):
+   try: _,rid,status=action.split(':',2); rid=int(rid)
+   except ValueError: return await c.message.answer('شناسه تطبیق نامعتبر است.')
+   if status not in ('matched','disputed','needs_review'): return await c.message.answer('وضعیت نامعتبر است.')
+   items=await asyncio.to_thread(reconciliation_list,cfg.database_path,50); x=next((v for v in items if v['id']==rid),None)
+   if not x: return await c.message.answer('رکورد تطبیق پیدا نشد یا قبلاً از فهرست بررسی خارج شده است.')
+   try:
+    await asyncio.to_thread(reconciliation_update,cfg.database_path,rid,status,x['reference'],x['note'],str(c.from_user.id))
+    return await c.message.answer('وضعیت تطبیق ذخیره شد.',reply_markup=kb([[('فهرست مغایرت‌ها','tgfinance:reconciliations')],[('حسابداری','tgfinance:home')]]))
+   except Exception as e: return await c.message.answer('ذخیره تطبیق ناموفق بود: '+escape(str(e)[:250]))
+
+ @dp.message(Flow.finance_expense)
+ async def telegram_finance_expense(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('ثبت هزینه لغو شد.')
+  parts=raw.split('|')
+  if len(parts)!=5: return await m.answer('قالب صحیح: دسته|مبلغ|YYYY-MM-DD|فروشنده|توضیحات')
+  try:
+   await asyncio.to_thread(finance_add_expense,cfg.database_path,parts[0],int(parts[1]),parts[2],parts[3],parts[4],str(m.from_user.id))
+   await state.clear()
+   return await m.answer('هزینه ثبت شد.',reply_markup=kb([[('گزارش ماه جاری','tgfinance:summary:month')],[('حسابداری','tgfinance:home')]]))
+  except Exception as e: return await m.answer('ثبت هزینه ناموفق بود: '+escape(str(e)[:250]))
+
+ @dp.message(Flow.finance_adjustment)
+ async def telegram_finance_adjustment(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('ثبت گردش مالی لغو شد.')
+  parts=raw.split('|')
+  if len(parts)!=5: return await m.answer('قالب صحیح: income یا refund|دسته|مبلغ|مرجع|توضیحات')
+  kind={'income':'other_income','refund':'refund'}.get(parts[0].strip().lower())
+  if not kind: return await m.answer('نوع باید income یا refund باشد.')
+  try:
+   await asyncio.to_thread(finance_add_adjustment,cfg.database_path,kind,parts[1],int(parts[2]),parts[3],parts[4],str(m.from_user.id))
+   await state.clear()
+   return await m.answer('گردش مالی ثبت شد.',reply_markup=kb([[('گزارش ماه جاری','tgfinance:summary:month')],[('حسابداری','tgfinance:home')]]))
+  except Exception as e: return await m.answer('ثبت گردش مالی ناموفق بود: '+escape(str(e)[:250]))
 
  # Admin tools
  @dp.message(Command('orders'))
