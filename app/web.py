@@ -161,7 +161,18 @@ def login():
 def login_post():
  check()
  if hmac.compare_digest(request.form.get("username",""),USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
-  session.clear();session["ok"]=True;session.permanent=True;token();return redirect("/")
+  session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();return redirect("/")
+ try:
+  from .resellers import ensure_schema, authenticate_representative
+  with closing(db()) as c:
+   ensure_schema(c)
+   rep=authenticate_representative(c,request.form.get("username",""),request.form.get("password",""))
+   if rep:
+    session.clear();session["representative_ok"]=True;session["role"]="representative"
+    session["representative_id"]=int(rep["id"]);session["representative_name"]=rep["display_name"]
+    session.permanent=True;token();return redirect("/rep")
+ except sqlite3.Error:
+  app.logger.exception("representative login lookup failed")
  flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
 @app.get("/logout")
 def logout(): session.clear();return redirect("/login")
