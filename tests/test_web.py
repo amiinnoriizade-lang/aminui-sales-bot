@@ -151,16 +151,18 @@ class TestWebAdmin(unittest.TestCase):
 
     @patch("app.web.fetch_live_inbounds", return_value=[
         {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound", "enable": True},
-        {"id": 5, "protocol": "pptp", "port": 1723, "remark": "unsupported", "enable": True},
-        {"id": 6, "protocol": "openvpn", "port": 444, "remark": "", "enable": True}
+        {"id": 5, "protocol": "pptp", "port": 1723, "remark": "PPTP", "enable": True},
+        {"id": 6, "protocol": "wireguard", "port": 51820, "remark": "unsupported upstream alias", "enable": True},
+        {"id": 7, "protocol": "openvpn", "port": 444, "remark": "", "enable": True}
     ])
     def test_plans_page_lists_only_supported_live_inbounds(self, _inbounds):
         response = self.client.get("/plans")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"#4", response.data)
-        self.assertIn(b"#6", response.data)
+        self.assertIn(b"#5", response.data)
+        self.assertIn(b"#7", response.data)
         self.assertIn(b'value="5"', response.data)
-        self.assertIn(b'disabled', response.data)
+        self.assertIn(b'value="6" disabled', response.data)
         self.assertIn("تمام Inboundهای دریافت‌شده".encode(), response.data)
         self.assertIn(b"plan-inbound", response.data)
 
