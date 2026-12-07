@@ -59,7 +59,7 @@ def _verify_hosted_and_mark(conn,row,method):
           and str(data.get("requested_currency","")).upper()==str(row["requested_currency"]).upper())
         reference=(data.get("deposits") or [{}])[0].get("tx_hash") or data.get("id","")
     elif method["kind"]=="custom_rest":
-        valid,data=verify_custom_rest_payment(config,row["verify_url"],row["provider_payment_id"],
+        valid,data=verify_custom_rest_payment(config,config["verify_url"],row["provider_payment_id"],
           row["order_id"],row["requested_amount"],row["requested_currency"])
         reference=data.get("reference") or data.get("transaction_id") or row["provider_payment_id"]
     else:
@@ -126,7 +126,7 @@ def hub_settings():
       '<section class="glass panel"><h3>روش‌های میزبانی‌شده</h3><table><tr><th>شناسه</th><th>نام</th><th>نوع</th><th>وضعیت</th></tr>')
     for m in methods:
         body+=f'<tr><td>{escape(m["method_key"])}</td><td>{escape(m["name"])}</td><td>{escape(m["kind"])}</td><td>{"فعال" if m["enabled"] else "غیرفعال"}</td></tr>'
-    body+='<h3>ساخت لینک پرداخت برای سفارش</h3><form method="post" action="/payments/hub/order/link" class="form-grid">'
+    body+='</table><h3>ساخت لینک پرداخت برای سفارش</h3><form method="post" action="/payments/hub/order/link" class="form-grid">'
     body+=f'<input type="hidden" name="_csrf" value="{token()}"><div><label>شماره سفارش</label><input class="field" type="number" name="order_id" min="1" required></div><div><label>روش پرداخت</label><select class="field" name="method_key">'
     for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال")):
         body+=f'<option value="{key}">{label}</option>'
@@ -136,7 +136,6 @@ def hub_settings():
         if w["enabled"]: body+=f'<option value="{escape(w["method_key"])}">{escape(w["asset"])} — {escape(w["network"])}</option>'
     body+='</select></div><div><button class="btn">ساخت لینک پرداخت</button></div></form></section>'
     body+='<section class="glass panel"><h3>کیف پول‌های مستقیم</h3><table><tr><th>ارز</th><th>شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>وضعیت</th></tr>'
-    body+='</table><h3>کیف پول‌های مستقیم</h3><table><tr><th>ارز</th><th>شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>وضعیت</th></tr>'
     for w in wallets:
         body+=f'<tr><td>{escape(w["asset"])}</td><td>{escape(w["network"])}</td><td>{escape(w["wallet_address"])}</td><td>{escape(w["toman_per_coin"])}</td><td>{"فعال" if w["enabled"] else "غیرفعال"}</td></tr>'
     body+='</table></section><section class="glass panel"><h3>تراکنش‌های کیف پول در انتظار بررسی مدیر</h3><table><tr><th>سفارش</th><th>ارز/شبکه</th><th>مقدار</th><th>TXID</th><th>عملیات</th></tr>'
