@@ -7,6 +7,14 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
+CREATE TABLE IF NOT EXISTS sales_automation_jobs(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, telegram_id INTEGER NOT NULL,
+ event_key TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+ CHECK(status IN ('pending','sending','sent','cancelled','failed')),
+ attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ sent_at TEXT, UNIQUE(order_id,event_key));
+CREATE INDEX IF NOT EXISTS idx_sales_automation_due ON sales_automation_jobs(status,due_at);
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
@@ -297,6 +305,30 @@ async def _promotion_price(db,uid,base_amount,code):
  return max(0,int(base_amount)-discount),(code,discount)
 
 
+
+async def _enqueue_payment_reminders(db,order_id,uid):
+ enabled=await (await db.execute("SELECT value FROM settings WHERE key='sales_reminders_enabled'")).fetchone()
+ if enabled and str(enabled['value'])=='0': return
+ row=await (await db.execute("SELECT value FROM settings WHERE key='sales_reminder_hours'")).fetchone()
+ raw=str(row['value']) if row else '2,24'
+ try:
+  hours=sorted({int(x.strip()) for x in raw.split(',') if x.strip()})
+  if not hours or len(hours)>5 or any(x<1 or x>168 for x in hours): raise ValueError()
+ except (TypeError,ValueError):
+  hours=[2,24]
+ for hour in hours:
+  await db.execute("""INSERT OR IGNORE INTO sales_automation_jobs
+   (order_id,telegram_id,event_key,due_at)
+   VALUES(?,?,?,datetime('now',?))""",
+   (int(order_id),int(uid),f'payment_{hour}h',f'+{hour} hours'))
+
+
+async def _cancel_payment_reminders(db,order_id):
+ await db.execute("""UPDATE sales_automation_jobs SET status='cancelled',
+  updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status IN ('pending','sending')""",
+  (int(order_id),))
+
+
 async def add_order(path,uid,plan,username,inbound,promotion_code=None):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')
@@ -314,6 +346,7 @@ async def add_order(path,uid,plan,username,inbound,promotion_code=None):
   if await cur.fetchone(): raise ValueError('این نام کاربری در یک سفارش دیگر رزرو شده است.')
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan,username,p['protocol'],inbound,p['volume_gb'],p['months'],amount,base_amount,p['transport'],uid))
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
+  await _enqueue_payment_reminders(db,cur.lastrowid,uid)
   await db.commit(); plan_data=dict(p); plan_data['price']=amount; plan_data['discount_amount']=promo[1] if promo else 0; return cur.lastrowid,plan_data
 async def get_user_representative(path,uid):
  async with connect(path) as db:
@@ -325,10 +358,14 @@ async def get_user_representative(path,uid):
 
 async def attach_receipt(path,oid,uid,fileid):
  async with connect(path) as db:
-  cur=await db.execute("UPDATE orders SET receipt_file_id=?,status='review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='awaiting_receipt'",(fileid,oid,uid)); await db.commit(); return cur.rowcount==1
+  cur=await db.execute("UPDATE orders SET receipt_file_id=?,status='review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='awaiting_receipt'",(fileid,oid,uid))
+  if cur.rowcount: await _cancel_payment_reminders(db,oid)
+  await db.commit(); return cur.rowcount==1
 async def claim_order(path,oid):
  async with connect(path) as db:
-  await db.execute('BEGIN IMMEDIATE'); cur=await db.execute("UPDATE orders SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,)); await db.commit(); return cur.rowcount==1
+  await db.execute('BEGIN IMMEDIATE'); cur=await db.execute("UPDATE orders SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
+  if cur.rowcount: await _cancel_payment_reminders(db,oid)
+  await db.commit(); return cur.rowcount==1
 async def finish_order(path,oid,identity,account_values):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')
@@ -336,6 +373,7 @@ async def finish_order(path,oid,identity,account_values):
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
   await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
   await db.execute("UPDATE orders SET status='paid',panel_client_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
+  await _cancel_payment_reminders(db,oid)
   await db.execute("UPDATE promotion_redemptions SET status='used' WHERE order_id=? AND status='reserved'",(oid,))
   ref=await (await db.execute("SELECT referrer_telegram_id FROM customer_referrals WHERE invited_telegram_id=? AND status='pending'",(o['telegram_id'],))).fetchone()
   if ref and int(ref['referrer_telegram_id'])!=int(o['telegram_id']):
@@ -365,13 +403,16 @@ async def finish_order(path,oid,identity,account_values):
   await db.commit()
 async def release_order_for_retry(path,oid,err):
  async with connect(path) as db:
-  cur=await db.execute("UPDATE orders SET status='review',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'",(err[:500],oid)); await db.commit(); return cur.rowcount==1
+  cur=await db.execute("UPDATE orders SET status='review',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'",(err[:500],oid))
+  if cur.rowcount: await _cancel_payment_reminders(db,oid)
+  await db.commit(); return cur.rowcount==1
 async def fail_order(path,oid,err):
  # Provisioning may have reached the remote panel; do not make it retryable.
  await mark_order_unknown(path,oid,err)
 async def mark_order_unknown(path,oid,err):
  async with connect(path) as db:
   cur=await db.execute("UPDATE orders SET status='provisioning_unknown',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'",(err[:500],oid))
+  if cur.rowcount: await _cancel_payment_reminders(db,oid)
   await db.commit()
   return cur.rowcount == 1
 async def claim_test(path,uid):
@@ -466,6 +507,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport']))
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],uid))
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
+  await _enqueue_payment_reminders(db,cur.lastrowid,uid)
   await db.commit()
   return cur.lastrowid,{'discount_amount':promo[1] if promo else 0,'protocol':row['protocol'],'volume_gb':volume,'months':row['months'],'price':price,'base_price':base_amount,'rate':row['rate'],'transport':row['transport']}
 
@@ -482,6 +524,7 @@ async def add_renewal_order(path,uid,account_id,plan_code):
   amount=await _representative_price(db,uid,base_amount,plan_code=plan_code,protocol=a['protocol'],inbound_id=a['inbound_id'])
   await _validate_representative_sale(db,uid,a['protocol'],a['inbound_id'],renewal=True,amount=amount)
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,renewal_account_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(uid,plan_code,a['username'],a['protocol'],a['inbound_id'],p['volume_gb'],p['months'],amount,base_amount,account_id,a['transport'],a['representative_id']))
+  await _enqueue_payment_reminders(db,cur.lastrowid,uid)
   await db.commit()
   plan_data=dict(p); plan_data['price']=amount; return cur.lastrowid,plan_data
 
@@ -493,6 +536,7 @@ async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
    raise ValueError('وضعیت سفارش تمدید تغییر کرده است.')
   await db.execute("UPDATE accounts SET expiry_ms=?,volume_gb=?,status='active' WHERE id=?",(expiry_ms,volume_gb,account_id))
   await db.execute("UPDATE orders SET status='paid',panel_client_id='renewed',updated_at=CURRENT_TIMESTAMP WHERE id=?",(oid,))
+  await _cancel_payment_reminders(db,oid)
 
   rep_fin=await (await db.execute("""SELECT o.representative_id,o.amount,r.commission_percent
    FROM orders o JOIN representatives r ON r.id=o.representative_id WHERE o.id=?""",(oid,))).fetchone()
