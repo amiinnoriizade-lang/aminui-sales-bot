@@ -205,6 +205,21 @@ def remap_inbound_ids(database_path: str | Path, mapping: dict[int, int]) -> Non
             for old_id, new_id in mapping.items():
                 db.execute(f'UPDATE "{safe_table}" SET inbound_id=? WHERE inbound_id=?',
                            (int(new_id), int(old_id)))
+        if "representatives" in tables:
+            rep_columns = {r[1] for r in db.execute('PRAGMA table_info("representatives")').fetchall()}
+            if "allowed_inbounds_json" in rep_columns:
+                rows = db.execute("SELECT id,allowed_inbounds_json FROM representatives").fetchall()
+                for rep_id, raw in rows:
+                    try:
+                        allowed = json.loads(raw or "[]")
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(allowed, list):
+                        updated = [mapping.get(int(value), int(value))
+                                   if str(value).lstrip("-").isdigit() else value
+                                   for value in allowed]
+                        db.execute("UPDATE representatives SET allowed_inbounds_json=? WHERE id=?",
+                                   (json.dumps(updated, separators=(",", ":")), rep_id))
         db.commit()
         check = db.execute("PRAGMA integrity_check").fetchone()
         if not check or check[0] != "ok":
