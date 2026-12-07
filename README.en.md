@@ -358,3 +358,10 @@ The main administrator can also use these bot menus:
 - **Support inbox:** filter tickets by status, view the customer message, update ticket status, and send a reply directly from the bot.
 
 These tools are restricted to configured main-admin Telegram IDs and use the same database tables as the web panel. CRM notes are private and are not sent to customers. Support replies are stored only after successful Telegram delivery. See [Telegram admin tools guide](docs/TELEGRAM_ADMIN.md) for command formats and limits.
+ `
+
+## Telegram accounting and reports
+
+The main administrator can review today, the last seven days, or the current month from the **Financial reports** menu. Summaries include paid revenue, expenses, operating profit, representative commissions, profit after commission, other income, refunds, payouts, net cash flow, and payment reconciliation exceptions.
+
+The **Accounting** menu supports expense entries, other-income/refund adjustments, and payment reconciliation status updates. It uses the same finance tables as the web panel. See the [Telegram finance guide](docs/TELEGRAM_FINANCE.md) for input formats and formulas.
