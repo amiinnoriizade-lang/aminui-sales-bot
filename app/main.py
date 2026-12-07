@@ -17,7 +17,7 @@ from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
-from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update)
+from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
@@ -1271,8 +1271,15 @@ async def main():
    items=await asyncio.to_thread(reconciliation_list,cfg.database_path,30); buttons=[]
    for x in items:
     buttons.append([(f"#{x['id']} سفارش {x['order_id']} | {x['amount']:,} | {x['status']}",f"tgfinance:reconcile:{x['id']}:matched")])
+    if x['receipt_file_id']: buttons.append([(f"📎 رسید سفارش #{x['order_id']}",f"tgfinance:receipt:{x['id']}")])
    buttons.append([('⬅️ حسابداری','tgfinance:home')])
    return await c.message.answer('رسیدهای نیازمند بررسی یا دارای مغایرت:',reply_markup=kb(buttons))
+  if action.startswith('receipt:'):
+   try: rid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه رسید نامعتبر است.')
+   x=await asyncio.to_thread(reconciliation_receipt,cfg.database_path,rid)
+   if not x or not x['receipt_file_id']: return await c.message.answer('فایل رسید برای این سفارش موجود نیست.')
+   return await bot.send_photo(c.from_user.id,x['receipt_file_id'],caption=f"رسید سفارش #{x['order_id']} | {escape(x['username'])} | {x['amount']:,} تومان")
   if action.startswith('reconcile:'):
    try: _,rid,status=action.split(':',2); rid=int(rid)
    except ValueError: return await c.message.answer('شناسه تطبیق نامعتبر است.')
