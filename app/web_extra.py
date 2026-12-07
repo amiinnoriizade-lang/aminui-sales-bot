@@ -22,6 +22,108 @@ from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds,
 bp = Blueprint("web_extra", __name__)
 
 
+
+
+@bp.get("/support/macros")
+@auth
+def support_macros():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT * FROM support_macros ORDER BY name").fetchall()
+    body=('<section class="glass panel"><h3>ساخت پاسخ آماده</h3>'
+          '<form method="post" action="/support/macros" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          '<div><label>نام پاسخ</label><input class="field" name="name" maxlength="80" required></div>'
+          '<div class="wide"><label>متن پاسخ</label><textarea class="field" name="body" rows="4" maxlength="2500" required></textarea></div>'
+          '<div><button class="btn">ذخیره پاسخ آماده</button></div></form></section>'
+          '<section class="glass panel"><h3>پاسخ‌های آماده</h3><table><tr><th>نام</th><th>متن</th><th>عملیات</th></tr>')
+    for row in rows:
+        body+=(f'<tr><td>{escape(row["name"])}</td><td>{escape(row["body"])}</td><td>'
+               f'<form method="post" action="/support/macros/{int(row["id"])}/delete">'
+               f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">حذف</button></form></td></tr>')
+    body+='</table></section>'
+    return page("پاسخ‌های آماده پشتیبانی",body)
+
+
+@bp.post("/support/macros")
+@auth
+def support_macro_add():
+    check()
+    name=request.form.get("name","").strip()
+    body=request.form.get("body","").strip()
+    if not name or len(name)>80 or not body or len(body)>2500:
+        flash("نام یا متن پاسخ آماده نامعتبر است.")
+        return redirect("/support/macros")
+    try:
+        with closing(db()) as c:
+            _ensure_tables(c)
+            c.execute("INSERT INTO support_macros(name,body,created_by) VALUES(?,?,?)",
+                      (name,body,str(session.get("user","admin"))[:120]))
+            c.commit()
+        _audit("support.macro.add",name)
+        flash("پاسخ آماده ذخیره شد.")
+    except sqlite3.IntegrityError:
+        flash("این نام پاسخ آماده قبلاً ثبت شده است.")
+    return redirect("/support/macros")
+
+
+@bp.post("/support/macros/<int:macro_id>/delete")
+@auth
+def support_macro_delete(macro_id):
+    check()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        cur=c.execute("DELETE FROM support_macros WHERE id=?",(macro_id,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("support.macro.delete",str(macro_id))
+    flash("پاسخ آماده حذف شد.")
+    return redirect("/support/macros")
+
+
+@bp.get("/support/settings")
+@auth
+def support_settings():
+    default='{"urgent":4,"high":8,"normal":24,"low":48}'
+    with closing(db()) as c:
+        _ensure_tables(c)
+        try: values=json.loads(_setting(c,"support_sla_hours",default))
+        except (ValueError,TypeError): values=json.loads(default)
+    body=('<section class="glass panel"><h3>زمان هدف پاسخ‌گویی (SLA)</h3>'
+          '<form method="post" action="/support/settings" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">')
+    for key,label in (("urgent","فوری"),("high","زیاد"),("normal","عادی"),("low","کم")):
+        body+=f'<div><label>{label} (ساعت)</label><input class="field" type="number" min="1" max="720" name="{key}" value="{int(values.get(key,24))}" required></div>'
+    body+='<div><button class="btn">ذخیره SLA</button></div></form><p class="muted">مهلت SLA از زمان ثبت تیکت یا آخرین تغییر اولویت محاسبه می‌شود.</p></section>'
+    return page("تنظیم SLA پشتیبانی",body)
+
+
+@bp.post("/support/settings")
+@auth
+def support_settings_save():
+    check()
+    values={}
+    try:
+        for key in ("urgent","high","normal","low"):
+            value=int(request.form.get(key,"0"))
+            if not 1<=value<=720:
+                raise ValueError("زمان SLA هر اولویت باید بین ۱ تا ۷۲۰ ساعت باشد.")
+            values[key]=value
+        with closing(db()) as c:
+            _ensure_tables(c)
+            c.execute("""
+                INSERT INTO settings(key,value) VALUES('support_sla_hours',?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            """,(json.dumps(values,ensure_ascii=False),))
+            c.commit()
+        _audit("support.sla.update",json.dumps(values,ensure_ascii=False))
+        flash("زمان‌های SLA ذخیره شد.")
+    except (ValueError,TypeError) as exc:
+        flash(str(exc))
+    return redirect("/support/settings")
+
+
+
 def _panel_client():
     from .config import load_config
     from .vpnui import VPNUIClient
