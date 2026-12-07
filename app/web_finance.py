@@ -29,7 +29,11 @@ def _ensure_business_finance_schema(conn):
     """)
     reconciliation_columns = {row[1] for row in conn.execute("PRAGMA table_info(payment_reconciliations)")}
     if "updated_at" not in reconciliation_columns:
-        conn.execute("ALTER TABLE payment_reconciliations ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP")
+        conn.execute("ALTER TABLE payment_reconciliations ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+    conn.execute("""
+        UPDATE payment_reconciliations SET updated_at=COALESCE(NULLIF(updated_at,''),reconciled_at,created_at,CURRENT_TIMESTAMP)
+        WHERE updated_at=''
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS finance_expenses(
             id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL,
