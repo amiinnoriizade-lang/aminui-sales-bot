@@ -729,7 +729,7 @@ def customer_portal(token_value):
         uid=int(grant["telegram_id"])
         user=c.execute("SELECT username,first_seen FROM users WHERE telegram_id=?",(uid,)).fetchone()
         accounts=c.execute(
-            "SELECT id,username,protocol,inbound_id,volume_gb,expiry_ms,status,created_at "
+            "SELECT id,username,protocol,inbound_id,panel_identity,volume_gb,expiry_ms,status,created_at "
             "FROM accounts WHERE telegram_id=? ORDER BY id DESC",(uid,)
         ).fetchall()
         orders=c.execute(
