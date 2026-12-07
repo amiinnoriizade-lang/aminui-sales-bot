@@ -1,97 +1,343 @@
-import calendar,time,uuid,json
-from datetime import datetime,timezone
-from urllib.parse import quote,urlsplit
+import base64
+import calendar
+import json
+import time
+import uuid
+from datetime import datetime, timezone
+from urllib.parse import quote, urlencode, urlsplit
+
+from .protocols import SUPPORTED_PROTOCOLS, IDENTITY_FIELD
 from .security import password
 from .vpnui import VPNUIError
 
-def add_months_ms(months,from_ms=None):
- dt=datetime.fromtimestamp((from_ms or int(time.time()*1000))/1000,timezone.utc)
- m=dt.month-1+months; y=dt.year+m//12; m=m%12+1; d=min(dt.day,calendar.monthrange(y,m)[1])
- return int(dt.replace(year=y,month=m,day=d).timestamp()*1000)
-def gb_bytes(gb): return int(gb)*1024**3
-def validate_openvpn_transport(inbound_obj,transport):
- if transport not in ('tcp','udp'): raise VPNUIError('نوع اتصال OpenVPN نامعتبر است.')
- settings=inbound_obj.get('settings',{})
- if isinstance(settings,str): settings=json.loads(settings)
- if not isinstance(settings,dict) or not settings.get(f'{transport}Enable',False):
-  raise VPNUIError(f'اتصال OpenVPN {transport.upper()} در تنظیمات این Inbound فعال نیست.')
-async def create_panel_account(panel,cfg,protocol,inbound,username,uid,volume_gb,months,trial=False,transport='udp',inbound_obj=None):
- if protocol not in ('vless','l2tp','openvpn'):
-  raise VPNUIError(f'پروتکل پشتیبانی نمی‌شود: {protocol}')
- if not isinstance(username,str) or not username or len(username)>64:
-  raise VPNUIError('نام کاربری نامعتبر است.')
- if type(uid) is not int or uid <= 0:
-  raise VPNUIError('شناسه تلگرام نامعتبر است.')
- if type(volume_gb) is not int or volume_gb < 0:
-  raise VPNUIError('حجم نامعتبر است.')
- if type(months) is not int or months < 0:
-  raise VPNUIError('مدت اعتبار نامعتبر است.')
- inbound_obj=inbound_obj or await panel.get_inbound(inbound); p=inbound_obj.get('protocol','').lower()
- if not inbound_obj.get('enable') or p!=protocol: raise VPNUIError(f'Inbound {inbound} فعال یا از نوع {protocol} نیست.')
- if protocol=='openvpn': validate_openvpn_transport(inbound_obj,transport)
- email=username; subid=uuid.uuid4().hex[:16]; expiry=(int(time.time()*1000)+86400000) if trial else (add_months_ms(months) if months else 0)
- common={'email':email,'enable':True,'limitIp':1,'totalGB':gb_bytes(volume_gb),'expiryTime':expiry,'tgId':int(uid),'subId':subid,'comment':f'Telegram {uid}','reset':0}
- if protocol=='vless':
-  client_uuid=str(uuid.uuid4()); client={'id':client_uuid,'uuid':client_uuid,'flow':'','encryption':'none',**common}
-  identity=client_uuid; credential=client_uuid
- elif protocol=='l2tp':
-  pw=password(); client={'id':username,'password':pw,'slot':0,**common}; identity=pw; credential=pw
- else:
-  pw=password(); client={'id':username,'password':pw,'slot':0,**common}; identity=pw; credential=pw
- result=await panel.add_client(inbound,client)
- if not isinstance(result,dict) or result.get('success') is False: raise VPNUIError('پنل ساخت حساب را تأیید نکرد.')
- if result.get('dry_run'): raise VPNUIError('DRY_RUN فعال است؛ ساخت واقعی انجام نشد و سفارش نباید تحویل شود.')
- return {'identity':identity,'credential':credential,'email':email,'expiry_ms':expiry,'client':client}
-def render_connection(cfg,protocol,inbound_obj,username,credential):
- host=(cfg.public_host or str(inbound_obj.get('listen') or '').strip() or urlsplit(cfg.panel_base_url).hostname or '').strip()
- if host in ('0.0.0.0','::','127.0.0.1','localhost'): host=urlsplit(cfg.panel_base_url).hostname or ''
- if not host: raise VPNUIError('آدرس عمومی سرور VPN مشخص نیست؛ VPN_PUBLIC_HOST را تنظیم کنید.')
- port=int(inbound_obj.get('port') or 0)
- if protocol=='openvpn':
-  raise VPNUIError('برای OpenVPN باید فایل پروفایل را مستقیماً از API پنل دریافت و ارسال کنید.')
- if protocol=='l2tp':
-  s=inbound_obj.get('settings',{}); s=json.loads(s) if isinstance(s,str) else s
-  psk=s.get('ipsecPsk','')
-  if s.get('ipsecEnable') and not psk: raise VPNUIError('Inbound L2TP فاقد IPsec PSK است؛ تحویل متوقف شد.')
-  return f'پروتکل: L2TP/IPsec\nسرور: {host}\nنام کاربری: {username}\nرمز عبور: {credential}\nIPsec PSK: {psk or "غیرفعال"}\n'
- s=inbound_obj.get('streamSettings',{}); s=json.loads(s) if isinstance(s,str) else s
- net=s.get('network','tcp'); sec=s.get('security','none'); params={'type':net,'security':sec,'encryption':'none'}
- if sec=='tls':
-  tls=s.get('tlsSettings',{}); params['sni']=tls.get('serverName') or host
-  if tls.get('alpn'): params['alpn']=','.join(tls['alpn'])
- elif sec=='reality':
-  r=s.get('realitySettings',{}); params['sni']=r.get('serverName') or host; params['fp']=r.get('fingerprint','chrome'); params['pbk']=r.get('publicKey',''); params['sid']=(r.get('shortIds') or [''])[0]
- if net=='ws':
-  w=s.get('wsSettings',{}); params['path']=w.get('path','/')
-  if w.get('headers',{}).get('Host'): params['host']=w['headers']['Host']
- link=f"vless://{credential}@{host}:{port}?"+'&'.join(f'{k}={quote(str(v),safe=",/:+")}' for k,v in params.items() if v is not None)+f'#{quote(username)}'
- return 'لینک اتصال VLESS:\n'+link
+
+def add_months_ms(months, from_ms=None):
+    dt = datetime.fromtimestamp((from_ms or int(time.time() * 1000)) / 1000, timezone.utc)
+    month = dt.month - 1 + months
+    year = dt.year + month // 12
+    month = month % 12 + 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return int(dt.replace(year=year, month=month, day=day).timestamp() * 1000)
+
+
+def gb_bytes(gb):
+    return int(gb) * 1024 ** 3
+
+
+def _json_object(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _host(cfg, inbound_obj):
+    host = (
+        (cfg.public_host or "").strip()
+        or str(inbound_obj.get("listen") or "").strip()
+        or urlsplit(cfg.panel_base_url).hostname
+        or ""
+    )
+    if host in ("0.0.0.0", "::", "127.0.0.1", "localhost"):
+        host = urlsplit(cfg.panel_base_url).hostname or ""
+    if not host:
+        raise VPNUIError("آدرس عمومی سرور VPN مشخص نیست؛ VPN_PUBLIC_HOST را تنظیم کنید.")
+    return host
+
+
+def validate_openvpn_transport(inbound_obj, transport):
+    if transport not in ("tcp", "udp"):
+        raise VPNUIError("نوع اتصال OpenVPN نامعتبر است.")
+    settings = _json_object(inbound_obj.get("settings"))
+    if not settings.get(f"{transport}Enable", False):
+        raise VPNUIError(f"اتصال OpenVPN {transport.upper()} در تنظیمات این Inbound فعال نیست.")
+
+
+def _identity(protocol, client):
+    field = IDENTITY_FIELD.get(protocol)
+    value = client.get(field) if field else None
+    if not value:
+        raise VPNUIError(f"فیلد هویت پنل برای پروتکل {protocol} ساخته نشد.")
+    return str(value)
+
+
+async def create_panel_account(
+    panel, cfg, protocol, inbound, username, uid, volume_gb, months,
+    trial=False, transport="udp", inbound_obj=None
+):
+    protocol = str(protocol or "").lower()
+    if protocol not in SUPPORTED_PROTOCOLS:
+        raise VPNUIError(f"پروتکل فروش پشتیبانی نمی‌شود: {protocol}")
+    if not isinstance(username, str) or not username or len(username) > 64:
+        raise VPNUIError("نام کاربری نامعتبر است.")
+    if type(uid) is not int or uid <= 0:
+        raise VPNUIError("شناسه تلگرام نامعتبر است.")
+    if type(volume_gb) is not int or volume_gb < 0:
+        raise VPNUIError("حجم نامعتبر است.")
+    if type(months) is not int or months < 0:
+        raise VPNUIError("مدت اعتبار نامعتبر است.")
+
+    inbound_obj = inbound_obj or await panel.get_inbound(inbound)
+    if not inbound_obj.get("enable") or str(inbound_obj.get("protocol", "")).lower() != protocol:
+        raise VPNUIError(f"Inbound {inbound} فعال یا از نوع {protocol} نیست.")
+    if protocol == "openvpn":
+        validate_openvpn_transport(inbound_obj, transport)
+
+    email = username
+    subid = uuid.uuid4().hex[:16]
+    expiry = (
+        int(time.time() * 1000) + 86400000
+        if trial else (add_months_ms(months) if months else 0)
+    )
+    common = {
+        "email": email, "enable": True, "limitIp": 1,
+        "totalGB": gb_bytes(volume_gb), "expiryTime": expiry,
+        "tgId": int(uid), "subId": subid,
+        "comment": f"Telegram {uid}", "reset": 0,
+    }
+    client = dict(common)
+    credential = "generated"
+
+    if protocol in ("vless", "vmess", "tuic"):
+        client_id = str(uuid.uuid4())
+        client["id"] = client_id
+        if protocol == "vless":
+            client["flow"] = ""
+            credential = client_id
+        elif protocol == "vmess":
+            client["security"] = "auto"
+            credential = client_id
+        else:
+            credential = password()
+            client["password"] = credential
+    elif protocol in ("l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ssh"):
+        credential = password()
+        client.update({"id": username, "password": credential})
+        if protocol != "ssh":
+            client["slot"] = 0
+    elif protocol in ("trojan", "anytls", "naive"):
+        credential = password()
+        client["password"] = credential
+        if protocol == "naive":
+            client["username"] = username
+    elif protocol == "shadowsocks":
+        credential = password()
+        client.update({"password": credential, "method": ""})
+    elif protocol == "hysteria":
+        credential = password()
+        client["auth"] = credential
+    elif protocol in ("wg-c", "awg"):
+        client["id"] = email
+    elif protocol == "gre":
+        client["id"] = email
+        client["peers"] = [{"peerIp": "", "remark": ""}]
+    elif protocol == "mtproto":
+        client.update({
+            "id": email, "secret": "",
+            "modeClassic": True, "modeSecure": True, "modeTls": True,
+            "tlsDomain": "www.google.com", "adtagEnable": False, "adtag": "",
+        })
+
+    result = await panel.add_client(inbound, client)
+    if not isinstance(result, dict) or result.get("success") is False:
+        raise VPNUIError("پنل ساخت حساب را تأیید نکرد.")
+    if result.get("dry_run"):
+        raise VPNUIError("DRY_RUN فعال است؛ ساخت واقعی انجام نشد و سفارش نباید تحویل شود.")
+
+    identity = _identity(protocol, client)
+    if protocol == "mtproto":
+        # The panel mints the secret when it is omitted; read back the authoritative value.
+        saved = await panel.get_inbound(inbound)
+        settings = _json_object(saved.get("settings"))
+        stored = next((x for x in settings.get("clients", [])
+                       if isinstance(x, dict) and str(x.get("email", "")).casefold() == email.casefold()), None)
+        if not stored or not stored.get("secret"):
+            raise VPNUIError("پنل حساب MTProto را ساخت اما secret آن قابل دریافت نیست.")
+        credential = str(stored["secret"])
+
+    return {
+        "identity": identity, "credential": credential, "email": email,
+        "expiry_ms": expiry, "client": client, "sub_id": subid,
+    }
+
+
+def render_connection(cfg, protocol, inbound_obj, username, credential, identity=None):
+    protocol = str(protocol or "").lower()
+    host = _host(cfg, inbound_obj)
+    port = int(inbound_obj.get("port") or 0)
+    settings = _json_object(inbound_obj.get("settings"))
+    stream = _json_object(inbound_obj.get("streamSettings"))
+    name = quote(str(username), safe="")
+    identity = str(identity or credential or "")
+    if protocol in ("wg-c", "awg", "gre", "ssh"):
+        return "تنظیمات اتصال اختصاصی از API پنل دریافت می‌شود."
+    if protocol == "openvpn":
+        raise VPNUIError("برای OpenVPN باید فایل پروفایل را مستقیماً از API پنل دریافت و ارسال کنید.")
+    if protocol in ("l2tp", "pptp", "openconnect", "sstp", "ikev2"):
+        server = str(settings.get("serverAddr") or host) if protocol == "ikev2" else host
+        port_text = f":{port}" if port else ""
+        lines = [f"پروتکل: {protocol.upper()}", f"سرور: {server}{port_text}",
+                 f"نام کاربری: {username}", f"رمز عبور: {credential}"]
+        if protocol == "l2tp":
+            psk = settings.get("ipsecPsk", "")
+            if settings.get("ipsecEnable", True) and not psk:
+                raise VPNUIError("Inbound L2TP فاقد IPsec PSK است؛ تحویل متوقف شد.")
+            if settings.get("ipsecEnable", True):
+                lines.append(f"IPsec PSK: {psk}")
+            else:
+                lines.append("حالت اتصال: L2TP RAW")
+        elif protocol == "ikev2":
+            if settings.get("authMode") == "psk":
+                lines.append(f"IPsec PSK: {settings.get('psk', '')}")
+            lines.append(f"پورت NAT-T: {settings.get('nattPort', 4500)}")
+        return "\n".join(lines)
+    if protocol == "mtproto":
+        secret = str(credential)
+        return (
+            f"MTProto Proxy\nسرور: {host}\nپورت: {port}\nSecret: {secret}\n"
+            f"لینک: tg://proxy?{urlencode({'server': host, 'port': port, 'secret': secret})}"
+        )
+
+    network = str(stream.get("network") or "tcp")
+    security = str(stream.get("security") or "none")
+    params = {"type": network, "security": security}
+    sni = host
+    alpn = ""
+    if security == "tls":
+        tls = _json_object(stream.get("tlsSettings"))
+        sni = tls.get("serverName") or host
+        alpn = ",".join(tls.get("alpn") or [])
+    elif security == "reality":
+        reality = _json_object(stream.get("realitySettings"))
+        sni = reality.get("serverName") or host
+        params.update({
+            "fp": reality.get("fingerprint", "chrome"),
+            "pbk": reality.get("publicKey", ""),
+            "sid": (reality.get("shortIds") or [""])[0],
+        })
+    if alpn:
+        params["alpn"] = alpn
+    if network == "ws":
+        ws = _json_object(stream.get("wsSettings"))
+        params["path"] = ws.get("path", "/")
+        headers = _json_object(ws.get("headers"))
+        if headers.get("Host"):
+            params["host"] = headers["Host"]
+    elif network in ("grpc", "gun"):
+        grpc = _json_object(stream.get("grpcSettings"))
+        params["serviceName"] = grpc.get("serviceName", "")
+    elif network == "httpupgrade":
+        hu = _json_object(stream.get("httpupgradeSettings"))
+        params["path"] = hu.get("path", "/")
+        if hu.get("host"):
+            params["host"] = hu["host"]
+    params["sni"] = sni
+
+    if protocol == "vless":
+        params["encryption"] = "none"
+        return f"لینک VLESS:\nvless://{identity}@{host}:{port}?{urlencode(params)}#{name}"
+    if protocol == "vmess":
+        client = next((x for x in settings.get("clients", [])
+                       if isinstance(x, dict) and str(x.get("id")) == identity), {})
+        vmess = {
+            "v": "2", "ps": str(username), "add": host, "port": str(port),
+            "id": identity, "aid": "0", "scy": client.get("security", "auto"),
+            "net": network, "type": "none", "host": params.get("host", ""),
+            "path": params.get("path", ""), "tls": "tls" if security == "tls" else "",
+            "sni": sni,
+        }
+        link = "vmess://" + base64.b64encode(json.dumps(vmess, separators=(",", ":")).encode()).decode()
+        return "لینک VMess:\n" + link
+    if protocol == "trojan":
+        return f"لینک Trojan:\ntrojan://{quote(credential, safe='')}@{host}:{port}?{urlencode(params)}#{name}"
+    if protocol == "shadowsocks":
+        method = settings.get("method") or "aes-128-gcm"
+        raw = f"{method}:{credential}@{host}:{port}".encode()
+        return "لینک Shadowsocks:\nss://" + base64.urlsafe_b64encode(raw).decode().rstrip("=") + "#" + name
+    if protocol == "anytls":
+        return f"لینک AnyTLS:\nanytls://{quote(credential, safe='')}@{host}:{port}?{urlencode({'sni': sni})}#{name}"
+    if protocol == "tuic":
+        inbound_settings = settings
+        congestion = inbound_settings.get("congestionControl", "cubic")
+        return (
+            f"لینک TUIC:\ntuic://{quote(identity, safe='')}:{quote(credential, safe='')}@{host}:{port}?"
+            + urlencode({"congestion_control": congestion, "udp_relay_mode": "native", "alpn": "h3", "sni": sni})
+            + f"#{name}"
+        )
+    if protocol == "naive":
+        client = next((x for x in settings.get("clients", [])
+                       if isinstance(x, dict) and str(x.get("password")) == str(credential)), {})
+        naive_user = client.get("username") or username
+        return f"Naive Proxy:\nhttps://{quote(naive_user, safe='')}:{quote(credential, safe='')}@{host}:{port}"
+    if protocol == "hysteria":
+        return f"لینک Hysteria2:\nhysteria2://{quote(credential, safe='')}@{host}:{port}?{urlencode({'sni': sni, 'alpn': 'h3'})}#{name}"
+    return f"پروتکل {protocol.upper()} ساخته شد؛ دریافت تنظیمات از پنل لازم است."
+
+
+async def get_connection_details(
+    panel, cfg, protocol, inbound_obj, username, credential, identity=None, transport="udp"
+):
+    protocol = str(protocol or "").lower()
+    inbound_id = int(inbound_obj.get("id") or 0)
+    if protocol == "openvpn":
+        validate_openvpn_transport(inbound_obj, transport)
+        profile = await panel.download_openvpn_profile(inbound_id, transport)
+        return (
+            f"OpenVPN {transport.upper()} | نام کاربری: {username} | رمز عبور: {credential}",
+            f"{username}-{transport}.ovpn", profile,
+        )
+    generated = {"wg-c": "wgc", "awg": "awg", "gre": "gre", "ssh": "ssh"}
+    if protocol in generated:
+        rows = await panel.get_generated_configs(inbound_id, generated[protocol], username)
+        if not rows:
+            raise VPNUIError(f"پنل برای {protocol.upper()} هیچ تنظیماتی برنگرداند.")
+        if protocol in ("wg-c", "awg"):
+            files = [str(x.get("config") or "") for x in rows if x.get("config")]
+            if not files:
+                raise VPNUIError("فایل WireGuard از پنل دریافت نشد.")
+            joined = "\n\n".join(f"# Device {i + 1}\n{value}" for i, value in enumerate(files))
+            return joined, f"{username}-{protocol}.conf", joined.encode()
+        if protocol == "gre":
+            values = [str(x.get("config") or "") for x in rows if x.get("config")]
+            if not values:
+                raise VPNUIError("تنظیمات GRE از پنل دریافت نشد.")
+            joined = "\n\n".join(values)
+            return joined, f"{username}-gre.txt", joined.encode()
+        first = rows[0]
+        text = "\n".join(str(first.get(k)) for k in ("plain", "link", "singbox") if first.get(k))
+        if not text:
+            raise VPNUIError("تنظیمات SSH از پنل دریافت نشد.")
+        return text, f"{username}-ssh.txt", text.encode()
+    text = render_connection(cfg, protocol, inbound_obj, username, credential, identity)
+    return text, None, None
 
 
 async def renew_panel_account(panel, account, months, volume_gb):
- """Extend the existing remote client without creating a second client."""
- import json
- inbound=await panel.get_inbound(account['inbound_id'])
- settings=inbound.get('settings',{})
- if isinstance(settings,str): settings=json.loads(settings)
- clients=settings.get('clients',[]) if isinstance(settings,dict) else []
- match=None
- for client in clients:
-  identity=client.get('id') if account['protocol']=='vless' else client.get('password')
-  if str(identity)==str(account['panel_identity']):
-   match=client
-   break
- if match is None:
-  raise VPNUIError('حساب در Inbound پنل پیدا نشد؛ تمدید متوقف شد.')
- now=int(time.time()*1000)
- current=int(match.get('expiryTime') or account['expiry_ms'] or 0)
- base=max(now,current)
- expiry=add_months_ms(months,base)
- match['expiryTime']=expiry
- match['totalGB']=gb_bytes(volume_gb)
- match['enable']=True
- match['reset']=0
- result=await panel.update_client(account['inbound_id'],account['panel_identity'],match)
- if not isinstance(result,dict) or result.get('success') is False or result.get('dry_run'):
-  raise VPNUIError('پنل تمدید حساب را تأیید نکرد.')
- return expiry
+    inbound = await panel.get_inbound(account["inbound_id"])
+    settings = _json_object(inbound.get("settings"))
+    protocol = str(account["protocol"]).lower()
+    identity_field = IDENTITY_FIELD.get(protocol)
+    if not identity_field:
+        raise VPNUIError(f"فیلد هویت پروتکل {protocol} ناشناخته است.")
+    match = next(
+        (client for client in settings.get("clients", [])
+         if isinstance(client, dict)
+         and str(client.get(identity_field, "")) == str(account["panel_identity"])),
+        None,
+    )
+    if match is None:
+        raise VPNUIError("حساب در Inbound پنل پیدا نشد؛ تمدید متوقف شد.")
+    now = int(time.time() * 1000)
+    current = int(match.get("expiryTime") or account["expiry_ms"] or 0)
+    base = max(now, current)
+    expiry = add_months_ms(months, base)
+    match["expiryTime"] = expiry
+    match["totalGB"] = gb_bytes(volume_gb)
+    match["enable"] = True
+    match["reset"] = 0
+    result = await panel.update_client(account["inbound_id"], account["panel_identity"], match)
+    if not isinstance(result, dict) or result.get("success") is False or result.get("dry_run"):
+        raise VPNUIError("پنل تمدید حساب را تأیید نکرد.")
+    return expiry
