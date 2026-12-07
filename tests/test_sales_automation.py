@@ -83,7 +83,7 @@ class TestSalesAutomation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failed["failed"], 1)
         async with connect(self.path) as db:
             await db.execute(
-                "UPDATE sales_automation_jobs SET due_at=datetime('now','-1 minute') WHERE order_id=?",
+                "UPDATE sales_automation_jobs SET due_at=datetime('now','-1 minute') WHERE order_id=? AND event_key='payment_1h'",
                 (order_id,),
             )
             await db.commit()
