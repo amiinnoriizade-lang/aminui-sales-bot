@@ -172,6 +172,7 @@ def auth(fn):
     with closing(db()) as c:
      staff=c.execute("SELECT active,permissions_json FROM admin_users WHERE id=?",(session.get("staff_id"),)).fetchone()
     if not staff or not staff["active"]:
+     _revoke_current_security_session("staff disabled")
      session.clear()
      return redirect(url_for("login"))
     try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
