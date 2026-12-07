@@ -60,7 +60,7 @@ def _rep_page(title, body):
         '<nav style="display:flex;gap:12px;flex-wrap:wrap;margin:15px 0">'
         '<a href="/rep">داشبورد</a><a href="/rep/orders">سفارش‌های من</a>'
         '<a href="/rep/customers">مشتریان من</a><a href="/rep/accounts">اشتراک‌های من</a>'
-        '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
+        '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/performance">عملکرد فروش</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
     return page(title, nav + body, nav=False)
 
@@ -100,6 +100,8 @@ def representatives_admin():
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
             f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
             + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '
+            + f'<a class="pill" href="/representatives/{rid}/price-book">قیمت‌نامه اختصاصی</a> '
+            + f'<a class="pill" href="/representatives/{rid}/performance">عملکرد فروش</a> '
             + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">بازنشانی رمز</button></form></td></tr>'
@@ -435,7 +437,11 @@ def representative_settings(rep_id):
         ("حداکثر اشتراک فعال", "max_active_accounts", row["max_active_accounts"]),
         ("سقف فروش روزانه (تعداد)", "daily_sales_limit", row["daily_sales_limit"]),
         ("سقف فروش ماهانه (تعداد)", "monthly_sales_limit", row["monthly_sales_limit"]),
-        ("اعتبار مجاز (تومان)", "credit_limit", row["credit_limit"]),
+        ("سقف مبلغ فروش روزانه (تومان)", "daily_sales_amount_limit", row["daily_sales_amount_limit"]),
+        ("سقف مبلغ فروش ماهانه (تومان)", "monthly_sales_amount_limit", row["monthly_sales_amount_limit"]),
+        ("حداکثر سفارش‌های در انتظار", "max_pending_orders", row["max_pending_orders"]),
+        ("حداکثر مبلغ هر سفارش (تومان)", "max_order_amount", row["max_order_amount"]),
+        ("سقف اعتبار باز (تومان؛ صفر = نامحدود)", "credit_limit", row["credit_limit"]),
         ("درصد کمیسیون نماینده (۰ تا ۵۰)", "commission_percent", row["commission_percent"]),
     ]
     body = '<section class="glass panel"><form method="post" class="form-grid">'
@@ -459,6 +465,7 @@ def representative_settings(rep_id):
         ("accounts.manage", "مدیریت اشتراک‌های خود"),
         ("finance.view", "مشاهده گردش مالی و کیف پول"),
         ("finance.request", "درخواست تسویه کیف پول"),
+        ("performance.view", "مشاهده گزارش عملکرد فروش"),
     ):
         body += f'<label style="display:inline-flex;gap:8px;margin:8px 18px 8px 0"><input type="checkbox" name="perm_{key}" value="1" {checked(key)}>{label}</label>'
     body += '</div><div><button class="btn">ذخیره محدودیت‌ها و دسترسی‌ها</button></div></form></section>'
@@ -502,7 +509,7 @@ def representative_settings_save(rep_id):
                 )
         permissions = {key: request.form.get("perm_" + key) == "1" for key in (
             "sales", "orders.view", "customers.view", "accounts.view", "accounts.manage",
-            "finance.view", "finance.request"
+            "finance.view", "finance.request", "performance.view"
         )}
         markup = float(request.form.get("markup_percent", "0") or 0)
         discount = float(request.form.get("discount_percent", "0") or 0)
@@ -523,6 +530,10 @@ def representative_settings_save(rep_id):
             optional_int("max_active_accounts", 10**9),
             optional_int("daily_sales_limit", 10**9),
             optional_int("monthly_sales_limit", 10**9),
+            optional_int("daily_sales_amount_limit"),
+            optional_int("monthly_sales_amount_limit"),
+            optional_int("max_pending_orders", 10**9),
+            optional_int("max_order_amount"),
             optional_int("credit_limit"),
             float(request.form.get("commission_percent", "0") or 0),
             rep_id,
@@ -531,7 +542,8 @@ def representative_settings_save(rep_id):
             cur = conn.execute(
                 """UPDATE representatives SET permissions_json=?,price_rules_json=?,allowed_protocols_json=?,
                 allowed_inbounds_json=?,max_customers=?,max_active_accounts=?,daily_sales_limit=?,
-                monthly_sales_limit=?,credit_limit=COALESCE(?,credit_limit),
+                monthly_sales_limit=?,daily_sales_amount_limit=?,monthly_sales_amount_limit=?,
+                max_pending_orders=?,max_order_amount=?,credit_limit=COALESCE(?,credit_limit),
                 commission_percent=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                 values,
             )
@@ -721,6 +733,212 @@ def representative_finance_request():
     except (ValueError, TypeError) as exc:
         flash(str(exc)[:250])
     return redirect("/rep/finance")
+
+
+
+
+@app.get("/representatives/<int:rep_id>/price-book")
+@auth
+def representative_price_book(rep_id):
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        rep = conn.execute(
+            "SELECT id,display_name FROM representatives WHERE id=?", (rep_id,)
+        ).fetchone()
+        if not rep:
+            abort(404)
+        rules = conn.execute(
+            "SELECT * FROM representative_price_rules WHERE representative_id=? ORDER BY scope_type,scope_key",
+            (rep_id,),
+        ).fetchall()
+        plans = conn.execute(
+            "SELECT code,protocol,volume_gb,months FROM plans ORDER BY code LIMIT 500"
+        ).fetchall()
+    plan_codes = ", ".join(row["code"] for row in plans)
+    plan_options = "".join(
+        '<option value="' + escape(row["code"], quote=True) + '">'
+        for row in plans
+    )
+    body = (
+        '<section class="glass panel"><h3>افزودن یا به‌روزرسانی قیمت اختصاصی</h3>'
+        f'<form method="post" action="/representatives/{rep_id}/price-book" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>نوع قانون</label><select class="field" name="scope_type">'
+        '<option value="plan">پلن مشخص</option><option value="inbound">Inbound</option>'
+        '<option value="protocol">پروتکل</option></select></div>'
+        f'<div><label>کد پلن / شناسه Inbound / پروتکل</label><input class="field" name="scope_key" list="rep-plan-codes" maxlength="80" required>'
+        f'<datalist id="rep-plan-codes">{plan_options}</datalist></div>'
+        '<div><label>قیمت نهایی به تومان</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
+        '<div><button class="btn">ذخیره قیمت اختصاصی</button></div></form>'
+        '<p class="muted">اولویت اعمال: پلن مشخص، سپس Inbound، سپس پروتکل. اگر قانون اختصاصی وجود نداشته باشد، درصد افزایش/تخفیف عمومی نماینده اعمال می‌شود.</p>'
+        f'<p class="muted">پلن‌های موجود: {escape(plan_codes or "هنوز پلنی تعریف نشده است.")}</p></section>'
+        '<section class="glass panel"><h3>قیمت‌نامه فعال نماینده</h3>'
+        '<table><tr><th>نوع</th><th>محدوده</th><th>قیمت (تومان)</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    labels = {"plan": "پلن", "inbound": "Inbound", "protocol": "پروتکل"}
+    for rule in rules:
+        body += (
+            f'<tr><td>{labels.get(rule["scope_type"], escape(rule["scope_type"]))}</td>'
+            f'<td>{escape(rule["scope_key"])}</td><td>{int(rule["price"]):,}</td>'
+            f'<td>{"فعال" if rule["enabled"] else "غیرفعال"}</td><td>'
+            f'<form method="post" action="/representatives/{rep_id}/price-book/{rule["id"]}/delete">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">حذف</button></form></td></tr>'
+        )
+    if not rules:
+        body += '<tr><td colspan="5">قیمت اختصاصی ثبت نشده است.</td></tr>'
+    body += '</table></section>'
+    return page("قیمت‌نامه اختصاصی · " + escape(rep["display_name"]), body)
+
+
+@app.post("/representatives/<int:rep_id>/price-book")
+@auth
+def representative_price_book_save(rep_id):
+    check()
+    scope_type = request.form.get("scope_type", "").strip().lower()
+    scope_key = request.form.get("scope_key", "").strip()
+    try:
+        price = int(request.form.get("price", "0"))
+        if scope_type not in ("plan", "inbound", "protocol"):
+            raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
+        if not scope_key or len(scope_key) > 80 or not 1 <= price <= 10**12:
+            raise ValueError("محدوده یا مبلغ قیمت اختصاصی نامعتبر است.")
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            if not conn.execute("SELECT 1 FROM representatives WHERE id=?", (rep_id,)).fetchone():
+                abort(404)
+            if scope_type == "plan":
+                if not conn.execute("SELECT 1 FROM plans WHERE code=?", (scope_key,)).fetchone():
+                    raise ValueError("کد پلن در کاتالوگ پیدا نشد.")
+            elif scope_type == "protocol":
+                from .protocols import SUPPORTED_PROTOCOLS
+                scope_key = scope_key.lower()
+                if scope_key not in SUPPORTED_PROTOCOLS:
+                    raise ValueError("پروتکل پشتیبانی‌نشده است.")
+            else:
+                if not scope_key.isdigit() or int(scope_key) <= 0:
+                    raise ValueError("شناسه Inbound باید عدد مثبت باشد.")
+                live = fetch_live_inbounds() or []
+                live_ids = {int(x["id"]) for x in live if str(x.get("id", "")).isdigit()}
+                if int(scope_key) not in live_ids:
+                    raise ValueError("Inbound انتخاب‌شده در VPN-UI فعلی پیدا نشد.")
+                scope_key = str(int(scope_key))
+            conn.execute("""
+                INSERT INTO representative_price_rules
+                (representative_id,scope_type,scope_key,price,enabled)
+                VALUES(?,?,?,?,1)
+                ON CONFLICT(representative_id,scope_type,scope_key) DO UPDATE SET
+                    price=excluded.price,enabled=1,updated_at=CURRENT_TIMESTAMP
+            """, (rep_id, scope_type, scope_key, price))
+            conn.execute(
+                """INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,
+                entity_type,entity_id,detail) VALUES(?, 'admin', ?, 'price_rule.save',
+                'price_rule', ?, ?)""",
+                (rep_id, str(session.get("user", "admin")), scope_key, f"{scope_type}:{price}"),
+            )
+            conn.commit()
+        flash("قیمت اختصاصی ذخیره شد.")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc)[:250])
+    return redirect(f"/representatives/{rep_id}/price-book")
+
+
+@app.post("/representatives/<int:rep_id>/price-book/<int:rule_id>/delete")
+@auth
+def representative_price_book_delete(rep_id, rule_id):
+    check()
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        cur = conn.execute(
+            "DELETE FROM representative_price_rules WHERE id=? AND representative_id=?",
+            (rule_id, rep_id),
+        )
+        if cur.rowcount != 1:
+            abort(404)
+        conn.execute(
+            """INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,
+            entity_type,entity_id,detail) VALUES(?, 'admin', ?, 'price_rule.delete',
+            'price_rule', ?, '')""",
+            (rep_id, str(session.get("user", "admin")), str(rule_id)),
+        )
+        conn.commit()
+    flash("قیمت اختصاصی حذف شد.")
+    return redirect(f"/representatives/{rep_id}/price-book")
+
+
+def _representative_performance_body(rep_id):
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        rep = conn.execute(
+            "SELECT id,display_name FROM representatives WHERE id=?", (rep_id,)
+        ).fetchone()
+        if not rep:
+            abort(404)
+        metrics = conn.execute("""
+            SELECT COUNT(*) orders,
+                   SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_orders,
+                   COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) revenue,
+                   COALESCE(SUM(CASE WHEN status IN ('awaiting_receipt','review','processing','provisioning_unknown') THEN amount ELSE 0 END),0) pending_amount
+            FROM orders WHERE representative_id=?
+        """, (rep_id,)).fetchone()
+        customers = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE representative_id=?", (rep_id,)
+        ).fetchone()[0]
+        active_accounts = conn.execute(
+            "SELECT COUNT(*) FROM accounts WHERE representative_id=? AND status='active'",
+            (rep_id,),
+        ).fetchone()[0]
+        commissions = conn.execute("""
+            SELECT COALESCE(SUM(amount),0) FROM representative_finance_ledger
+            WHERE representative_id=? AND entry_type='commission'
+        """, (rep_id,)).fetchone()[0]
+        settlements = conn.execute("""
+            SELECT COALESCE(SUM(amount),0) FROM representative_settlements
+            WHERE representative_id=? AND status='paid'
+        """, (rep_id,)).fetchone()[0]
+        daily = conn.execute("""
+            SELECT date(created_at) day,COUNT(*) orders,
+                   COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) revenue
+            FROM orders WHERE representative_id=? AND date(created_at)>=date('now','-29 days')
+            GROUP BY date(created_at) ORDER BY day DESC
+        """, (rep_id,)).fetchall()
+        balance = wallet_balance(conn, rep_id)
+    body = (
+        '<section class="grid">'
+        f'<article class="glass stat"><small>فروش قطعی</small><strong>{int(metrics["revenue"] or 0):,} تومان</strong></article>'
+        f'<article class="glass stat"><small>سفارش موفق</small><strong>{int(metrics["paid_orders"] or 0)}</strong></article>'
+        f'<article class="glass stat"><small>کل مشتریان</small><strong>{customers}</strong></article>'
+        f'<article class="glass stat"><small>اشتراک فعال</small><strong>{active_accounts}</strong></article>'
+        f'<article class="glass stat"><small>کمیسیون ثبت‌شده</small><strong>{int(commissions or 0):,} تومان</strong></article>'
+        f'<article class="glass stat"><small>تسویه انجام‌شده</small><strong>{int(settlements or 0):,} تومان</strong></article>'
+        f'<article class="glass stat"><small>موجودی کیف پول</small><strong>{balance:,} تومان</strong></article>'
+        f'<article class="glass stat"><small>سفارش‌های باز</small><strong>{int(metrics["pending_amount"] or 0):,} تومان</strong></article>'
+        '</section><section class="glass panel"><h3>عملکرد روزانه ۳۰ روز اخیر</h3>'
+        '<table><tr><th>روز</th><th>تعداد سفارش</th><th>فروش قطعی (تومان)</th></tr>'
+    )
+    for row in daily:
+        body += (
+            f'<tr><td>{escape(row["day"])}</td><td>{row["orders"]}</td>'
+            f'<td>{int(row["revenue"] or 0):,}</td></tr>'
+        )
+    body += '</table></section>'
+    return escape(rep["display_name"]), body
+
+
+@app.get("/representatives/<int:rep_id>/performance")
+@auth
+def representative_performance_admin(rep_id):
+    name, body = _representative_performance_body(rep_id)
+    return page("عملکرد فروش · " + name, body)
+
+
+@app.get("/rep/performance")
+@rep_auth
+def representative_performance_self():
+    if not _can("performance.view"):
+        abort(403)
+    name, body = _representative_performance_body(_rep_id())
+    return _rep_page("عملکرد فروش", body)
+
 
 
 @app.post("/representatives/transfer")

@@ -73,9 +73,30 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         ("support_contact", "TEXT NOT NULL DEFAULT ''"),
         ("welcome_message", "TEXT NOT NULL DEFAULT ''"),
         ("telegram_id", "INTEGER"),
+        ("daily_sales_amount_limit", "INTEGER"),
+        ("monthly_sales_amount_limit", "INTEGER"),
+        ("max_pending_orders", "INTEGER"),
+        ("max_order_amount", "INTEGER"),
     ):
         if column not in rep_columns:
             conn.execute("ALTER TABLE representatives ADD COLUMN %s %s" % (column, definition))
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_price_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            representative_id INTEGER NOT NULL,
+            scope_type TEXT NOT NULL CHECK(scope_type IN ('plan','protocol','inbound')),
+            scope_key TEXT NOT NULL COLLATE NOCASE,
+            price INTEGER NOT NULL CHECK(price>0),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(representative_id,scope_type,scope_key)
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_rep_price_rules_lookup
+        ON representative_price_rules(representative_id,scope_type,scope_key,enabled)
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS representative_audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
