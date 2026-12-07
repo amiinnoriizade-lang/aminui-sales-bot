@@ -190,4 +190,26 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_rejected_order_releases_coupon_for_same_customer_retry(self):
+  async def go():
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses) VALUES('RETRY20','percent',20,2)")
+    await db.commit()
+   first,_=await add_order(f,77,'basic','retryuser1',2,'RETRY20')
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=?",(first,))
+    await db.execute("UPDATE orders SET status='rejected' WHERE id=?",(first,))
+    await db.commit()
+   second,plan=await add_order(f,77,'basic','retryuser2',2,'RETRY20')
+   self.assertNotEqual(first,second)
+   self.assertEqual(plan['discount_amount'],20000)
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    rows=await (await db.execute("SELECT order_id,status FROM promotion_redemptions WHERE code='RETRY20' AND telegram_id=77")).fetchall()
+   self.assertEqual([(x['order_id'],x['status']) for x in rows],[(second,'reserved')])
+   os.unlink(f)
+  asyncio.run(go())
+
 if __name__=='__main__': unittest.main()
