@@ -98,7 +98,9 @@ def adjust_wallet(
     ).fetchone()
     if not exists:
         raise ValueError("نماینده پیدا نشد.")
+    conn.execute("BEGIN IMMEDIATE")
     if amount < 0 and available_balance(conn, representative_id) < abs(amount):
+        conn.rollback()
         raise ValueError("موجودی قابل برداشت برای این کاهش کافی نیست.")
     conn.execute("""
         INSERT INTO representative_finance_ledger
