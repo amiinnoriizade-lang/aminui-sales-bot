@@ -86,12 +86,13 @@ class TestWebAdmin(unittest.TestCase):
 
     def test_plan_update_is_persisted(self):
         response = self.client.post("/plans/basic", data={
-            "_csrf": self.csrf, "price": "250000", "enabled": "0"
+            "_csrf": self.csrf, "price": "250000", "enabled": "0",
+            "volume_gb": "25", "months": "3"
         })
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
-            row = db.execute("SELECT price,enabled FROM plans WHERE code='basic'").fetchone()
-        self.assertEqual(row, (250000, 0))
+            row = db.execute("SELECT price,enabled,volume_gb,months FROM plans WHERE code='basic'").fetchone()
+        self.assertEqual(row, (250000, 0, 25, 3))
 
     @patch("app.web.live_plan_inbounds", return_value=[
         {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"}
@@ -152,6 +153,44 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b"#6", response.data)
         self.assertNotIn(b'value="5"', response.data)
         self.assertIn(b"plan-inbound", response.data)
+
+
+    def test_new_admin_pages_render(self):
+        for path in ("/welcome", "/payments", "/reports", "/support",
+                     "/system", "/activity"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+
+    def test_welcome_message_is_saved_to_shared_settings(self):
+        response = self.client.post("/welcome", data={
+            "_csrf": self.csrf, "message": "سلام مشتری عزیز"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='welcome_message'"
+            ).fetchone()[0]
+        self.assertEqual(value, "سلام مشتری عزیز")
+
+    def test_manual_payment_settings_are_saved(self):
+        response = self.client.post("/payments/manual", data={
+            "_csrf": self.csrf, "card_number": "1234",
+            "cardholder_name": "Test Owner",
+            "payment_instructions": "رسید را ارسال کنید"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='card_number'"
+            ).fetchone()[0]
+        self.assertEqual(value, "1234")
+
+    def test_plan_cards_show_editable_fields(self):
+        response = self.client.get("/plans")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"plan-card", response.data)
+        self.assertIn(b'name="volume_gb"', response.data)
+        self.assertIn(b'name="months"', response.data)
 
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
