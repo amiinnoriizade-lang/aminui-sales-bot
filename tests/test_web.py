@@ -1029,5 +1029,38 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIsNotNone(revoked)
         self.assertEqual(event, "logout")
 
+
+    def test_payment_page_distinguishes_live_stars_from_unimplemented_gateways(self):
+        response = self.client.get("/payments")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Telegram Stars".encode(), response.data)
+        self.assertIn("غیرفعال — آماده دریافت وجه نیست".encode(), response.data)
+        self.assertIn("Verify سمت سرور".encode(), response.data)
+        self.assertNotIn(b'name="enabled"', response.data)
+        self.assertNotIn(b'name="merchant_id"', response.data)
+
+    def test_legacy_gateway_endpoint_cannot_enable_unimplemented_provider(self):
+        response = self.client.post("/payments/gateway/zarinpal", data={
+            "_csrf": self.csrf, "enabled": "1", "merchant_id": "merchant-test"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='gateway_zarinpal_enabled'"
+            ).fetchone()[0]
+        self.assertEqual(value, "0")
+
+    def test_crypto_endpoint_cannot_enable_without_onchain_verification(self):
+        response = self.client.post("/payments/crypto", data={
+            "_csrf": self.csrf, "enabled": "1", "provider": "example",
+            "network": "TRC20", "address": "TExample"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='gateway_crypto_enabled'"
+            ).fetchone()[0]
+        self.assertEqual(value, "0")
+
 if __name__ == "__main__":
     unittest.main()
