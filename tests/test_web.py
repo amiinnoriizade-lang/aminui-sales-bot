@@ -9,6 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("WEB_ADMIN_PASSWORD", "test-only-password")
 os.environ.setdefault("WEB_ADMIN_USER", "test")
 os.environ.setdefault("WEB_SESSION_SECRET", "test-session-secret")
+os.environ.setdefault("APP_ENCRYPTION_KEY", "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
 
 
 class TestWebAdmin(unittest.TestCase):
@@ -1044,14 +1045,14 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(event, "logout")
 
 
-    def test_payment_page_distinguishes_live_stars_from_unimplemented_gateways(self):
+    def test_payment_page_offers_real_bank_gateway_configuration(self):
         response = self.client.get("/payments")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Telegram Stars".encode(), response.data)
-        self.assertIn("غیرفعال — آماده دریافت وجه نیست".encode(), response.data)
-        self.assertIn("Verify سمت سرور".encode(), response.data)
-        self.assertNotIn(b'name="enabled"', response.data)
-        self.assertNotIn(b'name="merchant_id"', response.data)
+        self.assertIn(b"Telegram Stars", response.data)
+        self.assertIn(b"زرین", response.data)
+        self.assertIn(b"زیبال", response.data)
+        self.assertIn(b'name="merchant_secret"', response.data)
+        self.assertIn(b'name="sandbox"', response.data)
 
     def test_stars_rate_can_be_updated_from_web_and_is_shared(self):
         page = self.client.get("/payments")
@@ -1082,16 +1083,19 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(value)
 
-    def test_legacy_gateway_endpoint_cannot_enable_unimplemented_provider(self):
+    def test_gateway_credentials_are_encrypted_and_configurable(self):
         response = self.client.post("/payments/gateway/zarinpal", data={
-            "_csrf": self.csrf, "enabled": "1", "merchant_id": "merchant-test"
+            "_csrf": self.csrf, "merchant_secret": "merchant-test-secret",
+            "enabled": "1", "sandbox": "1"
         })
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
-            value = db.execute(
-                "SELECT value FROM settings WHERE key='gateway_zarinpal_enabled'"
-            ).fetchone()[0]
-        self.assertEqual(value, "0")
+            row = db.execute(
+                "SELECT secret_enc,enabled,sandbox FROM gateway_payment_configs WHERE provider='zarinpal'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertNotIn("merchant-test-secret", row[0])
+        self.assertEqual(row[1:], (1, 1))
 
     def test_crypto_endpoint_cannot_enable_without_onchain_verification(self):
         response = self.client.post("/payments/crypto", data={
