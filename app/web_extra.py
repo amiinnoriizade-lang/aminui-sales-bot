@@ -22,6 +22,8 @@ bp = Blueprint("web_extra", __name__)
 
 def _ensure_tables(c):
     c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id)")
     c.execute("CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id INTEGER NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
     c.execute("""CREATE TABLE IF NOT EXISTS web_audit(
         id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
@@ -438,6 +440,59 @@ def reports_export_xlsx():
     stamp=datetime.now().strftime("%Y%m%d-%H%M%S")
     return send_file(output,mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                      as_attachment=True,download_name=f"amin-sales-report-{stamp}.xlsx")
+
+@bp.get("/portal/<token_value>")
+def customer_portal(token_value):
+    import hashlib
+    digest=hashlib.sha256(token_value.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        grant=c.execute(
+            "SELECT telegram_id FROM customer_portal_tokens WHERE token_hash=? "
+            "AND revoked_at IS NULL AND datetime(expires_at)>datetime('now')",
+            (digest,)
+        ).fetchone()
+        if not grant:
+            abort(404)
+        uid=int(grant["telegram_id"])
+        user=c.execute("SELECT username,first_seen FROM users WHERE telegram_id=?",(uid,)).fetchone()
+        accounts=c.execute(
+            "SELECT id,username,protocol,inbound_id,volume_gb,expiry_ms,status,created_at "
+            "FROM accounts WHERE telegram_id=? ORDER BY id DESC",(uid,)
+        ).fetchall()
+        orders=c.execute(
+            "SELECT id,protocol,volume_gb,months,amount,status,created_at "
+            "FROM orders WHERE telegram_id=? ORDER BY id DESC LIMIT 20",(uid,)
+        ).fetchall()
+    body='<section class="grid">'
+    body+=f'<article class="glass stat"><small>شناسه مشتری</small><strong>{uid}</strong></article>'
+    body+=f'<article class="glass stat"><small>تعداد اشتراک‌ها</small><strong>{len(accounts)}</strong></article>'
+    body+=f'<article class="glass stat"><small>سفارش‌های اخیر</small><strong>{len(orders)}</strong></article>'
+    body+='</section><section class="glass panel"><h3>اشتراک‌های من</h3>'
+    if not accounts:
+        body+='<div class="empty">هنوز اشتراکی برای این حساب ثبت نشده است.</div>'
+    else:
+        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th></tr>'
+        for a in accounts:
+            expiry="بدون انقضا" if not a["expiry_ms"] else datetime.fromtimestamp(a["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
+            body+=(f'<tr><td>{escape(str(a["username"]))}</td><td>{escape(str(a["protocol"]).upper())}</td>'
+                   f'<td>#{a["inbound_id"]}</td><td>{a["volume_gb"]} GB</td>'
+                   f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td></tr>')
+        body+='</table>'
+    body+='</section><section class="glass panel"><h3>تاریخچه سفارش‌ها</h3>'
+    if not orders:
+        body+='<div class="empty">سفارشی ثبت نشده است.</div>'
+    else:
+        body+='<table><tr><th>شماره</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
+        for o in orders:
+            body+=(f'<tr><td>#{o["id"]}</td><td>{escape(str(o["protocol"]).upper())}</td>'
+                   f'<td>{o["volume_gb"]} GB</td><td>{o["months"]} ماه</td>'
+                   f'<td>{int(o["amount"]):,} تومان</td><td>{escape(str(o["status"]))}</td>'
+                   f'<td>{escape(str(o["created_at"]))}</td></tr>')
+        body+='</table>'
+    body+='</section><section class="glass panel"><p class="muted">برای خرید یا تمدید سرویس، از ربات تلگرام فروشگاه اقدام کنید. لینک این صفحه محرمانه است و پس از ۷ روز منقضی می‌شود.</p></section>'
+    return page("پنل اختصاصی مشتری",body,nav=False)
+
 
 @bp.get("/support")
 @auth
