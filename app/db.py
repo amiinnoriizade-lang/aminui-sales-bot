@@ -53,7 +53,10 @@ async def init_db(path,plans,inbounds=None):
    active INTEGER NOT NULL DEFAULT 1, permissions_json TEXT NOT NULL DEFAULT '{}',
    allowed_protocols_json TEXT NOT NULL DEFAULT '[]', allowed_inbounds_json TEXT NOT NULL DEFAULT '[]',
    price_rules_json TEXT NOT NULL DEFAULT '{}', max_customers INTEGER, max_active_accounts INTEGER,
-   daily_sales_limit INTEGER, monthly_sales_limit INTEGER, wallet_balance INTEGER NOT NULL DEFAULT 0,
+   daily_sales_limit INTEGER, monthly_sales_limit INTEGER,
+   daily_sales_amount_limit INTEGER, monthly_sales_amount_limit INTEGER,
+   max_pending_orders INTEGER, max_order_amount INTEGER,
+   wallet_balance INTEGER NOT NULL DEFAULT 0,
    credit_limit INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
    updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
   await db.execute("""CREATE TABLE IF NOT EXISTS representative_audit(
@@ -61,7 +64,7 @@ async def init_db(path,plans,inbounds=None):
    actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
    detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
   repcols={r['name'] for r in await (await db.execute('PRAGMA table_info(representatives)')).fetchall()}
-  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER')):
+  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER'),('daily_sales_amount_limit','INTEGER'),('monthly_sales_amount_limit','INTEGER'),('max_pending_orders','INTEGER'),('max_order_amount','INTEGER')):
    if col not in repcols: await db.execute('ALTER TABLE representatives ADD COLUMN '+col+' '+definition)
   await db.execute("""CREATE TABLE IF NOT EXISTS representative_ledger(
    id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
@@ -75,6 +78,15 @@ async def init_db(path,plans,inbounds=None):
   await db.execute('CREATE INDEX IF NOT EXISTS idx_users_representative ON users(representative_id)')
   await db.execute('CREATE INDEX IF NOT EXISTS idx_orders_representative ON orders(representative_id)')
   await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_representative ON accounts(representative_id)')
+  await db.execute("""CREATE TABLE IF NOT EXISTS representative_price_rules(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+   scope_type TEXT NOT NULL CHECK(scope_type IN ('plan','protocol','inbound')),
+   scope_key TEXT NOT NULL COLLATE NOCASE, price INTEGER NOT NULL CHECK(price>0),
+   enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+   UNIQUE(representative_id,scope_type,scope_key))""")
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_rep_price_rules_lookup ON representative_price_rules(representative_id,scope_type,scope_key,enabled)')
+
 
   # Auditable representative wallet and settlement ledger.
   repcols={r['name'] for r in await (await db.execute('PRAGMA table_info(representatives)')).fetchall()}
