@@ -650,5 +650,33 @@ class TestWebAdmin(unittest.TestCase):
         )
         self.assertEqual(edit.status_code, 403)
 
+
+    def test_renewal_reminder_settings_are_validated_and_saved(self):
+        page = self.client.get("/renewals")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("یادآوری خودکار تمدید".encode(), page.data)
+        saved = self.client.post(
+            "/renewals",
+            data={"_csrf": self.csrf, "enabled": "1", "days": "7,3,1"},
+        )
+        self.assertEqual(saved.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            values = dict(db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'renewal_%'"
+            ).fetchall())
+        self.assertEqual(values["renewal_reminders_enabled"], "1")
+        self.assertEqual(values["renewal_reminder_days"], "7,3,1")
+        invalid = self.client.post(
+            "/renewals",
+            data={"_csrf": self.csrf, "enabled": "1", "days": "0,99"},
+        )
+        self.assertEqual(invalid.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            days = db.execute(
+                "SELECT value FROM settings WHERE key='renewal_reminder_days'"
+            ).fetchone()[0]
+        self.assertEqual(days, "7,3,1")
+
+
 if __name__ == "__main__":
     unittest.main()
