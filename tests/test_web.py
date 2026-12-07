@@ -184,7 +184,7 @@ class TestWebAdmin(unittest.TestCase):
 
 
     def test_new_admin_pages_render(self):
-        for path in ("/welcome", "/payments", "/reports", "/support",
+        for path in ("/welcome", "/payments", "/reports", "/promotions", "/support",
                      "/system", "/activity"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200, path)
@@ -328,6 +328,38 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b"buyer1", response.data)
         self.assertIn(b"buyer2", response.data)
         self.assertEqual(self.client.get("/portal/invalid-token").status_code, 404)
+
+
+    def test_promotion_admin_can_create_and_toggle_campaign(self):
+        response = self.client.post("/promotions/add", data={
+            "_csrf": self.csrf, "code": "SPRING20", "discount_type": "percent",
+            "discount_value": "20", "max_uses": "50",
+            "starts_at": "", "ends_at": ""
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT discount_type,discount_value,max_uses,enabled FROM promotion_codes WHERE code='SPRING20'"
+            ).fetchone()
+        self.assertEqual(row, ("percent", 20, 50, 1))
+        page = self.client.get("/promotions")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"SPRING20", page.data)
+        response = self.client.post("/promotions/SPRING20/toggle", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            enabled = db.execute("SELECT enabled FROM promotion_codes WHERE code='SPRING20'").fetchone()[0]
+        self.assertEqual(enabled, 0)
+
+    def test_promotion_admin_rejects_discount_over_90_percent(self):
+        response = self.client.post("/promotions/add", data={
+            "_csrf": self.csrf, "code": "TOOMUCH", "discount_type": "percent",
+            "discount_value": "100", "max_uses": ""
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute("SELECT COUNT(*) FROM promotion_codes WHERE code='TOOMUCH'").fetchone()[0]
+        self.assertEqual(count, 0)
 
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
