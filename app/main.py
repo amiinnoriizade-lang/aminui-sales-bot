@@ -14,7 +14,7 @@ from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
 from .protocols import SUPPORTED_PROTOCOLS
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
@@ -91,25 +91,37 @@ async def main():
  async def username(m:Message,state):
   name=m.text.strip() if m.text else ''
   if not valid_username(name): return await m.answer('نام کاربری معتبر نیست. دوباره وارد کنید.')
+  await state.update_data(username=name)
+  await state.set_state(Flow.coupon)
+  await m.answer('اگر کد تخفیف دارید وارد کنید؛ در غیر این صورت «بدون کد» را ارسال کنید.')
+
+ @dp.message(Flow.coupon)
+ async def coupon(m:Message,state):
+  code=(m.text or '').strip()
+  if code.lower() in ('بدون کد','ندارم','skip','-','/skip'): code=''
   data=await state.get_data()
+  name=data.get('username','')
   try:
    if data.get('service_code'):
     svc=next((x for x in await dynamic_services(cfg.database_path) if x['code']==data['service_code']),None)
     if not svc: raise ValueError('سرویس پیدا نشد')
     iid=int(svc['inbound_id'] or inbound(svc['protocol'])); remote=await panel.existing_usernames([iid])
     if name.casefold() in remote: return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
-    oid,plan=await add_custom_order(cfg.database_path,m.from_user.id,data['service_code'],int(data['volume_gb']),name,iid)
+    oid,plan=await add_custom_order(cfg.database_path,m.from_user.id,data['service_code'],int(data['volume_gb']),name,iid,code or None)
    else:
     ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==data.get('plan')),None)
     if not p: await state.clear(); return await m.answer('پلن منقضی شده؛ دوباره از فروشگاه انتخاب کنید.')
     iid=int(p['inbound_id'] or inbound(p['protocol'])); remote=await panel.existing_usernames([iid])
     if name.casefold() in remote: return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
-    oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid)
-  except Exception as e: return await m.answer('امکان ثبت سفارش نیست: '+escape(str(e)[:300]))
+    oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid,code or None)
+  except Exception as e:
+   return await m.answer('ثبت سفارش انجام نشد: '+escape(str(e)[:250])+'\\nاگر کد تخفیف اشتباه است، کد صحیح یا «بدون کد» را وارد کنید.')
   await state.update_data(order_id=oid); await state.set_state(Flow.receipt)
   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number); cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name); paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
-  card=(f'\nشماره کارت: <code>{escape(card_number)}</code>\nبه نام: {escape(cardholder)}' if card_number else '\nاطلاعات کارت هنوز توسط مدیر تنظیم نشده است.')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ: <b>{plan["price"]:,} تومان</b>{card}\n{escape(paytext)}\nپس از واریز تصویر رسید را همین‌جا ارسال کنید.')
+  card=(f'\\nشماره کارت: <code>{escape(card_number)}</code>\\nبه نام: {escape(cardholder)}' if card_number else '\\nاطلاعات کارت هنوز توسط مدیر تنظیم نشده است.')
+  discount=int(plan.get('discount_amount') or 0)
+  discount_line=(f'\\nتخفیف اعمال‌شده: <b>{discount:,} تومان</b>' if discount else '')
+  await m.answer(f'سفارش #{oid} ثبت شد.\\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\\nمبلغ نهایی: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\\n{escape(paytext)}\\nپس از واریز تصویر رسید را همین‌جا ارسال کنید.')
  @dp.message(Flow.receipt,F.photo)
  async def receipt(m:Message,state):
   d=await state.get_data(); oid=d.get('order_id')
@@ -194,7 +206,7 @@ async def main():
   except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
   if oid <= 0: return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
   async with connect(cfg.database_path) as db:
-   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,)); await db.commit()
+   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,)); await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,)); await db.commit()
   await c.answer('رد شد' if cur.rowcount else 'قبلاً بررسی شده')
   if cur.rowcount:
    o=await get_order(cfg.database_path,oid); await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
