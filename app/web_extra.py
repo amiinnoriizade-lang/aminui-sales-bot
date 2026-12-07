@@ -461,7 +461,7 @@ def customer_portal(token_value):
             "FROM accounts WHERE telegram_id=? ORDER BY id DESC",(uid,)
         ).fetchall()
         orders=c.execute(
-            "SELECT id,protocol,volume_gb,months,amount,status,created_at "
+            "SELECT id,username,protocol,volume_gb,months,amount,status,created_at "
             "FROM orders WHERE telegram_id=? ORDER BY id DESC LIMIT 20",(uid,)
         ).fetchall()
     body='<section class="grid">'
@@ -483,9 +483,9 @@ def customer_portal(token_value):
     if not orders:
         body+='<div class="empty">سفارشی ثبت نشده است.</div>'
     else:
-        body+='<table><tr><th>شماره</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
+        body+='<table><tr><th>شماره</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
         for o in orders:
-            body+=(f'<tr><td>#{o["id"]}</td><td>{escape(str(o["protocol"]).upper())}</td>'
+            body+=(f'<tr><td>#{o["id"]}</td><td>{escape(str(o["username"] or ""))}</td><td>{escape(str(o["protocol"]).upper())}</td>'
                    f'<td>{o["volume_gb"]} GB</td><td>{o["months"]} ماه</td>'
                    f'<td>{int(o["amount"]):,} تومان</td><td>{escape(str(o["status"]))}</td>'
                    f'<td>{escape(str(o["created_at"]))}</td></tr>')
