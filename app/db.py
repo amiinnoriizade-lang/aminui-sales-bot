@@ -91,7 +91,9 @@ async def save_user(path,user,referral_code=None):
    await db.execute("""UPDATE users SET representative_id=(
     SELECT id FROM representatives WHERE referral_code=? AND active=1
    ) WHERE telegram_id=? AND representative_id IS NULL
-   AND EXISTS(SELECT 1 FROM representatives WHERE referral_code=? AND active=1)""",
+   AND EXISTS(SELECT 1 FROM representatives r WHERE r.referral_code=? AND r.active=1
+    AND (r.max_customers IS NULL OR
+     (SELECT COUNT(*) FROM users WHERE representative_id=r.id)<r.max_customers))""",
    (str(referral_code)[:64],user.id,str(referral_code)[:64]))
   await db.commit()
 async def plans(path):
