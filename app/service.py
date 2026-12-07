@@ -125,7 +125,7 @@ async def create_panel_account(
     elif protocol == "shadowsocks":
         credential = password()
         client.update({"password": credential, "method": ""})
-    elif protocol == "hysteria":
+    elif protocol in ("hysteria", "hysteria2"):
         credential = password()
         client["auth"] = credential
     elif protocol in ("wg-c", "awg"):
@@ -271,7 +271,7 @@ def render_connection(cfg, protocol, inbound_obj, username, credential, identity
                        if isinstance(x, dict) and str(x.get("password")) == str(credential)), {})
         naive_user = client.get("username") or username
         return f"Naive Proxy:\nhttps://{quote(naive_user, safe='')}:{quote(credential, safe='')}@{host}:{port}"
-    if protocol == "hysteria":
+    if protocol in ("hysteria", "hysteria2"):
         return f"لینک Hysteria2:\nhysteria2://{quote(credential, safe='')}@{host}:{port}?{urlencode({'sni': sni, 'alpn': 'h3'})}#{name}"
     return f"پروتکل {protocol.upper()} ساخته شد؛ دریافت تنظیمات از پنل لازم است."
 
