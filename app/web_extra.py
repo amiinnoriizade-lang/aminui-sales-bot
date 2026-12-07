@@ -501,6 +501,16 @@ def restore_upload():
         )}
         if not all(current_env.get(k) for k in ("VPNUI_BASE_URL","VPNUI_USERNAME","VPNUI_PASSWORD")):
             raise BackupError("اطلاعات اتصال پنل VPN-UI سرور جدید در .env کامل نیست؛ ابتدا VPNUI_BASE_URL و نام کاربری و رمز پنل مقصد را تنظیم کن.")
+        # Pause Telegram sales before importing clients or replacing the SQLite file.
+        if Path("/run/systemd/system").exists():
+            active=subprocess.run(
+                ["systemctl","is-active","--quiet","aminui-sales-bot.service"],
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL
+            ).returncode==0
+            if active:
+                subprocess.run(["systemctl","stop","aminui-sales-bot.service"],
+                               check=True,timeout=30)
+                bot_stopped=True
         with tempfile.TemporaryDirectory(prefix="amin-sales-restore-",dir=root) as work:
             workdir=Path(work)
             staged_env=workdir/"restored.env"
@@ -558,16 +568,6 @@ def restore_upload():
                 asyncio.run(import_panel())
             remap_inbound_ids(staged_db,mapping)
 
-            # Stop only the sales bot while its SQLite file is atomically replaced.
-            if Path("/run/systemd/system").exists():
-                active=subprocess.run(
-                    ["systemctl","is-active","--quiet","aminui-sales-bot.service"],
-                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL
-                ).returncode==0
-                if active:
-                    subprocess.run(["systemctl","stop","aminui-sales-bot.service"],
-                                   check=True,timeout=30)
-                    bot_stopped=True
             safety=atomic_install(
                 dbpath(),staged_db.read_bytes(),env_path,env_data,root/"data"/"restore-safety"
             )
