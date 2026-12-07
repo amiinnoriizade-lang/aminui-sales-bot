@@ -172,5 +172,55 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
 
 
+
+    def test_rep_finance_page_is_tenant_scoped(self):
+        from app.representative_finance import adjust_wallet
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            adjust_wallet(conn, self.rep_a, 1000, "A private commission", "system")
+            adjust_wallet(conn, self.rep_b, 9000, "B private commission", "system")
+        response = self.client.get("/rep/finance")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"A private commission", response.data)
+        self.assertNotIn(b"B private commission", response.data)
+        self.assertIn(b"1,000", response.data)
+
+    def test_rep_can_reserve_only_available_wallet_balance(self):
+        from app.representative_finance import adjust_wallet
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            adjust_wallet(conn, self.rep_a, 1000, "commission", "system")
+        response = self.client.post(
+            "/rep/finance/request",
+            data={"_csrf": "test-csrf", "amount": "700", "note": "payout"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            status, amount = conn.execute(
+                "SELECT status,amount FROM representative_settlements WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+            self.assertEqual((status, amount), ("pending", 700))
+            conn.row_factory = sqlite3.Row
+            self.assertEqual(
+                __import__("app.representative_finance", fromlist=["available_balance"])
+                .available_balance(conn, self.rep_a),
+                300,
+            )
+
+    def test_rep_cannot_request_more_than_own_wallet_balance(self):
+        response = self.client.post(
+            "/rep/finance/request",
+            data={"_csrf": "test-csrf", "amount": "1", "note": "overdraw"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM representative_settlements WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
