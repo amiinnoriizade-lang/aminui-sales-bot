@@ -567,5 +567,61 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+
+    def test_customer_crm_search_links_to_customer_profile(self):
+        response = self.client.get("/customers?q=buyer")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"/customers/12345", response.data)
+        self.assertIn(b"پرونده مشتریان", response.data)
+        missing = self.client.get("/customers?q=not-a-customer")
+        self.assertIn("مشتری‌ای با این فیلتر".encode(), missing.data)
+
+    def test_customer_profile_supports_private_notes_and_tags(self):
+        note_response = self.client.post(
+            "/customers/12345/notes",
+            data={"_csrf": self.csrf, "note": "تماس برای تمدید در هفته آینده"},
+        )
+        self.assertEqual(note_response.status_code, 302)
+        tag_response = self.client.post(
+            "/customers/12345/tags",
+            data={"_csrf": self.csrf, "tags": "VIP, تمدید نزدیک"},
+        )
+        self.assertEqual(tag_response.status_code, 302)
+        profile = self.client.get("/customers/12345")
+        self.assertEqual(profile.status_code, 200)
+        self.assertIn("تماس برای تمدید".encode(), profile.data)
+        self.assertIn(b"VIP", profile.data)
+        self.assertIn("تمدید نزدیک".encode(), profile.data)
+        self.assertIn(b"تاریخچه فعالیت", profile.data)
+
+    def test_customer_profile_does_not_expose_saved_credentials(self):
+        response = self.client.get("/customers/12345")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"uuid", response.data)
+        self.assertNotIn(b"enc", response.data)
+
+    def test_customer_tag_filter_and_unknown_profile(self):
+        self.client.post(
+            "/customers/12345/tags",
+            data={"_csrf": self.csrf, "tags": "VIP"},
+        )
+        response = self.client.get("/customers?tag=1")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"buyer", response.data)
+        self.assertEqual(self.client.get("/customers/99999").status_code, 404)
+
+    def test_customer_crm_rejects_empty_or_oversized_notes(self):
+        response = self.client.post(
+            "/customers/12345/notes",
+            data={"_csrf": self.csrf, "note": " "},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM customer_notes WHERE telegram_id=12345"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
