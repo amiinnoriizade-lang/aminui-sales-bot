@@ -4,7 +4,7 @@ SUPPORTED_PROTOCOLS = frozenset({
     "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2",
     "wg-c", "awg", "gre", "mtproto", "ssh",
     "anytls", "tuic", "naive", "vmess", "vless", "trojan",
-    "shadowsocks", "hysteria",
+    "shadowsocks", "hysteria", "hysteria2",
 })
 
 # Identity passed to /updateClient/:clientId and /:id/delClient/:clientId.
@@ -23,6 +23,7 @@ IDENTITY_FIELD = {
     "vless": "id",
     "shadowsocks": "email",
     "hysteria": "auth",
+    "hysteria2": "auth",
     "wg-c": "id",
     "awg": "id",
     "gre": "id",
