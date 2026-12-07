@@ -27,6 +27,9 @@ def _ensure_business_finance_schema(conn):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    reconciliation_columns = {row[1] for row in conn.execute("PRAGMA table_info(payment_reconciliations)")}
+    if "updated_at" not in reconciliation_columns:
+        conn.execute("ALTER TABLE payment_reconciliations ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS finance_expenses(
             id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL,
@@ -232,7 +235,7 @@ def finance_dashboard():
             f'<tr><td>{escape(row["day"])}</td><td>{row["orders"]}</td>'
             f'<td>{int(row["revenue"] or 0):,} تومان</td></tr>'
         )
-    body += '</table><p><a class="pill" href="/finance/export.csv?from={start}&to={end}">خروجی CSV بازه انتخاب‌شده</a></p></section>'
+    body += f'</table><p><a class="pill" href="/finance/export.csv?from={start}&amp;to={end}">خروجی CSV بازه انتخاب‌شده</a></p></section>'
     return page("حسابداری و تطبیق مالی", body)
 
 
@@ -306,7 +309,7 @@ def finance_reconciliation_update(reconciliation_id):
         _ensure_business_finance_schema(conn)
         cur = conn.execute("""
             UPDATE payment_reconciliations SET status=?,reference=?,note=?,
-                reconciled_by=?,reconciled_at=CURRENT_TIMESTAMP WHERE id=?
+                reconciled_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?
         """, (status, reference, note, str(session.get("user", "admin"))[:120], reconciliation_id))
         if cur.rowcount != 1:
             abort(404)
