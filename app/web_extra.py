@@ -4,6 +4,7 @@ These routes reuse the existing Flask app, SQLite database, session auth,
 CSRF token and visual theme. They intentionally do not introduce a new theme.
 """
 import asyncio
+import json
 import os
 import shutil
 import sqlite3
@@ -407,7 +408,7 @@ def api_key_add():
     with closing(db()) as c:
         _ensure_tables(c)
         c.execute("INSERT INTO api_keys(name,key_hash,scopes_json,created_by) VALUES(?,?,?,?)",
-                  (name,digest,json.dumps(scopes),str(session.get("staff_username") or USER)[:80]))
+                  (name,digest,json.dumps(scopes),str(session.get("staff_username") or os.getenv("WEB_ADMIN_USER","admin"))[:80]))
         c.commit()
     session["new_api_key"]=raw
     _audit("api.key.create",f"API key created: {name}; scopes={','.join(scopes)}")
