@@ -323,8 +323,15 @@ class TestWebAdmin(unittest.TestCase):
                 "INSERT INTO customer_portal_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+1 day'))",
                 (digest, 12345)
             )
-        response = self.client.get("/portal/" + raw)
+        class FakePanel:
+            async def get_client_traffic(self, identity):
+                return {"up": 1024 ** 3, "down": 0}
+            async def close(self):
+                return None
+        with patch("app.web_extra._panel_client", return_value=FakePanel()):
+            response = self.client.get("/portal/" + raw)
         self.assertEqual(response.status_code, 200)
+        self.assertIn(b"1.00 GB", response.data)
         self.assertIn(b"buyer1", response.data)
         self.assertIn(b"buyer2", response.data)
         self.assertNotIn(b"12345", response.data)
