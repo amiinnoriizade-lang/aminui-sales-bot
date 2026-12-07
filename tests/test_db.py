@@ -103,4 +103,113 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_promotion_codes_apply_once_and_respect_usage_limit(self):
+  async def go():
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses) VALUES('SAVE20','percent',20,1)")
+    await db.commit()
+   oid,plan=await add_order(f,41,'basic','couponuser',2,'SAVE20')
+   self.assertEqual(plan['price'],80000)
+   self.assertEqual(plan['discount_amount'],20000)
+   with self.assertRaises(ValueError):
+    await add_order(f,41,'basic','couponuser2',2,'SAVE20')
+   with self.assertRaises(ValueError):
+    await add_order(f,42,'basic','couponuser3',2,'SAVE20')
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_expired_promotion_code_is_rejected(self):
+  async def go():
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,ends_at) VALUES('OLD','fixed',10000,'2000-01-01 00:00:00')")
+    await db.commit()
+   with self.assertRaises(ValueError):
+    await add_order(f,43,'basic','expireduser',2,'OLD')
+   os.unlink(f)
+  asyncio.run(go())
+
+
+ def test_customer_referral_rewards_only_after_first_paid_order(self):
+  async def go():
+   from types import SimpleNamespace
+   from app.db import save_user,customer_referral_code,customer_referral_stats,attach_receipt,claim_order,finish_order
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':5,'months':1,'price':50000}])
+   referrer=SimpleNamespace(id=1001,username='referrer')
+   invited=SimpleNamespace(id=1002,username='invited')
+   await save_user(f,referrer)
+   code=await customer_referral_code(f,1001)
+   await save_user(f,invited,customer_referral_code=code)
+   self.assertEqual((await customer_referral_stats(f,1001))['total'],1)
+   oid,_=await add_order(f,1002,'basic','frienduser',2)
+   await attach_receipt(f,oid,1002,'receipt')
+   self.assertTrue(await claim_order(f,oid))
+   await finish_order(f,oid,'panel-id',(1002,'frienduser','vless',2,'panel-id','encrypted','frienduser',5,9999999999999,'active',oid,'udp'))
+   stats=await customer_referral_stats(f,1001)
+   self.assertEqual(stats['rewarded'],1)
+   self.assertEqual(stats['balance'],10000)
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_customer_cannot_refer_themselves(self):
+  async def go():
+   from types import SimpleNamespace
+   from app.db import save_user,customer_referral_code,customer_referral_stats
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   user=SimpleNamespace(id=2001,username='self')
+   await save_user(f,user)
+   code=await customer_referral_code(f,2001)
+   await save_user(f,user,customer_referral_code=code)
+   stats=await customer_referral_stats(f,2001)
+   self.assertEqual(stats['total'],0)
+   os.unlink(f)
+  asyncio.run(go())
+
+
+ def test_customer_portal_token_rotation_and_revocation(self):
+  async def go():
+   from app.db import save_customer_portal_token,revoke_customer_portal_tokens,connect
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   await save_customer_portal_token(f,9876,"old-hash","2099-01-01 00:00:00")
+   await save_customer_portal_token(f,9876,"new-hash","2099-01-01 00:00:00")
+   async with connect(f) as db:
+    rows=await (await db.execute("SELECT token_hash,revoked_at FROM customer_portal_tokens ORDER BY token_hash")).fetchall()
+   self.assertIsNotNone(next(x for x in rows if x["token_hash"]=="old-hash")["revoked_at"])
+   self.assertIsNone(next(x for x in rows if x["token_hash"]=="new-hash")["revoked_at"])
+   self.assertEqual(await revoke_customer_portal_tokens(f,9876),1)
+   async with connect(f) as db:
+    row=await (await db.execute("SELECT revoked_at FROM customer_portal_tokens WHERE token_hash='new-hash'")).fetchone()
+   self.assertIsNotNone(row["revoked_at"])
+   os.unlink(f)
+  asyncio.run(go())
+
+
+ def test_rejected_order_releases_coupon_for_same_customer_retry(self):
+  async def go():
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses) VALUES('RETRY20','percent',20,2)")
+    await db.commit()
+   first,_=await add_order(f,77,'basic','retryuser1',2,'RETRY20')
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=?",(first,))
+    await db.execute("UPDATE orders SET status='rejected' WHERE id=?",(first,))
+    await db.commit()
+   second,plan=await add_order(f,77,'basic','retryuser2',2,'RETRY20')
+   self.assertNotEqual(first,second)
+   self.assertEqual(plan['discount_amount'],20000)
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    rows=await (await db.execute("SELECT order_id,status FROM promotion_redemptions WHERE code='RETRY20' AND telegram_id=77")).fetchall()
+   self.assertEqual([(x['order_id'],x['status']) for x in rows],[(second,'reserved')])
+   os.unlink(f)
+  asyncio.run(go())
+
 if __name__=='__main__': unittest.main()

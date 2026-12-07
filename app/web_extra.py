@@ -4,6 +4,7 @@ These routes reuse the existing Flask app, SQLite database, session auth,
 CSRF token and visual theme. They intentionally do not introduce a new theme.
 """
 import asyncio
+import json
 import os
 import shutil
 import sqlite3
@@ -14,15 +15,34 @@ from contextlib import closing
 from html import escape
 from io import BytesIO
 
-from flask import Blueprint, request, redirect, flash, abort, send_file
+from flask import Blueprint, request, redirect, flash, abort, send_file, jsonify, session
 
 from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
 
 bp = Blueprint("web_extra", __name__)
 
+
+def _panel_client():
+    from .config import load_config
+    from .vpnui import VPNUIClient
+    cfg=load_config()
+    return VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,
+                       cfg.verify_tls,cfg.dry_run)
+
 def _ensure_tables(c):
     c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS promotion_codes(code TEXT PRIMARY KEY COLLATE NOCASE, discount_type TEXT NOT NULL CHECK(discount_type IN ('percent','fixed')), discount_value INTEGER NOT NULL CHECK(discount_value>0), max_uses INTEGER, starts_at TEXT, ends_at TEXT, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("CREATE TABLE IF NOT EXISTS promotion_redemptions(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL COLLATE NOCASE, telegram_id INTEGER NOT NULL, order_id INTEGER NOT NULL UNIQUE, discount_amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'reserved', created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(code,telegram_id))")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_promotion_redemptions_code ON promotion_redemptions(code,status)")
+    c.execute("CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id)")
     c.execute("CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id INTEGER NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("""CREATE TABLE IF NOT EXISTS api_keys(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE, scopes_json TEXT NOT NULL DEFAULT '[]',
+        created_by TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        last_used_at TEXT, revoked_at TEXT
+    )""")
     c.execute("""CREATE TABLE IF NOT EXISTS web_audit(
         id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -32,6 +52,14 @@ def _ensure_tables(c):
         c.execute("ALTER TABLE support_messages ADD COLUMN admin_reply TEXT")
     if "replied_at" not in cols:
         c.execute("ALTER TABLE support_messages ADD COLUMN replied_at TEXT")
+    if "status" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN status TEXT NOT NULL DEFAULT 'open'")
+    if "priority" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'")
+    if "category" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
+    if "assigned_to" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''")
 
 def _audit(action, detail=""):
     with closing(db()) as c:
@@ -172,6 +200,408 @@ def payment_crypto_save():
     _audit("payments.crypto.update","crypto payment settings saved")
     flash("تنظیمات رمزارز ذخیره شد؛ تأیید خودکار تراکنش هنوز پیاده‌سازی نشده است.")
     return redirect("/payments")
+
+
+
+@bp.get("/admins")
+@auth
+def admin_users_page():
+    if session.get("role")!="admin": abort(403)
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("CREATE TABLE IF NOT EXISTS admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        rows=c.execute("SELECT id,username,permissions_json,active,created_at FROM admin_users ORDER BY id DESC").fetchall()
+    permission_html=(
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="dashboard.view"> مشاهده داشبورد</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="orders.view"> مشاهده سفارش‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="orders.manage"> مدیریت سفارش‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="customers.view"> مشاهده مشتریان</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="accounts.view"> مشاهده اشتراک‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="accounts.manage"> مدیریت اشتراک‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="catalog.manage"> مدیریت پلن‌ها و سرویس‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="finance.manage"> مدیریت پرداخت‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="reports.view"> مشاهده گزارش‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="promotions.manage"> مدیریت تخفیف‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="support.manage"> مدیریت پشتیبانی</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="representatives.manage"> مدیریت نمایندگان</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="settings.manage"> تنظیمات پیام و ربات</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="monitoring.view"> پایش Inboundها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="audit.view"> مشاهده رخدادها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="system.view"> مشاهده وضعیت سیستم</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="system.backup"> دریافت بکاپ</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="system.restore"> بازیابی بکاپ</label>'
+    )
+    body=('<section class="glass panel"><h3>افزودن مدیر یا اپراتور جدید</h3>'
+          '<form method="post" action="/admins/add"><input type="hidden" name="_csrf" value="'+token()+'">'
+          '<div class="form-grid"><div><label>نام کاربری</label><input class="field" name="username" pattern="[A-Za-z0-9_.-]{3,40}" maxlength="40" required></div>'
+          '<div><label>رمز عبور اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" maxlength="256" required></div></div>'
+          '<h4>دسترسی‌های این حساب</h4><div class="glass panel">'+permission_html+'</div>'
+          '<button class="btn">ایجاد حساب با دسترسی انتخاب‌شده</button></form>'
+          '<p class="muted">این حساب مدیر کل نیست. فقط دسترسی‌های انتخاب‌شده را خواهد داشت. ورود دومرحله‌ای اضافه نشده است.</p></section>')
+    body+='<section class="glass panel"><h3>مدیران و اپراتورها</h3>'
+    if not rows: body+='<div class="empty">حساب مدیریتی جداگانه‌ای ساخته نشده است.</div>'
+    else:
+        body+='<table><tr><th>نام کاربری</th><th>دسترسی‌ها</th><th>وضعیت</th><th>ایجاد</th><th>عملیات</th></tr>'
+        for row in rows:
+            try: perms=json.loads(row["permissions_json"] or "[]")
+            except (TypeError,ValueError): perms=[]
+            body+=(f'<tr><td>{escape(row["username"])}</td><td>{len(perms)} دسترسی</td>'
+                   f'<td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{escape(str(row["created_at"]))}</td>'
+                   f'<td><form method="post" action="/admins/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
+                   f'<button class="btn">{"غیرفعال‌سازی" if row["active"] else "فعال‌سازی"}</button></form></td></tr>')
+        body+='</table>'
+    return page("مدیریت مدیران و دسترسی‌ها",body)
+
+
+@bp.post("/admins/add")
+@auth
+def admin_user_add():
+    if session.get("role")!="admin": abort(403)
+    check()
+    import re
+    from werkzeug.security import generate_password_hash
+    username=request.form.get("username","").strip()
+    password=request.form.get("password","")
+    allowed={"dashboard.view","orders.view","orders.manage","customers.view","accounts.view","accounts.manage","catalog.manage","finance.manage","reports.view","promotions.manage","support.manage","representatives.manage","settings.manage","monitoring.view","audit.view","system.view","system.backup","system.restore"}
+    permissions=sorted(set(request.form.getlist("permissions")) & allowed)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}",username) or len(password)<12 or len(password)>256 or not permissions:
+        flash("نام کاربری، رمز عبور یا دسترسی‌های انتخاب‌شده معتبر نیست.")
+        return redirect("/admins")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("CREATE TABLE IF NOT EXISTS admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        try:
+            c.execute("INSERT INTO admin_users(username,password_hash,permissions_json) VALUES(?,?,?)",
+                      (username,generate_password_hash(password),json.dumps(permissions)))
+            c.commit()
+        except sqlite3.IntegrityError:
+            flash("این نام کاربری قبلاً استفاده شده است.")
+            return redirect("/admins")
+    _audit("admin.create",f"staff account {username} created with {len(permissions)} permissions")
+    flash("حساب مدیریتی جدید ایجاد شد.")
+    return redirect("/admins")
+
+
+@bp.post("/admins/<int:admin_id>/toggle")
+@auth
+def admin_user_toggle(admin_id):
+    if session.get("role")!="admin": abort(403)
+    check()
+    with closing(db()) as c:
+        cur=c.execute("UPDATE admin_users SET active=CASE active WHEN 1 THEN 0 ELSE 1 END WHERE id=?",(admin_id,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("admin.toggle",f"staff account {admin_id} toggled")
+    flash("وضعیت حساب مدیریتی تغییر کرد؛ نشست‌های قبلی آن نیز در ورود بعدی بررسی می‌شوند.")
+    return redirect("/admins")
+
+
+API_SCOPES={"summary.read","orders.read","inbounds.read"}
+
+def _api_key_for(scope):
+    import hashlib
+    header=request.headers.get("Authorization","")
+    scheme,_,raw=header.partition(" ")
+    if scheme.lower()!="bearer" or not raw or len(raw)>256: return None
+    digest=hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        row=c.execute("SELECT id,scopes_json FROM api_keys WHERE key_hash=? AND revoked_at IS NULL",(digest,)).fetchone()
+        if not row: return None
+        try: scopes=set(json.loads(row["scopes_json"] or "[]"))
+        except (TypeError,ValueError): scopes=set()
+        if scope not in scopes: return None
+        c.execute("UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?",(row["id"],))
+        c.commit()
+        return int(row["id"])
+
+
+@bp.get("/api/v1/summary")
+def api_v1_summary():
+    if not _api_key_for("summary.read"): return jsonify({"error":"unauthorized_or_scope_missing"}),401
+    with closing(db()) as c:
+        row=c.execute("""SELECT COUNT(*) total_orders,
+            SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_orders,
+            SUM(CASE WHEN status IN ('review','awaiting_receipt','processing') THEN 1 ELSE 0 END) pending_orders,
+            COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) revenue FROM orders""").fetchone()
+        customers=c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+        accounts=c.execute("SELECT COUNT(*) n FROM accounts WHERE status='active'").fetchone()["n"]
+    return jsonify({"ok":True,"customers":int(customers),"active_accounts":int(accounts),
+                    "orders":{"total":int(row["total_orders"] or 0),"paid":int(row["paid_orders"] or 0),
+                              "pending":int(row["pending_orders"] or 0)},
+                    "revenue_toman":int(row["revenue"] or 0)})
+
+
+@bp.get("/api/v1/orders")
+def api_v1_orders():
+    if not _api_key_for("orders.read"): return jsonify({"error":"unauthorized_or_scope_missing"}),401
+    try: limit=max(1,min(100,int(request.args.get("limit","50"))))
+    except (TypeError,ValueError): return jsonify({"error":"invalid_limit"}),400
+    with closing(db()) as c:
+        rows=c.execute("SELECT id,telegram_id,username,protocol,volume_gb,months,amount,status,created_at FROM orders ORDER BY id DESC LIMIT ?",(limit,)).fetchall()
+    return jsonify({"ok":True,"orders":[dict(x) for x in rows]})
+
+
+@bp.get("/api/v1/inbounds")
+def api_v1_inbounds():
+    if not _api_key_for("inbounds.read"): return jsonify({"error":"unauthorized_or_scope_missing"}),401
+    try:
+        live=fetch_live_inbounds()
+        data=[]
+        for item in live or []:
+            if not isinstance(item,dict): continue
+            try: iid=int(item.get("id"))
+            except (TypeError,ValueError): continue
+            try: port=int(item.get("port") or 0)
+            except (TypeError,ValueError): port=0
+            data.append({"id":iid,"protocol":str(item.get("protocol") or "unknown").lower(),
+                         "port":port,"remark":str(item.get("remark") or "")[:100],
+                         "enabled":item.get("enable") in (True,1,"1")})
+        return jsonify({"ok":True,"count":len(data),"inbounds":data})
+    except Exception:
+        app.logger.exception("API v1 inbound query failed")
+        return jsonify({"ok":False,"status":"unknown","error":"vpn_panel_unavailable"}),503
+
+
+@bp.get("/api-keys")
+@auth
+def api_keys_page():
+    if session.get("role")!="admin": abort(403)
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT id,name,scopes_json,created_at,last_used_at,revoked_at FROM api_keys ORDER BY id DESC").fetchall()
+    fresh=session.pop("new_api_key",None)
+    body='<section class="glass panel"><h3>ساخت کلید API</h3>'
+    if fresh:
+        body+=('<div class="flash">کلید جدید فقط همین یک‌بار نمایش داده می‌شود؛ آن را امن ذخیره کنید.'
+               f'<p><code>{escape(fresh)}</code></p></div>')
+    body+=('<form method="post" action="/api-keys/add"><input type="hidden" name="_csrf" value="'+token()+'">'
+           '<div><label>نام کلید</label><input class="field" name="name" maxlength="80" required></div>'
+           '<h4>محدوده دسترسی</h4>'
+           '<label><input type="checkbox" name="scopes" value="summary.read"> آمار کلی</label> '
+           '<label><input type="checkbox" name="scopes" value="orders.read"> سفارش‌ها (فقط خواندن)</label> '
+           '<label><input type="checkbox" name="scopes" value="inbounds.read"> Inboundها (فقط خواندن)</label>'
+           '<p><button class="btn">ساخت کلید امن</button></p></form>'
+           '<p class="muted">کلید خام ذخیره نمی‌شود؛ فقط SHA-256 آن نگهداری می‌شود. کلیدها دسترسی نوشتن ندارند و قابل لغو هستند.</p></section>')
+    body+='<section class="glass panel"><h3>کلیدهای API</h3>'
+    if not rows: body+='<div class="empty">کلیدی ساخته نشده است.</div>'
+    else:
+        body+='<table><tr><th>نام</th><th>دسترسی‌ها</th><th>ساخته‌شده</th><th>آخرین استفاده</th><th>وضعیت</th><th>عملیات</th></tr>'
+        for row in rows:
+            try: scopes=json.loads(row["scopes_json"] or "[]")
+            except (TypeError,ValueError): scopes=[]
+            body+=(f'<tr><td>{escape(row["name"])}</td><td>{escape(", ".join(scopes))}</td>'
+                   f'<td>{escape(str(row["created_at"]))}</td><td>{escape(str(row["last_used_at"] or "هرگز"))}</td>'
+                   f'<td>{"لغوشده" if row["revoked_at"] else "فعال"}</td><td>')
+            if not row["revoked_at"]:
+                body+=(f'<form method="post" action="/api-keys/{int(row["id"])}/revoke"><input type="hidden" name="_csrf" value="{token()}">'
+                       '<button class="btn">لغو کلید</button></form>')
+            body+='</td></tr>'
+        body+='</table>'
+    return page("مدیریت API",body+'</section>')
+
+
+@bp.post("/api-keys/add")
+@auth
+def api_key_add():
+    if session.get("role")!="admin": abort(403)
+    check()
+    import hashlib,secrets
+    name=request.form.get("name","").strip()[:80]
+    scopes=sorted(set(request.form.getlist("scopes")) & API_SCOPES)
+    if not name or not scopes:
+        flash("نام و حداقل یک سطح دسترسی معتبر لازم است."); return redirect("/api-keys")
+    raw="amin_"+secrets.token_urlsafe(36)
+    digest=hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("INSERT INTO api_keys(name,key_hash,scopes_json,created_by) VALUES(?,?,?,?)",
+                  (name,digest,json.dumps(scopes),str(session.get("staff_username") or os.getenv("WEB_ADMIN_USER","admin"))[:80]))
+        c.commit()
+    session["new_api_key"]=raw
+    _audit("api.key.create",f"API key created: {name}; scopes={','.join(scopes)}")
+    return redirect("/api-keys")
+
+
+@bp.post("/api-keys/<int:key_id>/revoke")
+@auth
+def api_key_revoke(key_id):
+    if session.get("role")!="admin": abort(403)
+    check()
+    with closing(db()) as c:
+        cur=c.execute("UPDATE api_keys SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND revoked_at IS NULL",(key_id,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("api.key.revoke",f"API key {key_id} revoked")
+    flash("کلید API لغو شد.")
+    return redirect("/api-keys")
+
+
+@bp.get("/promotions")
+@auth
+def promotions_page():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT p.*,COUNT(CASE WHEN r.status IN ('reserved','used') THEN 1 END) uses FROM promotion_codes p LEFT JOIN promotion_redemptions r ON r.code=p.code GROUP BY p.code ORDER BY p.created_at DESC").fetchall()
+        reward_amount=_setting(c,"referral_reward_amount","10000")
+    body=(f'<section class="glass panel"><h3>تنظیم پاداش معرفی دوستان</h3><form method="post" action="/promotions/referral-reward" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          f'<div><label>اعتبار کیف پول به ازای اولین خرید موفق دوست (تومان)</label><input class="field" type="number" name="reward_amount" min="0" max="100000000" value="{escape(str(reward_amount),quote=True)}" required></div>'
+          '<div><button class="btn">ذخیره مبلغ پاداش</button></div></form>'
+          '<p class="muted">پاداش فقط یک‌بار و پس از پرداخت و ساخت موفق اولین سفارش مشتری معرفی‌شده ثبت می‌شود.</p></section>')
+    body+=('<section class="glass panel"><h3>ساخت کد تخفیف</h3><form method="post" action="/promotions/add" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          '<div><label>کد تخفیف</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{3,40}" maxlength="40" required></div>'
+          '<div><label>نوع تخفیف</label><select class="field" name="discount_type"><option value="percent">درصدی</option><option value="fixed">مبلغ ثابت (تومان)</option></select></div>'
+          '<div><label>مقدار تخفیف</label><input class="field" type="number" name="discount_value" min="1" max="1000000000" required></div>'
+          '<div><label>حداکثر استفاده</label><input class="field" type="number" name="max_uses" min="1" max="1000000"></div>'
+          '<div><label>شروع کمپین</label><input class="field" type="datetime-local" name="starts_at"></div>'
+          '<div><label>پایان کمپین</label><input class="field" type="datetime-local" name="ends_at"></div>'
+          '<div><button class="btn">ایجاد کد تخفیف</button></div></form>'
+          '<p class="muted">کدها هنگام ثبت سفارش رزرو می‌شوند و پس از پرداخت موفق قطعی خواهند شد.</p></section>')
+    body+='<section class="glass panel"><h3>کمپین‌ها و کدها</h3>'
+    if not rows: body+='<div class="empty">هنوز کد تخفیفی ایجاد نشده است.</div>'
+    else:
+        body+='<table><tr><th>کد</th><th>تخفیف</th><th>استفاده</th><th>محدودیت</th><th>وضعیت</th><th>عملیات</th></tr>'
+        for r in rows:
+            amount=(f'{r["discount_value"]}٪' if r["discount_type"]=="percent" else f'{int(r["discount_value"]):,} تومان')
+            limit=str(r["max_uses"]) if r["max_uses"] is not None else "نامحدود"
+            body+=(f'<tr><td><b>{escape(r["code"])}</b></td><td>{amount}</td><td>{r["uses"]}</td><td>{limit}</td>'
+                   f'<td>{"فعال" if r["enabled"] else "غیرفعال"}</td><td>'
+                   f'<form method="post" action="/promotions/{escape(r["code"],quote=True)}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
+                   f'<button class="btn">{"غیرفعال‌سازی" if r["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
+        body+='</table>'
+    return page("تخفیف‌ها و کمپین‌ها",body)
+
+
+@bp.post("/promotions/referral-reward")
+@auth
+def referral_reward_save():
+    check()
+    try:
+        amount=int(request.form.get("reward_amount",""))
+        if not 0<=amount<=100000000: raise ValueError()
+    except (ValueError,TypeError):
+        flash("مبلغ پاداش باید بین صفر تا ۱۰۰ میلیون تومان باشد.")
+        return redirect("/promotions")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("INSERT INTO settings(key,value) VALUES('referral_reward_amount',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(amount),))
+        c.commit()
+    _audit("referral.reward.update",f"customer referral reward set to {amount}")
+    flash("مبلغ پاداش معرفی دوستان ذخیره شد.")
+    return redirect("/promotions")
+
+
+@bp.post("/promotions/add")
+@auth
+def promotion_add():
+    check()
+    import re
+    code=request.form.get("code","").strip().upper()
+    kind=request.form.get("discount_type","")
+    try:
+        value=int(request.form.get("discount_value",""))
+        limit_raw=request.form.get("max_uses","").strip()
+        limit=int(limit_raw) if limit_raw else None
+        start=request.form.get("starts_at","").strip().replace("T"," ") or None
+        end=request.form.get("ends_at","").strip().replace("T"," ") or None
+        if not re.fullmatch(r"[A-Z0-9_-]{3,40}",code): raise ValueError()
+        if kind not in ("percent","fixed") or value<1 or value>1000000000: raise ValueError()
+        if kind=="percent" and value>90: raise ValueError()
+        if limit is not None and not 1<=limit<=1000000: raise ValueError()
+        if start and end and start>=end: raise ValueError()
+        with closing(db()) as c:
+            _ensure_tables(c)
+            c.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses,starts_at,ends_at) VALUES(?,?,?,?,?,?)",(code,kind,value,limit,start,end))
+            c.commit()
+        _audit("promotion.create",f"promotion {code} created")
+        flash("کد تخفیف ایجاد شد.")
+    except sqlite3.IntegrityError:
+        flash("این کد قبلاً ثبت شده است.")
+    except (ValueError,TypeError):
+        flash("اطلاعات کمپین نامعتبر است.")
+    return redirect("/promotions")
+
+
+@bp.post("/promotions/<code>/toggle")
+@auth
+def promotion_toggle(code):
+    check()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        cur=c.execute("UPDATE promotion_codes SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE code=?",(code,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("promotion.toggle",f"promotion {code} toggled")
+    flash("وضعیت کد تخفیف تغییر کرد.")
+    return redirect("/promotions")
+
+
+@bp.get("/monitoring")
+@auth
+def inbound_monitoring():
+    checked_at=datetime.now().astimezone().isoformat(timespec="seconds")
+    error=None
+    rows=[]
+    try:
+        live=fetch_live_inbounds()
+        for item in live or []:
+            if not isinstance(item,dict): continue
+            try: iid=int(item.get("id"))
+            except (TypeError,ValueError): continue
+            try: port=int(item.get("port") or 0)
+            except (TypeError,ValueError): port=0
+            enabled=item.get("enable") in (True,1,"1")
+            rows.append({"id":iid,"protocol":str(item.get("protocol") or "unknown").lower(),
+                         "port":port,"remark":str(item.get("remark") or "")[:100],
+                         "enabled":enabled,"status":"enabled" if enabled else "disabled"})
+    except Exception:
+        app.logger.exception("live inbound monitoring request failed")
+        error="اتصال یا API پنل پاسخ نداد؛ وضعیت Inboundها نامشخص است و نباید آن‌ها را Down تلقی کرد."
+    enabled_count=sum(1 for x in rows if x["enabled"])
+    body='<section class="grid">'
+    stats=[("وضعیت اتصال پنل","نامشخص" if error else "متصل"),
+           ("کل Inboundها",len(rows)),("فعال",enabled_count),("غیرفعال",len(rows)-enabled_count)]
+    body+=''.join(f'<article class="glass stat"><small>{escape(k)}</small><strong>{escape(str(v))}</strong></article>' for k,v in stats)
+    body+='</section><section class="glass panel"><h3>پایش Inboundهای VPN-UI</h3>'
+    body+=f'<p class="muted">آخرین بررسی: {escape(checked_at)}</p>'
+    if error: body+=f'<div class="flash">{escape(error)}</div>'
+    elif not rows: body+='<div class="empty">API پنل پاسخ داد اما Inboundی گزارش نکرد.</div>'
+    else:
+        body+='<table><tr><th>ID</th><th>پروتکل</th><th>پورت</th><th>توضیح</th><th>وضعیت گزارش‌شده</th></tr>'
+        for row in rows:
+            body+=(f'<tr><td>#{row["id"]}</td><td>{escape(row["protocol"].upper())}</td><td>{row["port"]}</td>'
+                   f'<td>{escape(row["remark"] or "—")}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td></tr>')
+        body+='</table>'
+    body+='<p class="muted">این پایش فقط‌خواندنی است؛ وضعیت غیرفعال با قطع API اشتباه گرفته نمی‌شود و هیچ Inbound یا سرویسی به‌صورت خودکار restart نمی‌شود.</p>'
+    body+='<a class="btn" href="/monitoring">بررسی دوباره</a></section>'
+    return page("پایش هوشمند Inboundها",body)
+
+
+@bp.get("/api/inbound-health")
+@auth
+def inbound_health_api():
+    checked_at=datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        live=fetch_live_inbounds()
+        rows=[]
+        for item in live or []:
+            if not isinstance(item,dict): continue
+            try: iid=int(item.get("id"))
+            except (TypeError,ValueError): continue
+            try: port=int(item.get("port") or 0)
+            except (TypeError,ValueError): port=0
+            enabled=item.get("enable") in (True,1,"1")
+            rows.append({"id":iid,"protocol":str(item.get("protocol") or "unknown").lower(),
+                         "port":port,"remark":str(item.get("remark") or "")[:100],
+                         "enabled":enabled,"status":"enabled" if enabled else "disabled"})
+        return jsonify({"ok":True,"checked_at":checked_at,"count":len(rows),
+                        "enabled":sum(1 for x in rows if x["enabled"]),"inbounds":rows})
+    except Exception:
+        app.logger.exception("inbound health API failed")
+        return jsonify({"ok":False,"checked_at":checked_at,"status":"unknown",
+                        "error":"VPN-UI API unavailable; inbound state is unknown"}),503
 
 
 @bp.get("/services")
@@ -328,42 +758,258 @@ def dynamic_service_delete(code):
     flash("سرویس غیرفعال شد؛ سابقه آن حفظ شد.")
     return redirect("/services")
 
+def _report_filters():
+    from datetime import date
+    start=request.args.get("from","").strip()
+    end=request.args.get("to","").strip()
+    status=request.args.get("status","all").strip()
+    for value in (start,end):
+        if value:
+            try: date.fromisoformat(value)
+            except ValueError: abort(400,"تاریخ باید با قالب YYYY-MM-DD باشد.")
+    if start and end and start>end:
+        abort(400,"تاریخ شروع نباید بعد از تاریخ پایان باشد.")
+    if status not in ("all","paid","pending","rejected"):
+        abort(400,"فیلتر وضعیت نامعتبر است.")
+    clauses=[]; params=[]
+    if start: clauses.append("date(updated_at)>=date(?)"); params.append(start)
+    if end: clauses.append("date(updated_at)<=date(?)"); params.append(end)
+    if status=="paid": clauses.append("status='paid'")
+    elif status=="pending": clauses.append("status IN ('review','awaiting_receipt','processing','provisioning_unknown')")
+    elif status=="rejected": clauses.append("status='rejected'")
+    where=(" WHERE "+" AND ".join(clauses)) if clauses else ""
+    return start,end,status,where,params
+
+
+def _report_rows(c, where, params):
+    return c.execute(
+        "SELECT id,telegram_id,username,protocol,volume_gb,months,amount,status,"
+        "date(updated_at) AS report_day,created_at,updated_at "
+        "FROM orders"+where+" ORDER BY id DESC LIMIT 10000",params
+    ).fetchall()
+
+
 @bp.get("/reports")
 @auth
 def reports():
+    start,end,status,where,params=_report_filters()
     with closing(db()) as c:
-        total=c.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
-        paid=c.execute("SELECT COUNT(*) FROM orders WHERE status='paid'").fetchone()[0]
-        pending=c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('review','awaiting_receipt','processing')").fetchone()[0]
-        revenue=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid'").fetchone()[0]
-        today=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid' AND date(updated_at)=date('now','localtime')").fetchone()[0]
-        month=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid' AND strftime('%Y-%m',updated_at)=strftime('%Y-%m','now','localtime')").fetchone()[0]
-        rows=c.execute("SELECT date(updated_at) day,COUNT(*) orders,SUM(amount) revenue FROM orders WHERE status='paid' GROUP BY date(updated_at) ORDER BY day DESC LIMIT 30").fetchall()
-    stats=[("کل سفارش‌ها",total),("سفارش‌های پرداخت‌شده",paid),("در انتظار",pending),("کل درآمد",f"{revenue:,} تومان"),("درآمد امروز",f"{today:,} تومان"),("درآمد این ماه",f"{month:,} تومان")]
-    body='<section class="grid">'+''.join(f'<div class="glass stat"><small>{escape(str(k))}</small><strong>{escape(str(v))}</strong></div>' for k,v in stats)+'</section>'
-    body+='<section class="glass panel"><h3>گزارش روزانه فروش</h3><table><tr><th>روز</th><th>تعداد سفارش موفق</th><th>درآمد</th></tr>'
-    body+=''.join(f'<tr><td>{escape(str(r["day"]))}</td><td>{r["orders"]}</td><td>{r["revenue"]:,} تومان</td></tr>' for r in rows) or '<tr><td colspan="3">داده‌ای موجود نیست.</td></tr>'
-    return page("گزارش فروش",body+'</table></section>')
+        rows=_report_rows(c,where,params)
+    paid=[r for r in rows if r["status"]=="paid"]
+    pending=sum(1 for r in rows if r["status"] in ("review","awaiting_receipt","processing","provisioning_unknown"))
+    daily={}
+    for row in paid:
+        day=str(row["report_day"] or "نامشخص")
+        item=daily.setdefault(day,[0,0])
+        item[0]+=1; item[1]+=int(row["amount"] or 0)
+    stats=[("سفارش‌های بازه",len(rows)),("پرداخت‌شده",len(paid)),
+           ("در انتظار",pending),("درآمد پرداخت‌شده",f"{sum(int(r['amount'] or 0) for r in paid):,} تومان")]
+    body='<section class="glass panel"><form method="get" action="/reports" class="form-grid">'
+    body+='<div><label>از تاریخ</label><input class="field" type="date" name="from" value="'+escape(start,quote=True)+'"></div>'
+    body+='<div><label>تا تاریخ</label><input class="field" type="date" name="to" value="'+escape(end,quote=True)+'"></div>'
+    body+='<div><label>وضعیت سفارش</label><select class="field" name="status">'
+    for value,label in (("all","همه وضعیت‌ها"),("paid","پرداخت‌شده"),("pending","در انتظار"),("rejected","ردشده")):
+        body+=f'<option value="{value}" {"selected" if status==value else ""}>{label}</option>'
+    body+='</select></div><div><button class="btn">اعمال فیلتر</button> '
+    query=request.query_string.decode("ascii","ignore")
+    body+='<a class="btn" href="/reports/export.xlsx'+("?"+escape(query,quote=True) if query else "")+'">دریافت فایل Excel</a></div></form></section>'
+    body+='<section class="grid">'+''.join(f'<div class="glass stat"><small>{escape(str(k))}</small><strong>{escape(str(v))}</strong></div>' for k,v in stats)+'</section>'
+    body+='<section class="glass panel"><h3>گزارش روزانه فروش موفق</h3><table><tr><th>روز</th><th>تعداد سفارش موفق</th><th>درآمد</th></tr>'
+    body+=''.join(f'<tr><td>{escape(day)}</td><td>{count}</td><td>{amount:,} تومان</td></tr>' for day,(count,amount) in sorted(daily.items(),reverse=True)) or '<tr><td colspan="3">داده‌ای موجود نیست.</td></tr>'
+    body+='</table></section><section class="glass panel"><h3>سفارش‌های بازه انتخاب‌شده</h3><table><tr><th>شماره</th><th>شناسه مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>ماه</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
+    body+=''.join(f'<tr><td>{r["id"]}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"] or ""))}</td><td>{escape(str(r["protocol"] or ""))}</td><td>{r["volume_gb"]}</td><td>{r["months"]}</td><td>{int(r["amount"] or 0):,}</td><td>{escape(str(r["status"]))}</td><td>{escape(str(r["report_day"] or ""))}</td></tr>' for r in rows[:300]) or '<tr><td colspan="9">سفارشی وجود ندارد.</td></tr>'
+    body+='</table><p class="muted">حداکثر ۳۰۰ سفارش در صفحه نمایش داده می‌شود؛ خروجی Excel تا ۱۰٬۰۰۰ سفارش را شامل می‌شود.</p></section>'
+    return page("گزارش تحلیلی فروش",body)
+
+
+@bp.get("/reports/export.xlsx")
+@auth
+def reports_export_xlsx():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    start,end,status,where,params=_report_filters()
+    with closing(db()) as c:
+        rows=_report_rows(c,where,params)
+    paid=[r for r in rows if r["status"]=="paid"]
+    wb=Workbook()
+    summary=wb.active; summary.title="خلاصه فروش"
+    summary.append(["گزارش AMIN SALES"])
+    summary.append(["از تاریخ",start or "ابتدای سوابق","تا تاریخ",end or "امروز","فیلتر",status])
+    summary.append(["تعداد سفارش",len(rows)])
+    summary.append(["سفارش پرداخت‌شده",len(paid)])
+    summary.append(["درآمد پرداخت‌شده (تومان)",sum(int(r["amount"] or 0) for r in paid)])
+    summary.append([])
+    summary.append(["روز","تعداد فروش موفق","درآمد (تومان)"])
+    daily={}
+    for row in paid:
+        day=str(row["report_day"] or "نامشخص")
+        item=daily.setdefault(day,[0,0]); item[0]+=1; item[1]+=int(row["amount"] or 0)
+    for day,(count,amount) in sorted(daily.items(),reverse=True):
+        summary.append([day,count,amount])
+    details=wb.create_sheet("سفارش‌ها")
+    details.append(["شماره سفارش","شناسه تلگرام","نام کاربری","پروتکل","حجم GB","مدت ماه","مبلغ تومان","وضعیت","تاریخ ثبت","آخرین تغییر"])
+    for row in rows:
+        details.append([row["id"],row["telegram_id"],row["username"],row["protocol"],
+                        row["volume_gb"],row["months"],row["amount"],row["status"],
+                        row["created_at"],row["updated_at"]])
+    for sheet in wb.worksheets:
+        sheet.freeze_panes="A2"
+        sheet.auto_filter.ref=sheet.dimensions
+        for cell in sheet[1]:
+            cell.font=Font(bold=True,color="FFFFFF")
+            cell.fill=PatternFill("solid",fgColor="17324D")
+            cell.alignment=Alignment(horizontal="center")
+        for column in sheet.columns:
+            letter=column[0].column_letter
+            width=min(34,max(12,max((len(str(cell.value or "")) for cell in column),default=10)+2))
+            sheet.column_dimensions[letter].width=width
+    output=BytesIO(); wb.save(output); output.seek(0)
+    _audit("reports.export",f"xlsx export rows={len(rows)} status={status}")
+    stamp=datetime.now().strftime("%Y%m%d-%H%M%S")
+    return send_file(output,mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     as_attachment=True,download_name=f"amin-sales-report-{stamp}.xlsx")
+
+@bp.get("/portal/<token_value>")
+def customer_portal(token_value):
+    import hashlib
+    digest=hashlib.sha256(token_value.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        grant=c.execute(
+            "SELECT telegram_id FROM customer_portal_tokens WHERE token_hash=? "
+            "AND revoked_at IS NULL AND datetime(expires_at)>datetime('now')",
+            (digest,)
+        ).fetchone()
+        if not grant:
+            abort(404)
+        uid=int(grant["telegram_id"])
+        user=c.execute("SELECT username,first_seen FROM users WHERE telegram_id=?",(uid,)).fetchone()
+        accounts=c.execute(
+            "SELECT id,username,protocol,inbound_id,panel_identity,volume_gb,expiry_ms,status,created_at "
+            "FROM accounts WHERE telegram_id=? ORDER BY id DESC",(uid,)
+        ).fetchall()
+        orders=c.execute(
+            "SELECT id,username,protocol,volume_gb,months,amount,status,created_at "
+            "FROM orders WHERE telegram_id=? ORDER BY id DESC LIMIT 20",(uid,)
+        ).fetchall()
+    usage_by_account={}
+    if accounts:
+        try:
+            client=_panel_client()
+            async def read_usage():
+                result={}
+                try:
+                    for account in accounts[:100]:
+                        try:
+                            traffic=await client.get_client_traffic(account["panel_identity"])
+                            up=max(0,int(traffic.get("up") or 0))
+                            down=max(0,int(traffic.get("down") or 0))
+                            result[int(account["id"])]=up+down
+                        except Exception:
+                            app.logger.warning("customer portal traffic unavailable for account %s",account["id"])
+                    return result
+                finally:
+                    await client.close()
+            usage_by_account=asyncio.run(read_usage())
+        except Exception:
+            app.logger.exception("customer portal traffic query failed")
+    body='<section class="grid">'
+    body+='<article class="glass stat"><small>حساب مشتری</small><strong>فعال</strong></article>'
+    body+=f'<article class="glass stat"><small>تعداد اشتراک‌ها</small><strong>{len(accounts)}</strong></article>'
+    body+=f'<article class="glass stat"><small>سفارش‌های اخیر</small><strong>{len(orders)}</strong></article>'
+    body+='</section><section class="glass panel"><h3>اشتراک‌های من</h3>'
+    if not accounts:
+        body+='<div class="empty">هنوز اشتراکی برای این حساب ثبت نشده است.</div>'
+    else:
+        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>مصرف</th><th>وضعیت</th><th>انقضا</th></tr>'
+        for a in accounts:
+            expiry="بدون انقضا" if not a["expiry_ms"] else datetime.fromtimestamp(a["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
+            used=usage_by_account.get(int(a["id"]))
+            usage=(f'{used/1024**3:.2f} GB' if used is not None else 'نامشخص')
+            body+=(f'<tr><td>{escape(str(a["username"]))}</td><td>{escape(str(a["protocol"]).upper())}</td>'
+                   f'<td>#{a["inbound_id"]}</td><td>{a["volume_gb"]} GB</td><td>{usage}</td>'
+                   f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td></tr>')
+        body+='</table>'
+    body+='</section><section class="glass panel"><h3>تاریخچه سفارش‌ها</h3>'
+    if not orders:
+        body+='<div class="empty">سفارشی ثبت نشده است.</div>'
+    else:
+        body+='<table><tr><th>شماره</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr>'
+        for o in orders:
+            body+=(f'<tr><td>#{o["id"]}</td><td>{escape(str(o["username"] or ""))}</td><td>{escape(str(o["protocol"]).upper())}</td>'
+                   f'<td>{o["volume_gb"]} GB</td><td>{o["months"]} ماه</td>'
+                   f'<td>{int(o["amount"]):,} تومان</td><td>{escape(str(o["status"]))}</td>'
+                   f'<td>{escape(str(o["created_at"]))}</td></tr>')
+        body+='</table>'
+    body+='</section><section class="glass panel"><p class="muted">برای خرید یا تمدید سرویس، از ربات تلگرام فروشگاه اقدام کنید. لینک این صفحه محرمانه است و پس از ۷ روز منقضی می‌شود.</p></section>'
+    response=app.make_response(page("پنل اختصاصی مشتری",body,nav=False))
+    response.headers["Cache-Control"]="no-store, private"
+    response.headers["Pragma"]="no-cache"
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Robots-Tag"]="noindex, nofollow"
+    return response
+
 
 @bp.get("/support")
 @auth
 def support_inbox():
+    status=request.args.get("status","all")
+    if status not in ("all","open","in_progress","answered","closed"): abort(400)
     with closing(db()) as c:
         _ensure_tables(c)
-        rows=c.execute("SELECT * FROM support_messages ORDER BY id DESC LIMIT 200").fetchall()
-    body='<section class="glass panel"><h3>پیام‌های پشتیبانی</h3>'
-    if not rows: body+='<div class="empty">پیام پشتیبانی ثبت نشده است.</div>'
+        if status=="all":
+            rows=c.execute("SELECT * FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300").fetchall()
+        else:
+            rows=c.execute("SELECT * FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300",(status,)).fetchall()
+    labels={"open":"باز","in_progress":"در حال پیگیری","answered":"پاسخ داده‌شده","closed":"بسته"}
+    body='<section class="glass panel"><h3>تیکت‌ها و پیام‌های پشتیبانی</h3><div style="display:flex;gap:8px;flex-wrap:wrap">'
+    for value,label in (("all","همه"),("open","باز"),("in_progress","در حال پیگیری"),("answered","پاسخ داده‌شده"),("closed","بسته")):
+        body+=f'<a class="btn" href="/support?status={value}">{label}</a>'
+    body+='</div>'
+    if not rows: body+='<div class="empty">تیکتی در این وضعیت ثبت نشده است.</div>'
     for r in rows:
-        body+=('<article class="glass panel"><p><b>کاربر:</b> '+str(r["telegram_id"])+' · '+escape(str(r["created_at"]))+'</p>'
-               '<p>'+escape(str(r["message"]))+'</p>')
+        body+=(f'<article class="glass panel"><p><b>تیکت #{r["id"]}</b> · کاربر {r["telegram_id"]} · {escape(str(r["created_at"]))}</p>'
+               f'<p>{escape(str(r["message"]))}</p>'
+               f'<p class="muted">وضعیت: {labels.get(r["status"],"باز")} · اولویت: {escape(str(r["priority"]))} · دسته: {escape(str(r["category"]))} · مسئول: {escape(str(r["assigned_to"] or "تعیین‌نشده"))}</p>')
         if r["admin_reply"]:
-            body+='<p class="pill">پاسخ داده شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+            body+='<p class="pill">آخرین پاسخ ارسال‌شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
         else:
             body+=(f'<form method="post" action="/support/{int(r["id"])}/reply"><input type="hidden" name="_csrf" value="{token()}">'
                    '<textarea class="field" name="reply" rows="3" maxlength="3000" required style="width:100%;max-width:none" placeholder="پاسخ به مشتری"></textarea>'
                    '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
-        body+='</article>'
-    return page("مرکز پشتیبانی",body+'</section>')
+        body+=(f'<form method="post" action="/support/{int(r["id"])}/update" class="form-grid"><input type="hidden" name="_csrf" value="{token()}">'
+               '<div><label>وضعیت</label><select class="field" name="status">'
+               +''.join(f'<option value="{v}" {"selected" if r["status"]==v else ""}>{label}</option>' for v,label in labels.items())+
+               '</select></div><div><label>اولویت</label><select class="field" name="priority">'
+               +''.join(f'<option value="{v}" {"selected" if r["priority"]==v else ""}>{label}</option>' for v,label in (("low","کم"),("normal","عادی"),("high","زیاد"),("urgent","فوری")))+
+               '</select></div><div><label>دسته‌بندی</label><select class="field" name="category">'
+               +''.join(f'<option value="{v}" {"selected" if r["category"]==v else ""}>{label}</option>' for v,label in (("general","عمومی"),("payment","پرداخت"),("technical","فنی"),("account","حساب کاربری")))+
+               '</select></div><div><label>مسئول پیگیری</label><input class="field" name="assigned_to" maxlength="80" value="{escape(str(r["assigned_to"] or ""),quote=True)}"></div>'
+               '<div><button class="btn">ذخیره وضعیت تیکت</button></div></form></article>')
+    return page("مرکز تیکت و پشتیبانی",body+'</section>')
+
+
+@bp.post("/support/<int:message_id>/update")
+@auth
+def support_ticket_update(message_id):
+    check()
+    status=request.form.get("status","")
+    priority=request.form.get("priority","")
+    category=request.form.get("category","")
+    assigned=request.form.get("assigned_to","").strip()[:80]
+    if status not in ("open","in_progress","answered","closed") or priority not in ("low","normal","high","urgent") or category not in ("general","payment","technical","account"):
+        flash("وضعیت، اولویت یا دسته‌بندی تیکت معتبر نیست.")
+        return redirect("/support")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        cur=c.execute("UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=? WHERE id=?",
+                      (status,priority,category,assigned,message_id))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("support.ticket.update",f"ticket {message_id} status={status} priority={priority}")
+    flash("اطلاعات تیکت ذخیره شد.")
+    return redirect("/support")
+
 
 @bp.post("/support/<int:message_id>/reply")
 @auth
@@ -389,11 +1035,12 @@ def support_reply(message_id):
         flash("ارسال پاسخ در تلگرام ناموفق بود؛ پاسخ ذخیره نشد.")
         return redirect("/support")
     with closing(db()) as c:
-        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP WHERE id=?",(reply,message_id))
+        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP,status='answered' WHERE id=?",(reply,message_id))
         c.commit()
     _audit("support.reply",f"support message {message_id} replied")
     flash("پاسخ برای مشتری در تلگرام ارسال شد.")
     return redirect("/support")
+
 
 def _panel_client():
     from .config import load_config

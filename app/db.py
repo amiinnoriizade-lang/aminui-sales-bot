@@ -11,7 +11,24 @@ CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegr
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
 CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id);
+CREATE TABLE IF NOT EXISTS promotion_codes(
+ code TEXT PRIMARY KEY COLLATE NOCASE, discount_type TEXT NOT NULL CHECK(discount_type IN ('percent','fixed')),
+ discount_value INTEGER NOT NULL CHECK(discount_value>0), max_uses INTEGER, starts_at TEXT, ends_at TEXT,
+ enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS promotion_redemptions(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL COLLATE NOCASE,
+ telegram_id INTEGER NOT NULL, order_id INTEGER NOT NULL UNIQUE,
+ discount_amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'reserved',
+ created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(code,telegram_id));
+CREATE INDEX IF NOT EXISTS idx_promotion_redemptions_code ON promotion_redemptions(code,status);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS customer_referral_codes(telegram_id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE COLLATE NOCASE, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS customer_referrals(invited_telegram_id INTEGER PRIMARY KEY, referrer_telegram_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', reward_amount INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, rewarded_at TEXT);
+CREATE TABLE IF NOT EXISTS customer_wallets(telegram_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS customer_wallet_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, amount INTEGER NOT NULL, reason TEXT NOT NULL, referral_user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(reason,referral_user_id));
 CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(telegram_id);
 '''
 @asynccontextmanager
@@ -94,7 +111,7 @@ async def init_db(path,plans,inbounds=None):
     if p.get('protocol') in SUPPORTED_PROTOCOLS and int(p.get('months',0))>0 and int(p.get('volume_gb',-1))>=0:
      await db.execute('INSERT OR IGNORE INTO plans(code,protocol,inbound_id,volume_gb,months,price) VALUES(?,?,?,?,?,?)',(p['code'],p['protocol'],int((inbounds or {}).get(p['protocol'],0)),int(p['volume_gb']),int(p['months']),int(p['price'])))
   await db.commit()
-async def save_user(path,user,referral_code=None):
+async def save_user(path,user,referral_code=None,customer_referral_code=None):
  async with connect(path) as db:
   await db.execute('INSERT INTO users(telegram_id,username) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username',(user.id,user.username))
   # First valid referral is immutable; only an explicit admin transfer may change it.
@@ -106,7 +123,31 @@ async def save_user(path,user,referral_code=None):
     AND (r.max_customers IS NULL OR
      (SELECT COUNT(*) FROM users WHERE representative_id=r.id)<r.max_customers))""",
    (str(referral_code)[:64],user.id,str(referral_code)[:64]))
+  if customer_referral_code:
+   ref=await (await db.execute("SELECT telegram_id FROM customer_referral_codes WHERE code=? COLLATE NOCASE",(str(customer_referral_code)[:32],))).fetchone()
+   if ref and int(ref['telegram_id'])!=int(user.id):
+    await db.execute("INSERT OR IGNORE INTO customer_referrals(invited_telegram_id,referrer_telegram_id) VALUES(?,?)",(user.id,ref['telegram_id']))
   await db.commit()
+async def customer_referral_code(path,uid):
+ import secrets
+ async with connect(path) as db:
+  row=await (await db.execute("SELECT code FROM customer_referral_codes WHERE telegram_id=?",(uid,))).fetchone()
+  if row: return row['code']
+  for _ in range(5):
+   code=secrets.token_urlsafe(6).replace('-','A').replace('_','B').upper()[:10]
+   try:
+    await db.execute("INSERT INTO customer_referral_codes(telegram_id,code) VALUES(?,?)",(uid,code))
+    await db.commit()
+    return code
+   except aiosqlite.IntegrityError:
+    continue
+  raise RuntimeError("ساخت کد معرفی ناموفق بود.")
+async def customer_referral_stats(path,uid):
+ async with connect(path) as db:
+  row=await (await db.execute("SELECT COUNT(*) total,SUM(CASE WHEN status='rewarded' THEN 1 ELSE 0 END) rewarded FROM customer_referrals WHERE referrer_telegram_id=?",(uid,))).fetchone()
+  wallet=await (await db.execute("SELECT balance FROM customer_wallets WHERE telegram_id=?",(uid,))).fetchone()
+  earned=await (await db.execute("SELECT COALESCE(SUM(amount),0) total FROM customer_wallet_ledger WHERE telegram_id=?",(uid,))).fetchone()
+  return {"total":int(row['total'] or 0),"rewarded":int(row['rewarded'] or 0),"balance":int(wallet['balance'] if wallet else 0),"earned":int(earned['total'] or 0)}
 async def plans(path):
  async with connect(path) as db: return await (await db.execute('SELECT * FROM plans WHERE enabled=1 ORDER BY protocol,months,volume_gb')).fetchall()
 async def _representative_price(db,uid,base_amount):
@@ -159,7 +200,34 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
   if n>=int(rep['monthly_sales_limit']): raise ValueError('سقف فروش ماهانه نماینده تکمیل شده است.')
 
 
-async def add_order(path,uid,plan,username,inbound):
+async def _promotion_price(db,uid,base_amount,code):
+ code=(code or '').strip().upper()
+ if not code: return int(base_amount),None
+ if len(code)>40: raise ValueError('کد تخفیف نامعتبر است.')
+ promo=await (await db.execute("SELECT * FROM promotion_codes WHERE code=? COLLATE NOCASE AND enabled=1",(code,))).fetchone()
+ if not promo: raise ValueError('کد تخفیف معتبر یا فعال نیست.')
+ now=await (await db.execute("SELECT datetime('now','localtime') n")).fetchone()
+ if promo['starts_at'] and promo['starts_at']>now['n']: raise ValueError('زمان شروع این کمپین نرسیده است.')
+ if promo['ends_at'] and promo['ends_at']<now['n']: raise ValueError('مهلت استفاده از این کد تمام شده است.')
+ existing=await (await db.execute("SELECT id,status FROM promotion_redemptions WHERE code=? COLLATE NOCASE AND telegram_id=?",(code,uid))).fetchone()
+ if existing and existing['status'] in ('reserved','used'):
+  raise ValueError('این کد قبلاً برای حساب شما استفاده یا رزرو شده است.')
+ # A rejected order releases its reservation. Remove that released row so the
+ # UNIQUE(code, telegram_id) constraint still permits this customer to retry.
+ if existing and existing['status']=='released':
+  await db.execute("DELETE FROM promotion_redemptions WHERE id=? AND status='released'",(existing['id'],))
+ if promo['max_uses'] is not None:
+  used=(await (await db.execute("SELECT COUNT(*) n FROM promotion_redemptions WHERE code=? COLLATE NOCASE AND status IN ('reserved','used')",(code,))).fetchone())['n']
+  if used>=int(promo['max_uses']): raise ValueError('ظرفیت استفاده از این کد تکمیل شده است.')
+ if promo['discount_type']=='percent':
+  if int(promo['discount_value'])>90: raise ValueError('درصد تخفیف خارج از محدوده است.')
+  discount=int(base_amount)*int(promo['discount_value'])//100
+ else: discount=min(int(base_amount),int(promo['discount_value']))
+ if discount<=0: raise ValueError('این کد تخفیف قابل اعمال نیست.')
+ return max(0,int(base_amount)-discount),(code,discount)
+
+
+async def add_order(path,uid,plan,username,inbound,promotion_code=None):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')
   cur=await db.execute('SELECT * FROM plans WHERE code=? AND enabled=1',(plan,)); p=await cur.fetchone()
@@ -168,12 +236,14 @@ async def add_order(path,uid,plan,username,inbound):
   if p['inbound_id'] and int(p['inbound_id']) != int(inbound): raise ValueError('Inbound پلن تغییر کرده؛ دوباره خرید را شروع کنید')
   inbound=int(p['inbound_id'] or inbound)
   base_amount=int(p['price']); amount=await _representative_price(db,uid,base_amount)
+  amount,promo=await _promotion_price(db,uid,amount,promotion_code)
   cur=await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))
   if await cur.fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است.')
   cur=await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))
   if await cur.fetchone(): raise ValueError('این نام کاربری در یک سفارش دیگر رزرو شده است.')
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan,username,p['protocol'],inbound,p['volume_gb'],p['months'],amount,base_amount,p['transport'],uid))
-  await db.commit(); plan_data=dict(p); plan_data['price']=amount; return cur.lastrowid,plan_data
+  if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
+  await db.commit(); plan_data=dict(p); plan_data['price']=amount; plan_data['discount_amount']=promo[1] if promo else 0; return cur.lastrowid,plan_data
 async def get_user_representative(path,uid):
  async with connect(path) as db:
   return await (await db.execute("""SELECT r.id,r.display_name,r.brand_name,r.support_contact,
@@ -195,6 +265,16 @@ async def finish_order(path,oid,identity,account_values):
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
   await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
   await db.execute("UPDATE orders SET status='paid',panel_client_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
+  await db.execute("UPDATE promotion_redemptions SET status='used' WHERE order_id=? AND status='reserved'",(oid,))
+  ref=await (await db.execute("SELECT referrer_telegram_id FROM customer_referrals WHERE invited_telegram_id=? AND status='pending'",(o['telegram_id'],))).fetchone()
+  if ref and int(ref['referrer_telegram_id'])!=int(o['telegram_id']):
+   setting=await (await db.execute("SELECT value FROM settings WHERE key='referral_reward_amount'")).fetchone()
+   try: reward_amount=max(0,min(100000000,int(setting['value']))) if setting else 10000
+   except (TypeError,ValueError): reward_amount=10000
+   if reward_amount:
+    await db.execute("INSERT INTO customer_wallets(telegram_id,balance) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET balance=balance+excluded.balance",(ref['referrer_telegram_id'],reward_amount))
+    await db.execute("INSERT OR IGNORE INTO customer_wallet_ledger(telegram_id,amount,reason,referral_user_id) VALUES(?,?,'referral_reward',?)",(ref['referrer_telegram_id'],reward_amount,o['telegram_id']))
+    await db.execute("UPDATE customer_referrals SET status='rewarded',reward_amount=?,rewarded_at=CURRENT_TIMESTAMP WHERE invited_telegram_id=? AND status='pending'",(reward_amount,o['telegram_id']))
   await db.execute("""INSERT INTO representative_ledger(representative_id,order_id,base_amount,sale_amount,profit,status)
    SELECT representative_id,id,CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,
    amount,amount-CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,'paid'
@@ -278,7 +358,7 @@ async def update_dynamic_service(path,code,field,value):
 async def delete_dynamic_service(path,code):
  # Keep the service row so historical orders and audit context are never lost.
  return await update_dynamic_service(path,code,'enabled',0)
-async def add_custom_order(path,uid,service_code,volume,username,inbound):
+async def add_custom_order(path,uid,service_code,volume,username,inbound,promotion_code=None):
  import re
  if type(uid) is not int or uid <= 0: raise ValueError('شناسه کاربر معتبر نیست')
  if type(inbound) is not int or inbound <= 0: raise ValueError('شناسه ورودی پنل معتبر نیست')
@@ -297,14 +377,16 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound):
   if volume < row['min_gb'] or volume > row['max_gb']: raise ValueError('حجم خارج از محدوده مجاز است')
   base_amount=volume*row['rate']*row['months']
   price=await _representative_price(db,uid,base_amount)
+  price,promo=await _promotion_price(db,uid,price,promotion_code)
   if not 0 < price <= 1000000000000: raise ValueError('مبلغ سفارش خارج از محدوده مجاز است')
   if await (await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))).fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است')
   if await (await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))).fetchone(): raise ValueError('این نام کاربری در سفارش دیگری رزرو شده است')
   plan_code=f"dyn-{row['id']}-{volume}-{row['months']}"
   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport']))
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],uid))
+  if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
   await db.commit()
-  return cur.lastrowid,{'protocol':row['protocol'],'volume_gb':volume,'months':row['months'],'price':price,'base_price':base_amount,'rate':row['rate'],'transport':row['transport']}
+  return cur.lastrowid,{'discount_amount':promo[1] if promo else 0,'protocol':row['protocol'],'volume_gb':volume,'months':row['months'],'price':price,'base_price':base_amount,'rate':row['rate'],'transport':row['transport']}
 
 
 async def add_renewal_order(path,uid,account_id,plan_code):
@@ -336,3 +418,15 @@ async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
    ON CONFLICT(order_id) DO UPDATE SET representative_id=excluded.representative_id,
    base_amount=excluded.base_amount,sale_amount=excluded.sale_amount,profit=excluded.profit,status='paid'""",(oid,))
   await db.commit()
+
+
+async def save_customer_portal_token(path, telegram_id, token_hash, expires_at):
+ async with connect(path) as db:
+  await db.execute('UPDATE customer_portal_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND revoked_at IS NULL',(telegram_id,))
+  await db.execute('INSERT INTO customer_portal_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,?)',(token_hash,telegram_id,expires_at))
+  await db.commit()
+async def revoke_customer_portal_tokens(path, telegram_id):
+ async with connect(path) as db:
+  cur=await db.execute("UPDATE customer_portal_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND revoked_at IS NULL",(telegram_id,))
+  await db.commit()
+  return cur.rowcount

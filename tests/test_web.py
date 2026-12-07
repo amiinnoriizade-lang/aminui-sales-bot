@@ -184,7 +184,7 @@ class TestWebAdmin(unittest.TestCase):
 
 
     def test_new_admin_pages_render(self):
-        for path in ("/welcome", "/payments", "/reports", "/support",
+        for path in ("/welcome", "/payments", "/reports", "/promotions", "/support",
                      "/system", "/activity"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200, path)
@@ -289,6 +289,278 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(response.json["public_ip"], "203.0.113.10")
         self.assertEqual(response.json["cpu_percent"], 12.5)
         metrics.assert_called_once()
+
+
+    def test_reports_date_and_status_filters_and_xlsx_export(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE orders SET status='paid',updated_at='2026-12-03 12:00:00' WHERE id=7")
+            db.execute(
+                "INSERT INTO orders VALUES(8,12345,'basic','buyer3','vless',4,10,1,50000,'review',NULL,NULL,NULL,NULL,'udp','2026-12-04','2026-12-04')"
+            )
+        response = self.client.get("/reports?from=2026-12-03&to=2026-12-03&status=paid")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"100,000", response.data)
+        self.assertIn("دریافت فایل Excel".encode(), response.data)
+        export = self.client.get("/reports/export.xlsx?from=2026-12-03&to=2026-12-03&status=paid")
+        self.assertEqual(export.status_code, 200)
+        self.assertIn("spreadsheetml", export.mimetype)
+        self.assertTrue(export.data.startswith(b"PK"))
+        invalid = self.client.get("/reports?from=2026-13-50")
+        self.assertEqual(invalid.status_code, 400)
+        reversed_range = self.client.get("/reports?from=2026-12-05&to=2026-12-01")
+        self.assertEqual(reversed_range.status_code, 400)
+
+
+    def test_customer_portal_is_token_protected_and_shows_only_own_records(self):
+        import hashlib
+        raw = "test-customer-portal-secret"
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "CREATE TABLE customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+            )
+            db.execute(
+                "INSERT INTO customer_portal_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+1 day'))",
+                (digest, 12345)
+            )
+        class FakePanel:
+            async def get_client_traffic(self, identity):
+                return {"up": 1024 ** 3, "down": 0}
+            async def close(self):
+                return None
+        with patch("app.web_extra._panel_client", return_value=FakePanel()):
+            response = self.client.get("/portal/" + raw)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"1.00 GB", response.data)
+        self.assertIn(b"buyer1", response.data)
+        self.assertIn(b"buyer2", response.data)
+        self.assertNotIn(b"12345", response.data)
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store, private")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(self.client.get("/portal/invalid-token").status_code, 404)
+
+
+    def test_promotion_admin_can_create_and_toggle_campaign(self):
+        response = self.client.post("/promotions/add", data={
+            "_csrf": self.csrf, "code": "SPRING20", "discount_type": "percent",
+            "discount_value": "20", "max_uses": "50",
+            "starts_at": "", "ends_at": ""
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT discount_type,discount_value,max_uses,enabled FROM promotion_codes WHERE code='SPRING20'"
+            ).fetchone()
+        self.assertEqual(row, ("percent", 20, 50, 1))
+        page = self.client.get("/promotions")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"SPRING20", page.data)
+        response = self.client.post("/promotions/SPRING20/toggle", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            enabled = db.execute("SELECT enabled FROM promotion_codes WHERE code='SPRING20'").fetchone()[0]
+        self.assertEqual(enabled, 0)
+
+    def test_promotion_admin_rejects_discount_over_90_percent(self):
+        self.client.get("/promotions")
+        response = self.client.post("/promotions/add", data={
+            "_csrf": self.csrf, "code": "TOOMUCH", "discount_type": "percent",
+            "discount_value": "100", "max_uses": ""
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute("SELECT COUNT(*) FROM promotion_codes WHERE code='TOOMUCH'").fetchone()[0]
+        self.assertEqual(count, 0)
+
+
+    def test_referral_reward_amount_can_be_configured(self):
+        response = self.client.post("/promotions/referral-reward", data={
+            "_csrf": self.csrf, "reward_amount": "25000"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='referral_reward_amount'"
+            ).fetchone()[0]
+        self.assertEqual(value, "25000")
+        page = self.client.get("/promotions")
+        self.assertIn(b"25000", page.data)
+
+
+    @patch("app.web_extra.fetch_live_inbounds", return_value=[
+        {"id": 31, "protocol": "vless", "port": 443, "remark": "edge", "enable": True},
+        {"id": 32, "protocol": "l2tp", "port": 1701, "remark": "legacy", "enable": False}
+    ])
+    def test_inbound_monitoring_distinguishes_enabled_and_disabled(self, fetch):
+        page = self.client.get("/monitoring")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"edge", page.data)
+        self.assertIn("غیرفعال".encode(), page.data)
+        response = self.client.get("/api/inbound-health")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json["ok"])
+        self.assertEqual(response.json["count"], 2)
+        self.assertEqual(response.json["enabled"], 1)
+        fetch.assert_called()
+
+    @patch("app.web_extra.fetch_live_inbounds", side_effect=RuntimeError("API offline"))
+    def test_inbound_monitoring_reports_unknown_when_api_fails(self, _fetch):
+        response = self.client.get("/api/inbound-health")
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json["ok"])
+        self.assertEqual(response.json["status"], "unknown")
+        page = self.client.get("/monitoring")
+        self.assertIn("نامشخص".encode(), page.data)
+
+
+    def test_staff_admin_login_enforces_granular_permissions_and_revocation(self):
+        from werkzeug.security import generate_password_hash
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+            db.execute(
+                "INSERT INTO admin_users(username,password_hash,permissions_json) VALUES(?,?,?)",
+                ("reporter", generate_password_hash("strong-test-password"), '["reports.view"]')
+            )
+        staff_client = self.app.test_client()
+        login_page = staff_client.get("/login")
+        csrf = re.search(rb'name="_csrf" value="([^"]+)"', login_page.data).group(1).decode()
+        response = staff_client.post("/login", data={
+            "_csrf": csrf, "username": "reporter", "password": "strong-test-password"
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(staff_client.get("/reports").status_code, 200)
+        self.assertEqual(staff_client.get("/payments").status_code, 403)
+        self.assertEqual(staff_client.get("/admins").status_code, 403)
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE admin_users SET active=0 WHERE username='reporter'")
+        response = staff_client.get("/reports")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.location)
+
+    def test_superadmin_can_create_staff_with_selected_permissions(self):
+        response = self.client.post("/admins/add", data={
+            "_csrf": self.csrf, "username": "operator1",
+            "password": "operator-strong-password",
+            "permissions": ["orders.view", "support.manage"]
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT permissions_json,active FROM admin_users WHERE username='operator1'"
+            ).fetchone()
+        self.assertEqual(row[1], 1)
+        self.assertEqual(set(__import__("json").loads(row[0])), {"orders.view", "support.manage"})
+
+
+    def test_support_ticket_status_priority_and_assignment_are_saved(self):
+        self.client.get("/support")
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "INSERT INTO support_messages(telegram_id,message) VALUES(?,?)",
+                (12345, "VPN connection help")
+            )
+            db.commit()
+        response = self.client.post("/support/1/update", data={
+            "_csrf": self.csrf, "status": "in_progress", "priority": "urgent",
+            "category": "technical", "assigned_to": "support-agent"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT status,priority,category,assigned_to FROM support_messages WHERE id=1"
+            ).fetchone()
+        self.assertEqual(row, ("in_progress", "urgent", "technical", "support-agent"))
+        page = self.client.get("/support?status=in_progress")
+        self.assertIn(b"VPN connection help", page.data)
+
+
+    def test_scoped_api_key_can_read_summary_and_be_revoked(self):
+        response = self.client.post("/api-keys/add", data={
+            "_csrf": self.csrf, "name": "reporting integration",
+            "scopes": ["summary.read"]
+        })
+        self.assertEqual(response.status_code, 302)
+        page = self.client.get("/api-keys")
+        self.assertEqual(page.status_code, 200)
+        match = re.search(rb'<code>(amin_[A-Za-z0-9_-]+)</code>', page.data)
+        self.assertIsNotNone(match)
+        api_key = match.group(1).decode()
+        summary = self.client.get("/api/v1/summary", headers={
+            "Authorization": "Bearer " + api_key
+        })
+        self.assertEqual(summary.status_code, 200)
+        self.assertTrue(summary.json["ok"])
+        forbidden = self.client.get("/api/v1/orders", headers={
+            "Authorization": "Bearer " + api_key
+        })
+        self.assertEqual(forbidden.status_code, 401)
+        with sqlite3.connect(self.db_path) as db:
+            key_id = db.execute("SELECT id FROM api_keys").fetchone()[0]
+        revoked = self.client.post(f"/api-keys/{key_id}/revoke", data={"_csrf": self.csrf})
+        self.assertEqual(revoked.status_code, 302)
+        denied = self.client.get("/api/v1/summary", headers={
+            "Authorization": "Bearer " + api_key
+        })
+        self.assertEqual(denied.status_code, 401)
+
+
+    @patch("app.web_extra.fetch_live_inbounds", return_value=[
+        {"id": 71, "protocol": "vless", "port": 443, "remark": "public", "enable": True}
+    ])
+    def test_api_v1_orders_and_inbounds_require_separate_scopes(self, _fetch):
+        self.client.post("/api-keys/add", data={
+            "_csrf": self.csrf, "name": "read-only-orders",
+            "scopes": ["orders.read"]
+        })
+        page = self.client.get("/api-keys")
+        match = re.search(rb'<code>(amin_[A-Za-z0-9_-]+)</code>', page.data)
+        self.assertIsNotNone(match)
+        key = match.group(1).decode()
+        headers = {"Authorization": "Bearer " + key}
+        orders = self.client.get("/api/v1/orders?limit=5000", headers=headers)
+        self.assertEqual(orders.status_code, 200)
+        self.assertLessEqual(len(orders.json["orders"]), 100)
+        self.assertEqual(
+            self.client.get("/api/v1/inbounds", headers=headers).status_code, 401
+        )
+
+        self.client.post("/api-keys/add", data={
+            "_csrf": self.csrf, "name": "read-only-inbounds",
+            "scopes": ["inbounds.read"]
+        })
+        page = self.client.get("/api-keys")
+        keys = re.findall(rb'<code>(amin_[A-Za-z0-9_-]+)</code>', page.data)
+        inbound_key = keys[-1].decode()
+        response = self.client.get("/api/v1/inbounds", headers={
+            "Authorization": "Bearer " + inbound_key
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["count"], 1)
+        self.assertEqual(response.json["inbounds"][0]["id"], 71)
+
+    def test_api_v1_rejects_missing_bearer_key(self):
+        self.assertEqual(self.client.get("/api/v1/summary").status_code, 401)
+
+
+    def test_login_throttles_repeated_bad_passwords_per_ip_and_username(self):
+        client = self.app.test_client()
+        login = client.get("/login")
+        csrf = re.search(rb'name="_csrf" value="([^"]+)"', login.data).group(1).decode()
+        for _ in range(8):
+            response = client.post("/login", data={
+                "_csrf": csrf, "username": "locked-user", "password": "wrong"
+            })
+            self.assertEqual(response.status_code, 302)
+        response = client.post("/login", data={
+            "_csrf": csrf, "username": "locked-user", "password": "wrong"
+        }, follow_redirects=True)
+        self.assertIn("۱۵ دقیقه".encode(), response.data)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM web_login_attempts WHERE username_hash=?",
+                (__import__("hashlib").sha256(b"locked-user").hexdigest(),)
+            ).fetchone()[0]
+        self.assertEqual(count, 8)
 
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})

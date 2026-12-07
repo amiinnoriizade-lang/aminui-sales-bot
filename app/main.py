@@ -14,7 +14,7 @@ from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
 from .protocols import SUPPORTED_PROTOCOLS
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
@@ -31,8 +31,9 @@ async def main():
   parts=(m.text or '').split(maxsplit=1)
   payload=parts[1].strip() if len(parts)>1 else ''
   referral_code=payload[4:] if payload.startswith('ref_') else None
-  await save_user(cfg.database_path,m.from_user,referral_code=referral_code)
-  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
+  friend_code=payload[7:] if payload.startswith('friend_') else None
+  await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)
+  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🎁 دعوت دوستان و پاداش','referral')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
   if admin(m.from_user.id): rows.append([('⚙️ مدیریت ربات','admin:home')])
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   await m.answer(escape(welcome),reply_markup=kb(rows))
@@ -91,25 +92,37 @@ async def main():
  async def username(m:Message,state):
   name=m.text.strip() if m.text else ''
   if not valid_username(name): return await m.answer('نام کاربری معتبر نیست. دوباره وارد کنید.')
+  await state.update_data(username=name)
+  await state.set_state(Flow.coupon)
+  await m.answer('اگر کد تخفیف دارید وارد کنید؛ در غیر این صورت «بدون کد» را ارسال کنید.')
+
+ @dp.message(Flow.coupon)
+ async def coupon(m:Message,state):
+  code=(m.text or '').strip()
+  if code.lower() in ('بدون کد','ندارم','skip','-','/skip'): code=''
   data=await state.get_data()
+  name=data.get('username','')
   try:
    if data.get('service_code'):
     svc=next((x for x in await dynamic_services(cfg.database_path) if x['code']==data['service_code']),None)
     if not svc: raise ValueError('سرویس پیدا نشد')
     iid=int(svc['inbound_id'] or inbound(svc['protocol'])); remote=await panel.existing_usernames([iid])
     if name.casefold() in remote: return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
-    oid,plan=await add_custom_order(cfg.database_path,m.from_user.id,data['service_code'],int(data['volume_gb']),name,iid)
+    oid,plan=await add_custom_order(cfg.database_path,m.from_user.id,data['service_code'],int(data['volume_gb']),name,iid,code or None)
    else:
     ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==data.get('plan')),None)
     if not p: await state.clear(); return await m.answer('پلن منقضی شده؛ دوباره از فروشگاه انتخاب کنید.')
     iid=int(p['inbound_id'] or inbound(p['protocol'])); remote=await panel.existing_usernames([iid])
     if name.casefold() in remote: return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
-    oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid)
-  except Exception as e: return await m.answer('امکان ثبت سفارش نیست: '+escape(str(e)[:300]))
+    oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid,code or None)
+  except Exception as e:
+   return await m.answer('ثبت سفارش انجام نشد: '+escape(str(e)[:250])+'\\nاگر کد تخفیف اشتباه است، کد صحیح یا «بدون کد» را وارد کنید.')
   await state.update_data(order_id=oid); await state.set_state(Flow.receipt)
   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number); cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name); paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
-  card=(f'\nشماره کارت: <code>{escape(card_number)}</code>\nبه نام: {escape(cardholder)}' if card_number else '\nاطلاعات کارت هنوز توسط مدیر تنظیم نشده است.')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ: <b>{plan["price"]:,} تومان</b>{card}\n{escape(paytext)}\nپس از واریز تصویر رسید را همین‌جا ارسال کنید.')
+  card=(f'\\nشماره کارت: <code>{escape(card_number)}</code>\\nبه نام: {escape(cardholder)}' if card_number else '\\nاطلاعات کارت هنوز توسط مدیر تنظیم نشده است.')
+  discount=int(plan.get('discount_amount') or 0)
+  discount_line=(f'\\nتخفیف اعمال‌شده: <b>{discount:,} تومان</b>' if discount else '')
+  await m.answer(f'سفارش #{oid} ثبت شد.\\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\\nمبلغ نهایی: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\\n{escape(paytext)}\\nپس از واریز تصویر رسید را همین‌جا ارسال کنید.')
  @dp.message(Flow.receipt,F.photo)
  async def receipt(m:Message,state):
   d=await state.get_data(); oid=d.get('order_id')
@@ -194,7 +207,7 @@ async def main():
   except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
   if oid <= 0: return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
   async with connect(cfg.database_path) as db:
-   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,)); await db.commit()
+   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,)); await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,)); await db.commit()
   await c.answer('رد شد' if cur.rowcount else 'قبلاً بررسی شده')
   if cur.rowcount:
    o=await get_order(cfg.database_path,oid); await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
@@ -230,6 +243,48 @@ async def main():
   except Exception as e:
    logging.exception('trial provisioning failed for telegram user %s',c.from_user.id)
    await c.message.answer('سهمیه تست رزرو شد اما ساخت یا ثبت حساب کامل نشد. مدیر باید پنل و وضعیت حساب را بررسی کند: '+escape(str(e)[:250]))
+ @dp.callback_query(F.data=='referral')
+ async def referral_center(c:CallbackQuery):
+  await c.answer()
+  try:
+   code=await customer_referral_code(cfg.database_path,c.from_user.id)
+   stats=await customer_referral_stats(cfg.database_path,c.from_user.id)
+   me=await bot.get_me()
+   link=f"https://t.me/{me.username}?start=friend_{code}"
+   reward=await get_setting(cfg.database_path,'referral_reward_amount','10000')
+   await c.message.answer(
+    f"🎁 <b>دعوت دوستان و دریافت اعتبار</b>\\n\\n"
+    f"لینک اختصاصی شما:\\n<code>{escape(link)}</code>\\n\\n"
+    f"دعوت‌شده‌ها: {stats['total']} نفر\\n"
+    f"خرید موفق از طریق لینک: {stats['rewarded']} نفر\\n"
+    f"اعتبار کیف پول: {stats['balance']:,} تومان\\n"
+    f"کل پاداش کسب‌شده: {stats['earned']:,} تومان\\n\\n"
+    f"با اولین خرید موفق دوستتان، {int(reward):,} تومان اعتبار به کیف پول شما اضافه می‌شود."
+   )
+  except Exception:
+   logging.exception("customer referral page failed")
+   await c.message.answer("نمایش بخش معرفی دوستان موقتاً ممکن نیست؛ دوباره تلاش کنید.")
+ @dp.callback_query(F.data=='customerportal')
+ async def customer_portal_link(c:CallbackQuery):
+  await c.answer()
+  from datetime import datetime, timedelta, timezone
+  import hashlib, secrets
+  base=os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
+  if not base.startswith(('https://','http://')):
+   return await c.message.answer('لینک پنل مشتری هنوز توسط مدیر تنظیم نشده است. لطفاً از پشتیبانی پیگیری کنید.')
+  raw=secrets.token_urlsafe(32)
+  digest=hashlib.sha256(raw.encode()).hexdigest()
+  expiry=(datetime.now(timezone.utc)+timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
+  await save_customer_portal_token(cfg.database_path,c.from_user.id,digest,expiry)
+  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\\n'+escape(base+'/portal/'+raw)+'\\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.',reply_markup=kb([[('🚫 لغو لینک پنل مشتری','portal:revoke')]]))
+ @dp.callback_query(F.data=='portal:revoke')
+ async def revoke_customer_portal(c:CallbackQuery):
+  await c.answer()
+  revoked=await revoke_customer_portal_tokens(cfg.database_path,c.from_user.id)
+  if revoked:
+   await c.message.answer('تمام لینک‌های قبلی پنل مشتری شما لغو شدند. برای ساخت لینک جدید، دوباره از گزینه «پنل مشتری من» استفاده کنید.')
+  else:
+   await c.message.answer('لینک فعالی برای لغو وجود ندارد.')
  @dp.callback_query(F.data=='account')
  async def account(c:CallbackQuery):
   await c.answer(); rows=await user_accounts(cfg.database_path,c.from_user.id)
