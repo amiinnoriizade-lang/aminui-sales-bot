@@ -499,6 +499,27 @@ class TestWebAdmin(unittest.TestCase):
     def test_api_v1_rejects_missing_bearer_key(self):
         self.assertEqual(self.client.get("/api/v1/summary").status_code, 401)
 
+
+    def test_login_throttles_repeated_bad_passwords_per_ip_and_username(self):
+        client = self.app.test_client()
+        login = client.get("/login")
+        csrf = re.search(rb'name="_csrf" value="([^"]+)"', login.data).group(1).decode()
+        for _ in range(8):
+            response = client.post("/login", data={
+                "_csrf": csrf, "username": "locked-user", "password": "wrong"
+            })
+            self.assertEqual(response.status_code, 302)
+        response = client.post("/login", data={
+            "_csrf": csrf, "username": "locked-user", "password": "wrong"
+        }, follow_redirects=True)
+        self.assertIn("۱۵ دقیقه".encode(), response.data)
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM web_login_attempts WHERE username_hash=?",
+                (__import__("hashlib").sha256(b"locked-user").hexdigest(),)
+            ).fetchone()[0]
+        self.assertEqual(count, 8)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
