@@ -77,6 +77,9 @@ def hub_settings():
     with closing(db()) as c:
         ensure_hub_tables(c)
         methods=list_hosted_methods(c); wallets=list_wallet_methods(c)
+        from .payment_gateways import get_provider_config
+        banks=[(key,label) for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال"))
+               if (get_provider_config(c,key) or {}).get("enabled")]
         submitted=c.execute("""SELECT w.*,o.username,o.plan_code FROM crypto_wallet_payments w
           JOIN orders o ON o.id=w.order_id WHERE w.status='submitted' ORDER BY w.created_at DESC LIMIT 100""").fetchall()
     body=('<section class="glass panel"><h2>مدیریت یکپارچه درگاه‌ها</h2>'
@@ -123,21 +126,23 @@ def hub_settings():
       '<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="instructions" maxlength="1000"></textarea></div>'
       '<div><label><input type="checkbox" name="enabled" value="1"> فعال‌سازی</label></div>'
       '<div><button class="btn">ذخیره کیف پول</button></div></form></section>'
-      '<section class="glass panel"><h3>روش‌های میزبانی‌شده</h3><table><tr><th>شناسه</th><th>نام</th><th>نوع</th><th>وضعیت</th></tr>')
+      '<section class="glass panel"><h3>روش‌های میزبانی‌شده</h3><table><tr><th>شناسه</th><th>نام</th><th>نوع</th><th>وضعیت</th><th>عملیات</th></tr>')
     for m in methods:
-        body+=f'<tr><td>{escape(m["method_key"])}</td><td>{escape(m["name"])}</td><td>{escape(m["kind"])}</td><td>{"فعال" if m["enabled"] else "غیرفعال"}</td></tr>'
+        body+=(f'<tr><td>{escape(m["method_key"])}</td><td>{escape(m["name"])}</td><td>{escape(m["kind"])}</td><td>{"فعال" if m["enabled"] else "غیرفعال"}</td><td>'
+          f'<form method="post" action="/payments/hub/hosted/{escape(m["method_key"])}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تغییر وضعیت</button></form></td></tr>')
     body+='</table><h3>ساخت لینک پرداخت برای سفارش</h3><form method="post" action="/payments/hub/order/link" class="form-grid">'
     body+=f'<input type="hidden" name="_csrf" value="{token()}"><div><label>شماره سفارش</label><input class="field" type="number" name="order_id" min="1" required></div><div><label>روش پرداخت</label><select class="field" name="method_key">'
-    for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال")):
+    for key,label in banks:
         body+=f'<option value="{key}">{label}</option>'
     for m in methods:
         if m["enabled"]: body+=f'<option value="{escape(m["method_key"])}">{escape(m["name"])}</option>'
     for w in wallets:
         if w["enabled"]: body+=f'<option value="{escape(w["method_key"])}">{escape(w["asset"])} — {escape(w["network"])}</option>'
     body+='</select></div><div><button class="btn">ساخت لینک پرداخت</button></div></form></section>'
-    body+='<section class="glass panel"><h3>کیف پول‌های مستقیم</h3><table><tr><th>ارز</th><th>شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>وضعیت</th></tr>'
+    body+='<section class="glass panel"><h3>کیف پول‌های مستقیم</h3><table><tr><th>ارز</th><th>شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>وضعیت</th><th>عملیات</th></tr>'
     for w in wallets:
-        body+=f'<tr><td>{escape(w["asset"])}</td><td>{escape(w["network"])}</td><td>{escape(w["wallet_address"])}</td><td>{escape(w["toman_per_coin"])}</td><td>{"فعال" if w["enabled"] else "غیرفعال"}</td></tr>'
+        body+=(f'<tr><td>{escape(w["asset"])}</td><td>{escape(w["network"])}</td><td>{escape(w["wallet_address"])}</td><td>{escape(w["toman_per_coin"])}</td><td>{"فعال" if w["enabled"] else "غیرفعال"}</td><td>'
+          f'<form method="post" action="/payments/hub/wallet/{escape(w["method_key"])}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تغییر وضعیت</button></form></td></tr>')
     body+='</table></section><section class="glass panel"><h3>تراکنش‌های کیف پول در انتظار بررسی مدیر</h3><table><tr><th>سفارش</th><th>ارز/شبکه</th><th>مقدار</th><th>تأیید لازم</th><th>TXID</th><th>عملیات</th></tr>'
     for w in submitted:
         body+=(f'<tr><td>#{int(w["order_id"])} — {escape(str(w["username"]))}</td><td>{escape(w["asset"])} / {escape(w["network"])}</td>'
@@ -190,6 +195,34 @@ def save_custom():
             c.commit()
         flash("درگاه سفارشی ذخیره شد. پیش از استفاده واقعی، سازگاری API را با سفارش آزمایشی بررسی کن.")
     except Exception as exc: flash(str(exc)[:250])
+    return redirect("/payments/hub")
+
+@bp.post("/payments/hub/hosted/<method_key>/toggle")
+@auth
+def toggle_hosted(method_key):
+    check()
+    with closing(db()) as c:
+        ensure_hub_tables(c)
+        row=c.execute("SELECT enabled FROM payment_methods WHERE method_key=?",(method_key,)).fetchone()
+        if not row: abort(404)
+        c.execute("UPDATE payment_methods SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE method_key=?",
+                  (0 if row["enabled"] else 1,method_key))
+        c.commit()
+    flash("وضعیت درگاه تغییر کرد.")
+    return redirect("/payments/hub")
+
+@bp.post("/payments/hub/wallet/<method_key>/toggle")
+@auth
+def toggle_wallet(method_key):
+    check()
+    with closing(db()) as c:
+        ensure_hub_tables(c)
+        row=c.execute("SELECT enabled FROM crypto_wallet_methods WHERE method_key=?",(method_key,)).fetchone()
+        if not row: abort(404)
+        c.execute("UPDATE crypto_wallet_methods SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE method_key=?",
+                  (0 if row["enabled"] else 1,method_key))
+        c.commit()
+    flash("وضعیت کیف پول تغییر کرد.")
     return redirect("/payments/hub")
 
 @bp.post("/payments/hub/wallet")
