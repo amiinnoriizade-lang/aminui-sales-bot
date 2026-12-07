@@ -9,6 +9,8 @@ from app.telegram_payments import (
     register_stars_invoice,
     validate_stars_precheckout,
     record_stars_payment,
+    stars_refund_details,
+    mark_stars_refunded,
 )
 
 
@@ -91,6 +93,33 @@ class TestTelegramStarsPayments(unittest.TestCase):
         conn.close()
         with self.assertRaises(ValueError):
             register_stars_invoice(self.path, 1, 123, 100)
+
+    def test_refund_is_only_allowed_before_provisioning(self):
+        payload = register_stars_invoice(self.path, 1, 123, 100)
+        record_stars_payment(self.path, 123, payload, "XTR", 100, "charge-refund")
+        details = stars_refund_details(self.path, 1)
+        self.assertEqual(details["telegram_charge_id"], "charge-refund")
+        mark_stars_refunded(self.path, 1, "charge-refund", "admin-1")
+        self.assertIsNone(stars_refund_details(self.path, 1))
+        conn = sqlite3.connect(self.path)
+        order_status = conn.execute("SELECT status FROM orders WHERE id=1").fetchone()[0]
+        payment_status = conn.execute("SELECT status FROM telegram_star_payments WHERE order_id=1").fetchone()[0]
+        redemption = conn.execute("SELECT COUNT(*) FROM promotion_redemptions WHERE order_id=1 AND status='reserved'").fetchone()[0]
+        conn.close()
+        self.assertEqual(order_status, "rejected")
+        self.assertEqual(payment_status, "refunded")
+        self.assertEqual(redemption, 0)
+
+    def test_refund_is_blocked_after_account_delivery(self):
+        payload = register_stars_invoice(self.path, 1, 123, 100)
+        record_stars_payment(self.path, 123, payload, "XTR", 100, "charge-delivered")
+        conn = sqlite3.connect(self.path)
+        conn.execute("UPDATE orders SET status='paid' WHERE id=1")
+        conn.commit()
+        conn.close()
+        self.assertIsNone(stars_refund_details(self.path, 1))
+        with self.assertRaises(ValueError):
+            mark_stars_refunded(self.path, 1, "charge-delivered", "admin-1")
 
     def test_payment_replay_with_different_amount_is_rejected(self):
         payload = register_stars_invoice(self.path, 1, 123, 100)
