@@ -361,6 +361,20 @@ class TestWebAdmin(unittest.TestCase):
             count = db.execute("SELECT COUNT(*) FROM promotion_codes WHERE code='TOOMUCH'").fetchone()[0]
         self.assertEqual(count, 0)
 
+
+    def test_referral_reward_amount_can_be_configured(self):
+        response = self.client.post("/promotions/referral-reward", data={
+            "_csrf": self.csrf, "reward_amount": "25000"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            value = db.execute(
+                "SELECT value FROM settings WHERE key='referral_reward_amount'"
+            ).fetchone()[0]
+        self.assertEqual(value, "25000")
+        page = self.client.get("/promotions")
+        self.assertIn(b"25000", page.data)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
