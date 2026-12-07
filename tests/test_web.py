@@ -1049,8 +1049,8 @@ class TestWebAdmin(unittest.TestCase):
         response = self.client.get("/payments")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Telegram Stars", response.data)
-        self.assertIn(b"زرین", response.data)
-        self.assertIn(b"زیبال", response.data)
+        self.assertIn("زرین".encode(), response.data)
+        self.assertIn("زیبال".encode(), response.data)
         self.assertIn(b'name="merchant_secret"', response.data)
         self.assertIn(b'name="sandbox"', response.data)
 
