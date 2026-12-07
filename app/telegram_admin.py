@@ -268,3 +268,13 @@ def support_save_reply(path: str, message_id: int, reply: str):
         conn.commit()
         if cur.rowcount != 1:
             raise ValueError("تیکت پیدا نشد.")
+
+
+def customer_remove_tag(path: str, telegram_id: int, tag_id: int):
+    with closing(_db(path)) as conn:
+        cur = conn.execute(
+            "DELETE FROM customer_tag_assignments WHERE telegram_id=? AND tag_id=?",
+            (int(telegram_id), int(tag_id)),
+        )
+        conn.commit()
+        return cur.rowcount == 1
