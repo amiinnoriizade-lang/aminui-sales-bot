@@ -499,6 +499,8 @@ def restore_upload():
             "VPNUI_BASE_URL","VPNUI_USERNAME","VPNUI_PASSWORD","VPNUI_VERIFY_TLS",
             "VPN_PUBLIC_HOST","DATABASE_PATH"
         )}
+        if not all(current_env.get(k) for k in ("VPNUI_BASE_URL","VPNUI_USERNAME","VPNUI_PASSWORD")):
+            raise BackupError("اطلاعات اتصال پنل VPN-UI سرور جدید در .env کامل نیست؛ ابتدا VPNUI_BASE_URL و نام کاربری و رمز پنل مقصد را تنظیم کن.")
         with tempfile.TemporaryDirectory(prefix="amin-sales-restore-",dir=root) as work:
             workdir=Path(work)
             staged_env=workdir/"restored.env"
