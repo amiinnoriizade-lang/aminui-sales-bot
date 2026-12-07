@@ -287,6 +287,147 @@ def admin_user_toggle(admin_id):
     return redirect("/admins")
 
 
+API_SCOPES={"summary.read","orders.read","inbounds.read"}
+
+def _api_key_for(scope):
+    import hashlib
+    header=request.headers.get("Authorization","")
+    scheme,_,raw=header.partition(" ")
+    if scheme.lower()!="bearer" or not raw or len(raw)>256: return None
+    digest=hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        row=c.execute("SELECT id,scopes_json FROM api_keys WHERE key_hash=? AND revoked_at IS NULL",(digest,)).fetchone()
+        if not row: return None
+        try: scopes=set(json.loads(row["scopes_json"] or "[]"))
+        except (TypeError,ValueError): scopes=set()
+        if scope not in scopes: return None
+        c.execute("UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?",(row["id"],))
+        c.commit()
+        return int(row["id"])
+
+
+@bp.get("/api/v1/summary")
+def api_v1_summary():
+    if not _api_key_for("summary.read"): return jsonify({"error":"unauthorized_or_scope_missing"}),401
+    with closing(db()) as c:
+        row=c.execute("""SELECT COUNT(*) total_orders,
+            SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_orders,
+            SUM(CASE WHEN status IN ('review','awaiting_receipt','processing') THEN 1 ELSE 0 END) pending_orders,
+            COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) revenue FROM orders""").fetchone()
+        customers=c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+        accounts=c.execute("SELECT COUNT(*) n FROM accounts WHERE status='active'").fetchone()["n"]
+    return jsonify({"ok":True,"customers":int(customers),"active_accounts":int(accounts),
+                    "orders":{"total":int(row["total_orders"] or 0),"paid":int(row["paid_orders"] or 0),
+                              "pending":int(row["pending_orders"] or 0)},
+                    "revenue_toman":int(row["revenue"] or 0)})
+
+
+@bp.get("/api/v1/orders")
+def api_v1_orders():
+    if not _api_key_for("orders.read"): return jsonify({"error":"unauthorized_or_scope_missing"}),401
+    try: limit=max(1,min(100,int(request.args.get("limit","50"))))
+    except (TypeError,ValueError): return jsonify({"error":"invalid_limit"}),400
+    with closing(db()) as c:
+        rows=c.execute("SELECT id,telegram_id,username,protocol,volume_gb,months,amount,status,created_at FROM orders ORDER BY id DESC LIMIT ?",(limit,)).fetchall()
+    return jsonify({"ok":True,"orders":[dict(x) for x in rows]})
+
+
+@bp.get("/api/v1/inbounds")
+def api_v1_inbounds():
+    if not _api_key_for("inbounds.read"): return jsonify({"error":"unauthorized_or_scope_missing"}),401
+    try:
+        live=fetch_live_inbounds()
+        data=[]
+        for item in live or []:
+            if not isinstance(item,dict): continue
+            try: iid=int(item.get("id"))
+            except (TypeError,ValueError): continue
+            try: port=int(item.get("port") or 0)
+            except (TypeError,ValueError): port=0
+            data.append({"id":iid,"protocol":str(item.get("protocol") or "unknown").lower(),
+                         "port":port,"remark":str(item.get("remark") or "")[:100],
+                         "enabled":item.get("enable") in (True,1,"1")})
+        return jsonify({"ok":True,"count":len(data),"inbounds":data})
+    except Exception:
+        app.logger.exception("API v1 inbound query failed")
+        return jsonify({"ok":False,"status":"unknown","error":"vpn_panel_unavailable"}),503
+
+
+@bp.get("/api-keys")
+@auth
+def api_keys_page():
+    if session.get("role")!="admin": abort(403)
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT id,name,scopes_json,created_at,last_used_at,revoked_at FROM api_keys ORDER BY id DESC").fetchall()
+    fresh=session.pop("new_api_key",None)
+    body='<section class="glass panel"><h3>ساخت کلید API</h3>'
+    if fresh:
+        body+=('<div class="flash">کلید جدید فقط همین یک‌بار نمایش داده می‌شود؛ آن را امن ذخیره کنید.'
+               f'<p><code>{escape(fresh)}</code></p></div>')
+    body+=('<form method="post" action="/api-keys/add"><input type="hidden" name="_csrf" value="'+token()+'">'
+           '<div><label>نام کلید</label><input class="field" name="name" maxlength="80" required></div>'
+           '<h4>محدوده دسترسی</h4>'
+           '<label><input type="checkbox" name="scopes" value="summary.read"> آمار کلی</label> '
+           '<label><input type="checkbox" name="scopes" value="orders.read"> سفارش‌ها (فقط خواندن)</label> '
+           '<label><input type="checkbox" name="scopes" value="inbounds.read"> Inboundها (فقط خواندن)</label>'
+           '<p><button class="btn">ساخت کلید امن</button></p></form>'
+           '<p class="muted">کلید خام ذخیره نمی‌شود؛ فقط SHA-256 آن نگهداری می‌شود. کلیدها دسترسی نوشتن ندارند و قابل لغو هستند.</p></section>')
+    body+='<section class="glass panel"><h3>کلیدهای API</h3>'
+    if not rows: body+='<div class="empty">کلیدی ساخته نشده است.</div>'
+    else:
+        body+='<table><tr><th>نام</th><th>دسترسی‌ها</th><th>ساخته‌شده</th><th>آخرین استفاده</th><th>وضعیت</th><th>عملیات</th></tr>'
+        for row in rows:
+            try: scopes=json.loads(row["scopes_json"] or "[]")
+            except (TypeError,ValueError): scopes=[]
+            body+=(f'<tr><td>{escape(row["name"])}</td><td>{escape(", ".join(scopes))}</td>'
+                   f'<td>{escape(str(row["created_at"]))}</td><td>{escape(str(row["last_used_at"] or "هرگز"))}</td>'
+                   f'<td>{"لغوشده" if row["revoked_at"] else "فعال"}</td><td>')
+            if not row["revoked_at"]:
+                body+=(f'<form method="post" action="/api-keys/{int(row["id"])}/revoke"><input type="hidden" name="_csrf" value="{token()}">'
+                       '<button class="btn">لغو کلید</button></form>')
+            body+='</td></tr>'
+        body+='</table>'
+    return page("مدیریت API",body+'</section>')
+
+
+@bp.post("/api-keys/add")
+@auth
+def api_key_add():
+    if session.get("role")!="admin": abort(403)
+    check()
+    import hashlib,secrets
+    name=request.form.get("name","").strip()[:80]
+    scopes=sorted(set(request.form.getlist("scopes")) & API_SCOPES)
+    if not name or not scopes:
+        flash("نام و حداقل یک سطح دسترسی معتبر لازم است."); return redirect("/api-keys")
+    raw="amin_"+secrets.token_urlsafe(36)
+    digest=hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("INSERT INTO api_keys(name,key_hash,scopes_json,created_by) VALUES(?,?,?,?)",
+                  (name,digest,json.dumps(scopes),str(session.get("staff_username") or USER)[:80]))
+        c.commit()
+    session["new_api_key"]=raw
+    _audit("api.key.create",f"API key created: {name}; scopes={','.join(scopes)}")
+    return redirect("/api-keys")
+
+
+@bp.post("/api-keys/<int:key_id>/revoke")
+@auth
+def api_key_revoke(key_id):
+    if session.get("role")!="admin": abort(403)
+    check()
+    with closing(db()) as c:
+        cur=c.execute("UPDATE api_keys SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND revoked_at IS NULL",(key_id,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("api.key.revoke",f"API key {key_id} revoked")
+    flash("کلید API لغو شد.")
+    return redirect("/api-keys")
+
+
 @bp.get("/promotions")
 @auth
 def promotions_page():
