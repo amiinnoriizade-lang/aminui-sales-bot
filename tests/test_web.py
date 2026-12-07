@@ -159,27 +159,63 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"#4", response.data)
         self.assertIn(b"#6", response.data)
-        self.assertNotIn(b'value="5"', response.data)
+        self.assertIn(b'value="5"', response.data)
+        self.assertIn(b'disabled', response.data)
+        self.assertIn(b'تمام Inboundهای دریافت‌شده', response.data)
         self.assertIn(b"plan-inbound", response.data)
 
 
     def test_new_admin_pages_render(self):
-        for path in ("/welcome", "/payments", "/reports", "/support", "/services",
+        for path in ("/welcome", "/payments", "/reports", "/support",
                      "/system", "/activity"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200, path)
+        with patch("app.web_extra.fetch_live_inbounds", return_value=[
+            {"id": 4, "protocol": "vless", "port": 443, "remark": "test", "enable": True},
+            {"id": 5, "protocol": "wireguard", "port": 51820, "remark": "wg", "enable": False}
+        ]):
+            response = self.client.get("/services")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"wireguard", response.data)
+        self.assertIn(b"#5", response.data)
 
-    def test_dynamic_service_update_is_persisted(self):
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test", "enable": True}
+    ])
+    def test_dynamic_service_update_is_persisted(self, _inbounds):
         response = self.client.post("/services/volume-vless", data={
-            "_csrf": self.csrf, "rate": "9000", "months": "2",
-            "min_gb": "2", "max_gb": "80", "enabled": "0"
+            "_csrf": self.csrf, "inbound_id": "4", "rate": "9000", "months": "2",
+            "min_gb": "2", "max_gb": "80", "enabled": "0", "transport": "udp"
         })
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
             row = db.execute(
-                "SELECT rate,months,min_gb,max_gb,enabled FROM dynamic_services WHERE code='volume-vless'"
+                "SELECT inbound_id,rate,months,min_gb,max_gb,enabled FROM dynamic_services WHERE code='volume-vless'"
             ).fetchone()
-        self.assertEqual(row, (9000, 2, 2, 80, 0))
+        self.assertEqual(row, (4, 9000, 2, 2, 80, 0))
+
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test", "enable": True}
+    ])
+    def test_dynamic_service_can_be_added(self, _inbounds):
+        response = self.client.post("/services/add", data={
+            "_csrf": self.csrf, "code": "volume-vless-new", "inbound_id": "4",
+            "rate": "8000", "months": "3", "min_gb": "2", "max_gb": "60",
+            "transport": "udp"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT protocol,inbound_id,months,rate,min_gb,max_gb,enabled FROM dynamic_services WHERE code='volume-vless-new'"
+            ).fetchone()
+        self.assertEqual(row, ("vless", 4, 3, 8000, 2, 60, 1))
+
+    def test_dynamic_service_delete_disables_and_preserves_record(self):
+        response = self.client.post("/services/volume-vless/delete", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute("SELECT enabled FROM dynamic_services WHERE code='volume-vless'").fetchone()
+        self.assertEqual(row, (0,))
 
     def test_welcome_message_is_saved_to_shared_settings(self):
         response = self.client.post("/welcome", data={
