@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from html import escape
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -121,7 +122,7 @@ async def _approve_order_async(order_id):
             else:
                 await bot.send_message(
                     order["telegram_id"],
-                    f"پرداخت سفارش #{order_id} تأیید شد.\n{connection}",
+                    f"پرداخت سفارش #{order_id} تأیید شد.\n{escape(connection)}",
                     disable_web_page_preview=True)
         except Exception:
             logging.exception("VPN account saved but Telegram delivery failed: %s", order_id)
