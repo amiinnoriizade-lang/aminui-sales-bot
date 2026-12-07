@@ -3,10 +3,10 @@ from contextlib import asynccontextmanager
 import aiosqlite, json
 SCHEMA='''
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
-CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
+CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
 CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -28,6 +28,27 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  # Representative tables are local to this installation; no fixed server IDs.
+  await db.execute("""CREATE TABLE IF NOT EXISTS representatives(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+   password_hash TEXT NOT NULL, display_name TEXT NOT NULL, referral_code TEXT NOT NULL UNIQUE,
+   active INTEGER NOT NULL DEFAULT 1, permissions_json TEXT NOT NULL DEFAULT '{}',
+   allowed_protocols_json TEXT NOT NULL DEFAULT '[]', allowed_inbounds_json TEXT NOT NULL DEFAULT '[]',
+   price_rules_json TEXT NOT NULL DEFAULT '{}', max_customers INTEGER, max_active_accounts INTEGER,
+   daily_sales_limit INTEGER, monthly_sales_limit INTEGER, wallet_balance INTEGER NOT NULL DEFAULT 0,
+   credit_limit INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+   updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+  await db.execute("""CREATE TABLE IF NOT EXISTS representative_audit(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER, actor_type TEXT NOT NULL,
+   actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
+   detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+  for table in ('users','orders','accounts'):
+   cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
+   if 'representative_id' not in cols:
+    await db.execute('ALTER TABLE '+table+' ADD COLUMN representative_id INTEGER')
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_users_representative ON users(representative_id)')
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_orders_representative ON orders(representative_id)')
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_representative ON accounts(representative_id)')
   pcols={r['name'] for r in await (await db.execute('PRAGMA table_info(plans)')).fetchall()}
   if pcols and 'inbound_id' not in pcols:
    await db.execute('ALTER TABLE plans ADD COLUMN inbound_id INTEGER NOT NULL DEFAULT 0')
@@ -62,9 +83,17 @@ async def init_db(path,plans,inbounds=None):
     if p.get('protocol') in ('vless','l2tp','openvpn') and int(p.get('months',0))>0 and int(p.get('volume_gb',-1))>=0:
      await db.execute('INSERT OR IGNORE INTO plans(code,protocol,inbound_id,volume_gb,months,price) VALUES(?,?,?,?,?,?)',(p['code'],p['protocol'],int((inbounds or {}).get(p['protocol'],0)),int(p['volume_gb']),int(p['months']),int(p['price'])))
   await db.commit()
-async def save_user(path,user):
+async def save_user(path,user,referral_code=None):
  async with connect(path) as db:
-  await db.execute('INSERT INTO users(telegram_id,username) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username',(user.id,user.username)); await db.commit()
+  await db.execute('INSERT INTO users(telegram_id,username) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username',(user.id,user.username))
+  # First valid referral is immutable; only an explicit admin transfer may change it.
+  if referral_code:
+   await db.execute("""UPDATE users SET representative_id=(
+    SELECT id FROM representatives WHERE referral_code=? AND active=1
+   ) WHERE telegram_id=? AND representative_id IS NULL
+   AND EXISTS(SELECT 1 FROM representatives WHERE referral_code=? AND active=1)""",
+   (str(referral_code)[:64],user.id,str(referral_code)[:64]))
+  await db.commit()
 async def plans(path):
  async with connect(path) as db: return await (await db.execute('SELECT * FROM plans WHERE enabled=1 ORDER BY protocol,months,volume_gb')).fetchall()
 async def add_order(path,uid,plan,username,inbound):
@@ -78,7 +107,7 @@ async def add_order(path,uid,plan,username,inbound):
   if await cur.fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است.')
   cur=await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))
   if await cur.fetchone(): raise ValueError('این نام کاربری در یک سفارش دیگر رزرو شده است.')
-  cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,transport) VALUES(?,?,?,?,?,?,?,?,?)',(uid,plan,username,p['protocol'],inbound,p['volume_gb'],p['months'],p['price'],p['transport']))
+  cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan,username,p['protocol'],inbound,p['volume_gb'],p['months'],p['price'],p['transport'],uid))
   await db.commit(); return cur.lastrowid,dict(p)
 async def attach_receipt(path,oid,uid,fileid):
  async with connect(path) as db:
@@ -91,7 +120,7 @@ async def finish_order(path,oid,identity,account_values):
   await db.execute('BEGIN IMMEDIATE')
   cur=await db.execute('SELECT * FROM orders WHERE id=?',(oid,)); o=await cur.fetchone()
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
-  await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',account_values)
+  await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
   await db.execute("UPDATE orders SET status='paid',panel_client_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid)); await db.commit()
 async def release_order_for_retry(path,oid,err):
  async with connect(path) as db:
