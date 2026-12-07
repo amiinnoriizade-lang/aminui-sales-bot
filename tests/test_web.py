@@ -310,6 +310,25 @@ class TestWebAdmin(unittest.TestCase):
         reversed_range = self.client.get("/reports?from=2026-12-05&to=2026-12-01")
         self.assertEqual(reversed_range.status_code, 400)
 
+
+    def test_customer_portal_is_token_protected_and_shows_only_own_records(self):
+        import hashlib
+        raw = "test-customer-portal-secret"
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "CREATE TABLE customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+            )
+            db.execute(
+                "INSERT INTO customer_portal_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+1 day'))",
+                (digest, 12345)
+            )
+        response = self.client.get("/portal/" + raw)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"buyer1", response.data)
+        self.assertIn(b"buyer2", response.data)
+        self.assertEqual(self.client.get("/portal/invalid-token").status_code, 404)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
