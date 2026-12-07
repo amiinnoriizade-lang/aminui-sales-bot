@@ -314,3 +314,12 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Pending reminders are cancelled when a receipt is attached or the order changes state.
 - Failed sends retry every 15 minutes up to five attempts; jobs older than seven days expire.
 - The worker runs with the bot process; no external cron is required.
+
+
+### Stage 6 — Accounting and payment reconciliation
+- Date-filtered financial dashboard for paid revenue, expenses, operating profit, accrued representative commissions, net profit after commission, payouts, and net cash flow.
+- Expense entries with category, date, vendor, description, and actor; other-income and refund adjustments with references.
+- Payment reconciliation records are created when a receipt is approved, before VPN provisioning; missing receipts are flagged for manual review.
+- Reconciliation states: matched, needs review, and disputed, with bank reference and admin notes.
+- CSV export includes sales, expenses, other income, refunds, representative settlements, and accrued commissions.
+- Reconciliation is manual in this version; no direct bank/payment-gateway integration or automatic bank transfer is claimed.
