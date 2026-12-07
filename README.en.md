@@ -277,3 +277,13 @@ All amounts in this representative finance module are integer toman. Settlement 
 10. System health monitoring and operational alerts.
 
 See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each stage is merged only after its tests and review pass.
+
+
+### Stage 2 — Customer CRM
+- Search customers by Telegram ID or username and filter by customer tags.
+- Dedicated customer profiles with order, subscription, and support history.
+- Private internal notes with author and timestamp; notes are not sent to customers.
+- Add/remove customer tags such as VIP or renewal follow-up.
+- Unified activity timeline for orders, subscriptions, support messages, and internal notes.
+- Separate staff permissions for viewing customer profiles and managing notes/tags.
+- Stored VPN credentials and connection secrets are excluded from CRM profile output.
