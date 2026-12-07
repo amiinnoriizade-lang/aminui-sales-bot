@@ -21,6 +21,14 @@ from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds,
 
 bp = Blueprint("web_extra", __name__)
 
+
+def _panel_client():
+    from .config import load_config
+    from .vpnui import VPNUIClient
+    cfg=load_config()
+    return VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,
+                       cfg.verify_tls,cfg.dry_run)
+
 def _ensure_tables(c):
     c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS promotion_codes(code TEXT PRIMARY KEY COLLATE NOCASE, discount_type TEXT NOT NULL CHECK(discount_type IN ('percent','fixed')), discount_value INTEGER NOT NULL CHECK(discount_value>0), max_uses INTEGER, starts_at TEXT, ends_at TEXT, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
