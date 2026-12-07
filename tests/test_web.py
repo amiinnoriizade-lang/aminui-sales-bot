@@ -135,6 +135,22 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 0)
 
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 9, "protocol": "pptp", "port": 1723, "remark": "PPTP", "enable": True}
+    ])
+    def test_pptp_inbound_can_be_added_as_a_sale_plan(self, _inbounds):
+        response = self.client.post("/plans/add", data={
+            "_csrf": self.csrf, "code": "pptp-20g-1m", "protocol": "pptp",
+            "inbound_id": "9", "volume_gb": "20", "months": "1",
+            "price": "120000", "transport": "udp"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT protocol,inbound_id,volume_gb,months,price FROM plans WHERE code='pptp-20g-1m'"
+            ).fetchone()
+        self.assertEqual(row, ("pptp", 9, 20, 1, 120000))
+
     @patch("app.web.live_plan_inbounds", return_value=[])
     def test_plan_creation_rejects_missing_or_disabled_inbound(self, _inbounds):
         response = self.client.post("/plans/add", data={
@@ -162,7 +178,7 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b"#5", response.data)
         self.assertIn(b"#7", response.data)
         self.assertIn(b'value="5"', response.data)
-        self.assertIn(b'value="6" disabled', response.data)
+        self.assertIn(b'data-protocol="wireguard" disabled', response.data)
         self.assertIn("تمام Inboundهای دریافت‌شده".encode(), response.data)
         self.assertIn(b"plan-inbound", response.data)
 
