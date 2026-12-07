@@ -1,10 +1,22 @@
 # Changelog
 
+## Unreleased — AMIN SALES web-panel expansion
+- Add private customer portal links with SHA-256 token storage, seven-day expiry, rotation, revocation, and no-cache/referrer protections.
+- Add percentage/fixed promotion codes with date windows, usage limits, one-use-per-customer enforcement, reservation, and release after rejected orders.
+- Add referral links and one-time rewards after the referred customer's first successfully provisioned paid order.
+- Add read-only VPN-UI Inbound monitoring that reports API failures as unknown and does not restart services.
+- Expand sales reports with date/status filters, daily totals, and Excel export (up to 10,000 rows).
+- Expand support into categorized, prioritized, assignable tickets with Telegram replies.
+- Add separate staff accounts with granular role permissions and per-request permission revalidation.
+- Add login throttling after eight failed attempts for the same IP/username pair within 15 minutes.
+- Add scoped, read-only API v1 with hashed/revocable Bearer keys and usage audit.
+- Document new features in Persian, English, Arabic, Russian, and Simplified Chinese.
+- Two-factor authentication is intentionally excluded. Referral wallet credits are recorded but are not automatically spent at checkout in this release.
+
 ## 0.1.2
 - Fix order registration when one or more panel inbounds return `settings.clients` as null or malformed data.
 - Ignore empty/non-object client entries safely while checking username uniqueness across inbounds.
 - Add regression test for null `clients` responses.
-
 
 ## 0.1.2 (OpenVPN feature set)
 - Add OpenVPN account provisioning for the Sir-MmD/vpn-ui API.
