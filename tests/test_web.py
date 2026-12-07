@@ -1045,6 +1045,56 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(event, "logout")
 
 
+    def test_advanced_payment_hub_page_and_wallet_configuration(self):
+        response = self.client.get("/payments/hub")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Coino Live".encode(), response.data)
+        self.assertIn("کیف پول مستقیم".encode(), response.data)
+        response = self.client.post("/payments/hub/wallet", data={
+            "_csrf": self.csrf, "method_key": "usdt_trc20",
+            "asset": "USDT", "network": "TRC20",
+            "wallet_address": "TWalletAddressExample",
+            "toman_per_coin": "90000", "decimals": "6",
+            "confirmations": "20", "instructions": "فقط شبکه TRC20",
+            "token_contract": "TTokenContract", "enabled": "1"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT asset,network,wallet_address,toman_per_coin,confirmations,enabled "
+                "FROM crypto_wallet_methods WHERE method_key='usdt_trc20'"
+            ).fetchone()
+        self.assertEqual(row, ("USDT", "TRC20", "TWalletAddressExample", "90000", 20, 1))
+
+    def test_customer_can_select_wallet_method_from_secure_checkout_link(self):
+        os.environ["WEB_PUBLIC_URL"] = "https://shop.example"
+        self.client.post("/payments/hub/wallet", data={
+            "_csrf": self.csrf, "method_key": "usdt_trc20",
+            "asset": "USDT", "network": "TRC20",
+            "wallet_address": "TWalletAddressExample",
+            "toman_per_coin": "90000", "decimals": "6",
+            "confirmations": "20", "instructions": "فقط شبکه TRC20",
+            "token_contract": "", "enabled": "1"
+        })
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("""INSERT INTO orders VALUES(
+                8,12345,'basic','buyer8','vless',4,20,1,180000,
+                'awaiting_receipt',NULL,NULL,NULL,NULL,'udp',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+            )""")
+            db.commit()
+        response = self.client.post("/payments/hub/order/checkout-link", data={
+            "_csrf": self.csrf, "order_id": "8"
+        }, follow_redirects=False)
+        self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as current_session:
+            flashes = current_session.get("_flashes", [])
+        link = next(message for category, message in flashes if "pay/select/" in message)
+        url = link.split(":", 1)[1].strip()
+        selection = self.client.get(url.replace("https://shop.example", ""))
+        self.assertEqual(selection.status_code, 200)
+        self.assertIn("USDT".encode(), selection.data)
+        self.assertIn("TRC20".encode(), selection.data)
+
     def test_payment_page_offers_real_bank_gateway_configuration(self):
         response = self.client.get("/payments")
         self.assertEqual(response.status_code, 200)
