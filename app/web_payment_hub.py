@@ -138,10 +138,10 @@ def hub_settings():
     body+='<section class="glass panel"><h3>کیف پول‌های مستقیم</h3><table><tr><th>ارز</th><th>شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>وضعیت</th></tr>'
     for w in wallets:
         body+=f'<tr><td>{escape(w["asset"])}</td><td>{escape(w["network"])}</td><td>{escape(w["wallet_address"])}</td><td>{escape(w["toman_per_coin"])}</td><td>{"فعال" if w["enabled"] else "غیرفعال"}</td></tr>'
-    body+='</table></section><section class="glass panel"><h3>تراکنش‌های کیف پول در انتظار بررسی مدیر</h3><table><tr><th>سفارش</th><th>ارز/شبکه</th><th>مقدار</th><th>TXID</th><th>عملیات</th></tr>'
+    body+='</table></section><section class="glass panel"><h3>تراکنش‌های کیف پول در انتظار بررسی مدیر</h3><table><tr><th>سفارش</th><th>ارز/شبکه</th><th>مقدار</th><th>تأیید لازم</th><th>TXID</th><th>عملیات</th></tr>'
     for w in submitted:
         body+=(f'<tr><td>#{int(w["order_id"])} — {escape(str(w["username"]))}</td><td>{escape(w["asset"])} / {escape(w["network"])}</td>'
-          f'<td>{escape(w["expected_amount"])}</td><td>{escape(w["txid"])}</td><td>'
+          f'<td>{escape(w["expected_amount"])}</td><td>{int(w["confirmations"])} تأیید</td><td>{escape(w["txid"])}</td><td>'
           f'<form method="post" action="/payments/hub/wallet/{int(w["id"])}/review" style="display:inline">'
           f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" name="decision" value="approve">تأیید پرداخت</button> '
           '<button class="btn" name="decision" value="reject">رد</button></form></td></tr>')
@@ -221,12 +221,20 @@ def create_hub_link():
             ensure_hub_tables(c)
             order=c.execute("SELECT id,amount,status FROM orders WHERE id=?",(order_id,)).fetchone()
             if not order or order["status"]!="awaiting_receipt": raise ValueError("سفارش در انتظار پرداخت پیدا نشد.")
+            prior=c.execute("SELECT status FROM payment_hub_transactions WHERE order_id=?",(order_id,)).fetchone()
+            prior_wallet=c.execute("SELECT status FROM crypto_wallet_payments WHERE order_id=?",(order_id,)).fetchone()
+            if prior and prior["status"] in ("open","confirming","partially_paid","paid"):
+                raise ValueError("برای این سفارش قبلاً لینک پرداخت فعال یا پرداخت‌شده وجود دارد.")
+            if prior_wallet and prior_wallet["status"] in ("pending","submitted","paid"):
+                raise ValueError("برای این سفارش قبلاً فاکتور کیف پول فعال یا در انتظار بررسی وجود دارد.")
             hosted=get_hosted_method(c,method_key)
             wallet=c.execute("SELECT * FROM crypto_wallet_methods WHERE method_key=? AND enabled=1",(method_key,)).fetchone()
             if method_key in ("zarinpal","zibal"):
                 from .payment_gateways import get_provider_config,new_checkout_token
                 cfg=get_provider_config(c,method_key)
                 if not cfg or not cfg["enabled"]: raise ValueError("این درگاه بانکی فعال نشده است.")
+                legacy=c.execute("SELECT status FROM gateway_payments WHERE order_id=?",(order_id,)).fetchone()
+                if legacy and legacy["status"] in ("pending","paid"): raise ValueError("برای این سفارش لینک بانکی فعال یا پرداخت‌شده وجود دارد.")
                 raw,digest=new_checkout_token()
                 c.execute("""INSERT INTO gateway_payments(order_id,provider,token_hash,amount_toman,amount_rial,status)
                   VALUES(?,?,?,?,?,'pending') ON CONFLICT(order_id) DO UPDATE SET provider=excluded.provider,
@@ -252,13 +260,13 @@ def create_hub_link():
                 expected=wallet_quote(order["amount"],wallet["toman_per_coin"],wallet["decimals"])
                 expires=(datetime.now(timezone.utc)+timedelta(minutes=60)).isoformat()
                 c.execute("""INSERT INTO crypto_wallet_payments(order_id,method_key,token_hash,amount_toman,
-                  expected_amount,asset,network,wallet_address,instructions,status,expires_at)
-                  VALUES(?,?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(order_id) DO UPDATE SET
+                  expected_amount,asset,network,wallet_address,confirmations,instructions,status,expires_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(order_id) DO UPDATE SET
                   method_key=excluded.method_key,token_hash=excluded.token_hash,amount_toman=excluded.amount_toman,
                   expected_amount=excluded.expected_amount,asset=excluded.asset,network=excluded.network,
                   wallet_address=excluded.wallet_address,txid='',status='pending',expires_at=excluded.expires_at,
                   updated_at=CURRENT_TIMESTAMP""",
-                  (order_id,method_key,digest,int(order["amount"]),expected,wallet["asset"],wallet["network"],wallet["wallet_address"],wallet["instructions"],expires))
+                  (order_id,method_key,digest,int(order["amount"]),expected,wallet["asset"],wallet["network"],wallet["wallet_address"],int(wallet["confirmations"]),wallet["instructions"],expires))
                 c.commit(); link=base+"/pay/"+raw
             else: raise ValueError("روش پرداخت انتخاب‌شده فعال نیست یا وجود ندارد.")
         flash("لینک پرداخت ساخته شد: "+link)
@@ -308,6 +316,10 @@ def pay_start(raw_token):
                 if not wallet or wallet["status"] not in ("pending","submitted"): abort(404)
                 txid=request.form.get("txid","").strip()
                 if not re.fullmatch(r"[A-Fa-f0-9]{16,180}",txid): raise ValueError("فرمت TXID نامعتبر است.")
+                if str(wallet["expires_at"])<=datetime.now(timezone.utc).isoformat():
+                    c.execute("UPDATE crypto_wallet_payments SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(wallet["id"]),))
+                    c.commit()
+                    raise ValueError("مهلت این فاکتور تمام شده است؛ از مدیر لینک جدید بگیر.")
                 cur=c.execute("UPDATE crypto_wallet_payments SET txid=?,status='submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(txid,int(wallet["id"])))
                 if cur.rowcount!=1: raise ValueError("این پرداخت قبلاً ثبت شده یا وضعیت آن تغییر کرده است.")
                 c.commit()
@@ -319,6 +331,8 @@ def pay_start(raw_token):
             success=base+"/payments/hub/return/"+raw_token
             cancel=base+"/pay/"+raw_token
             if method["kind"]=="coino_live":
+                if Decimal(row["requested_amount"])<Decimal("1"):
+                    raise ValueError("حداقل مبلغ درگاه Coino Live برابر ۱ واحد از ارز قیمت‌گذاری است.")
                 data=create_coino_payment(method["config"]["api_key"],row["requested_amount"],
                   row["requested_currency"],row["order_id"],row["idempotency_key"],success,cancel,
                   base+"/payments/hub/webhook/"+row["method_key"],method["config"].get("asset",""))
