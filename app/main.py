@@ -933,112 +933,114 @@ async def main():
   if not value.isdigit() or int(value)<0: return await m.answer('قیمت باید عدد صفر یا بیشتر باشد.')
   n=await set_price(cfg.database_path,data['plan_code'],int(value)); await state.clear(); await m.answer('قیمت پلن ذخیره شد.' if n else 'پلن پیدا نشد.')
 
-@dp.message(Command('id'))
-async def telegram_id_command(m:Message):
- await m.answer(f'شناسه تلگرام شما: <code>{m.from_user.id}</code>')
+ @dp.message(Command('id'))
+ async def telegram_id_command(m:Message):
+  await m.answer(f'شناسه تلگرام شما: <code>{m.from_user.id}</code>')
 
-@dp.message(Command('rep'))
-async def representative_command(m:Message):
- rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
- if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
- await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🔗 لینک اختصاصی','repbot:link')]]))
+ @dp.message(Command('rep'))
+ async def representative_command(m:Message):
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
-@dp.callback_query(F.data.startswith('repbot:'))
-async def representative_bot_menu(c:CallbackQuery,state):
- await c.answer()
- rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id)
- if not rep: return await c.message.answer('حساب نمایندگی فعال و متصل به تلگرام پیدا نشد.')
- rid=int(rep['id']); action=c.data.split(':',1)[1]
- if action=='home':
-  x=await asyncio.to_thread(representative_dashboard,cfg.database_path,rid)
-  if not x: return await c.message.answer('حساب نمایندگی غیرفعال است.')
-  msg=(f"🏢 <b>{escape(rep['display_name'])}</b>\nمشتریان: {x['customers']} | سفارش‌ها: {x['orders']}\n"
-   f"اشتراک فعال: {x['active_accounts']}\nفروش قطعی: {x['sales']:,} تومان\nکمیسیون: {x['commission']:,} تومان\n"
-   f"کیف پول: {x['wallet']:,} | قابل تسویه: {x['available']:,} تومان")
-  return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🔗 لینک اختصاصی','repbot:link')]]))
- if action=='orders':
-  if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
-  items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
-  lines=[]; buttons=[]
-  for x in items:
-   lines.append(f"#{x['id']} {escape(x['username'])} | {x['amount']:,} تومان | {escape(x['status'])}")
-   if x['receipt_file_id']: buttons.append([(f"🧾 رسید #{x['id']}",f"repbot:receipt:{x['id']}")])
-  buttons.append([('بازگشت','repbot:home')])
-  return await c.message.answer('<b>سفارش‌های نمایندگی</b>\n'+('\n'.join(lines) if lines else 'سفارشی وجود ندارد.'),reply_markup=kb(buttons))
- if action.startswith('receipt:'):
-  if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی ندارید.')
-  try: oid=int(action.split(':',1)[1])
-  except ValueError: return await c.message.answer('شناسه سفارش نامعتبر است.')
-  x=await asyncio.to_thread(representative_order_receipt,cfg.database_path,rid,oid)
-  if not x or not x['receipt_file_id']: return await c.message.answer('رسید پیدا نشد یا متعلق به شما نیست.')
-  return await bot.send_photo(c.from_user.id,x['receipt_file_id'],caption=f"رسید سفارش #{oid} | {escape(x['username'])} | {x['amount']:,} تومان")
- if action=='customers':
-  if not permission_enabled(rep,'customers.view'): return await c.message.answer('دسترسی مشتریان فعال نیست.')
-  items=await asyncio.to_thread(representative_customers,cfg.database_path,rid,30)
-  lines=[f"<code>{x['telegram_id']}</code> @{escape(x['username'] or '-')} | سفارش {x['order_count']} | فعال {x['active_accounts']}" for x in items]
-  return await c.message.answer('<b>مشتریان</b>\n'+('\n'.join(lines) if lines else 'مشتری‌ای ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
- if action=='accounts':
-  if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
-  from datetime import datetime
-  items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
-  lines=[f"#{x['id']} {escape(x['username'])} | {escape(x['protocol'])} | {x['volume_gb']}GB | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
-  return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
- if action=='finance':
-  if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
-  x=await asyncio.to_thread(representative_finances,cfg.database_path,rid)
-  lines=[f"{v['created_at']} | {escape(v['entry_type'])} | {v['amount']:+,} | {escape(v['description'])}" for v in x['ledger']]
-  buttons=[]
-  if permission_enabled(rep,'finance.request'): buttons.append([('💸 درخواست تسویه','repbot:settlement')])
-  buttons.append([('بازگشت','repbot:home')])
-  return await c.message.answer(f"💳 کیف پول: <b>{x['wallet']:,} تومان</b>\nقابل تسویه: <b>{x['available']:,} تومان</b>\n\n"+('\n'.join(lines) if lines else 'گردش مالی ثبت نشده است.'),reply_markup=kb(buttons))
- if action=='settlement':
-  if not permission_enabled(rep,'finance.request'): return await c.message.answer('اجازه درخواست تسویه ندارید.')
-  await state.set_state(Flow.rep_settlement_amount)
-  return await c.message.answer('مبلغ درخواستی را به تومان و فقط عددی ارسال کنید. لغو: /cancel')
- if action=='performance':
-  if not permission_enabled(rep,'performance.view'): return await c.message.answer('دسترسی گزارش فعال نیست.')
-  x=await asyncio.to_thread(representative_performance,cfg.database_path,rid)
-  daily='\n'.join(f"{v['day']} | {v['orders']} سفارش | {v['sales']:,} تومان" for v in x['daily'])
-  return await c.message.answer(f"📈 فروش: {x['sales']:,} تومان\nسفارش موفق: {x['successful_orders']}\nسفارش باز: {x['open_orders']}\nکمیسیون: {x['commission']:,} تومان\n\n{daily or 'گزارش روزانه موجود نیست.'}",reply_markup=kb([[('بازگشت','repbot:home')]]))
- if action=='prices':
-  if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌نامه فعال نیست.')
-  x=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
-  defaults=x['defaults']; lines=[f"افزایش عمومی: {defaults.get('markup_percent',0)}٪ | تخفیف عمومی: {defaults.get('discount_percent',0)}٪"]
-  lines += [f"{v['scope_type']} / {escape(v['scope_key'])}: {v['price']:,} تومان" for v in x['rules']]
-  return await c.message.answer('<b>قیمت‌نامه اختصاصی</b>\n'+'\n'.join(lines),reply_markup=kb([[('بازگشت','repbot:home')]]))
- if action=='link':
-  me=await bot.get_me(); link=f"https://t.me/{me.username}?start=ref_{rep['referral_code']}"
-  return await c.message.answer(f"🔗 لینک اختصاصی شما:\n<code>{link}</code>",reply_markup=kb([[('بازگشت','repbot:home')]]))
+ @dp.callback_query(F.data.startswith('repbot:'))
+ async def representative_bot_menu(c:CallbackQuery,state):
+  await c.answer()
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id)
+  if not rep: return await c.message.answer('حساب نمایندگی فعال و متصل به تلگرام پیدا نشد.')
+  rid=int(rep['id']); action=c.data.split(':',1)[1]
+  if action=='home':
+   x=await asyncio.to_thread(representative_dashboard,cfg.database_path,rid)
+   if not x: return await c.message.answer('حساب نمایندگی غیرفعال است.')
+   msg=(f"🏢 <b>{escape(rep['display_name'])}</b>\nمشتریان: {x['customers']} | سفارش‌ها: {x['orders']}\n"
+    f"اشتراک فعال: {x['active_accounts']}\nفروش قطعی: {x['sales']:,} تومان\nکمیسیون: {x['commission']:,} تومان\n"
+    f"کیف پول: {x['wallet']:,} | قابل تسویه: {x['available']:,} تومان")
+   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  if action=='orders':
+   if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
+   items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
+   lines=[]; buttons=[]
+   for x in items:
+    lines.append(f"#{x['id']} {escape(x['username'])} | {x['amount']:,} تومان | {escape(x['status'])}")
+    if x['receipt_file_id']: buttons.append([(f"🧾 رسید #{x['id']}",f"repbot:receipt:{x['id']}")])
+   buttons.append([('بازگشت','repbot:home')])
+   return await c.message.answer('<b>سفارش‌های نمایندگی</b>\n'+('\n'.join(lines) if lines else 'سفارشی وجود ندارد.'),reply_markup=kb(buttons))
+  if action.startswith('receipt:'):
+   if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی ندارید.')
+   try: oid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه سفارش نامعتبر است.')
+   x=await asyncio.to_thread(representative_order_receipt,cfg.database_path,rid,oid)
+   if not x or not x['receipt_file_id']: return await c.message.answer('رسید پیدا نشد یا متعلق به شما نیست.')
+   return await bot.send_photo(c.from_user.id,x['receipt_file_id'],caption=f"رسید سفارش #{oid} | {escape(x['username'])} | {x['amount']:,} تومان")
+  if action=='customers':
+   if not permission_enabled(rep,'customers.view'): return await c.message.answer('دسترسی مشتریان فعال نیست.')
+   items=await asyncio.to_thread(representative_customers,cfg.database_path,rid,30)
+   lines=[f"<code>{x['telegram_id']}</code> @{escape(x['username'] or '-')} | سفارش {x['order_count']} | فعال {x['active_accounts']}" for x in items]
+   return await c.message.answer('<b>مشتریان</b>\n'+('\n'.join(lines) if lines else 'مشتری‌ای ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
+  if action=='accounts':
+   if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
+   from datetime import datetime
+   items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
+   lines=[f"#{x['id']} {escape(x['username'])} | {escape(x['protocol'])} | {x['volume_gb']}GB | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
+   return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
+  if action=='finance':
+   if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
+   x=await asyncio.to_thread(representative_finances,cfg.database_path,rid)
+   lines=[f"{v['created_at']} | {escape(v['entry_type'])} | {v['amount']:+,} | {escape(v['description'])}" for v in x['ledger']]
+   buttons=[]
+   if permission_enabled(rep,'finance.request'): buttons.append([('💸 درخواست تسویه','repbot:settlement')])
+   buttons.append([('بازگشت','repbot:home')])
+   return await c.message.answer(f"💳 کیف پول: <b>{x['wallet']:,} تومان</b>\nقابل تسویه: <b>{x['available']:,} تومان</b>\n\n"+('\n'.join(lines) if lines else 'گردش مالی ثبت نشده است.'),reply_markup=kb(buttons))
+  if action=='settlement':
+   if not permission_enabled(rep,'finance.request'): return await c.message.answer('اجازه درخواست تسویه ندارید.')
+   await state.set_state(Flow.rep_settlement_amount)
+   return await c.message.answer('مبلغ درخواستی را به تومان و فقط عددی ارسال کنید. لغو: /cancel')
+  if action=='performance':
+   if not permission_enabled(rep,'performance.view'): return await c.message.answer('دسترسی گزارش فعال نیست.')
+   x=await asyncio.to_thread(representative_performance,cfg.database_path,rid)
+   daily='\n'.join(f"{v['day']} | {v['orders']} سفارش | {v['sales']:,} تومان" for v in x['daily'])
+   return await c.message.answer(f"📈 فروش: {x['sales']:,} تومان\nسفارش موفق: {x['successful_orders']}\nسفارش باز: {x['open_orders']}\nکمیسیون: {x['commission']:,} تومان\n\n{daily or 'گزارش روزانه موجود نیست.'}",reply_markup=kb([[('بازگشت','repbot:home')]]))
+  if action=='prices':
+   if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌نامه فعال نیست.')
+   x=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
+   defaults=x['defaults']; lines=[f"افزایش عمومی: {defaults.get('markup_percent',0)}٪ | تخفیف عمومی: {defaults.get('discount_percent',0)}٪"]
+   lines += [f"{v['scope_type']} / {escape(v['scope_key'])}: {v['price']:,} تومان" for v in x['rules']]
+   return await c.message.answer('<b>قیمت‌نامه اختصاصی</b>\n'+'\n'.join(lines),reply_markup=kb([[('بازگشت','repbot:home')]]))
+  if action=='link':
+   me=await bot.get_me(); link=f"https://t.me/{me.username}?start=ref_{rep['referral_code']}"
+   return await c.message.answer(f"🔗 لینک اختصاصی شما:\n<code>{link}</code>",reply_markup=kb([[('بازگشت','repbot:home')]]))
 
-@dp.message(Flow.rep_settlement_amount)
-async def representative_settlement_amount(m:Message,state):
- rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
- if not rep or not permission_enabled(rep,'finance.request'):
-  await state.clear(); return await m.answer('دسترسی نمایندگی یا تسویه فعال نیست.')
- raw=(m.text or '').strip().replace(',','')
- if not raw.isdigit() or not 1<=int(raw)<=10**12: return await m.answer('مبلغ باید عددی مثبت و معتبر باشد.')
- try:
-  sid=await asyncio.to_thread(create_settlement_request,cfg.database_path,m.from_user.id,int(raw),'درخواست از ربات تلگرام')
-  await state.clear(); await m.answer(f'درخواست تسویه #{sid} به مبلغ {int(raw):,} تومان ثبت شد.')
-  for aid in cfg.admin_ids:
-   try: await bot.send_message(aid,f"درخواست تسویه #{sid}\nنماینده: {escape(rep['display_name'])}\nمبلغ: {int(raw):,} تومان",reply_markup=kb([[('بررسی تسویه','admin:settlements')]]))
-   except Exception: logging.exception('settlement notification failed')
- except Exception as e:
-  await state.clear(); await m.answer('ثبت درخواست ناموفق بود: '+escape(str(e)[:250]))
+ @dp.message(Flow.rep_settlement_amount)
+ async def representative_settlement_amount(m:Message,state):
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep or not permission_enabled(rep,'finance.request'):
+   await state.clear(); return await m.answer('دسترسی نمایندگی یا تسویه فعال نیست.')
+  raw=(m.text or '').strip().replace(',','')
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('درخواست تسویه لغو شد.')
+  if not raw.isdigit() or not 1<=int(raw)<=10**12: return await m.answer('مبلغ باید عددی مثبت و معتبر باشد.')
+  try:
+   sid=await asyncio.to_thread(create_settlement_request,cfg.database_path,m.from_user.id,int(raw),'درخواست از ربات تلگرام')
+   await state.clear(); await m.answer(f'درخواست تسویه #{sid} به مبلغ {int(raw):,} تومان ثبت شد.')
+   for aid in cfg.admin_ids:
+    try: await bot.send_message(aid,f"درخواست تسویه #{sid}\nنماینده: {escape(rep['display_name'])}\nمبلغ: {int(raw):,} تومان",reply_markup=kb([[('بررسی تسویه','admin:settlements')]]))
+    except Exception: logging.exception('settlement notification failed')
+  except Exception as e:
+   await state.clear(); await m.answer('ثبت درخواست ناموفق بود: '+escape(str(e)[:250]))
 
-@dp.message(Flow.rep_link_telegram)
-async def admin_link_representative_telegram(m:Message,state):
- if not admin(m.from_user.id):
-  await state.clear(); return await m.answer('دسترسی ندارید.')
- raw=(m.text or '').strip(); data=await state.get_data()
- if raw=='/cancel':
-  await state.clear(); return await m.answer('اتصال لغو شد.')
- if not raw.isdigit() or not 1<=int(raw)<=2**63-1: return await m.answer('شناسه تلگرام باید عدد مثبت باشد.')
- try:
-  await asyncio.to_thread(link_representative_telegram,cfg.database_path,int(data.get('rep_link_id',0)),int(raw),str(m.from_user.id))
-  await state.clear(); await m.answer('شناسه تلگرام به نماینده متصل شد.',reply_markup=kb([[('مدیریت نمایندگان','admin:representatives')],[('مدیریت ربات','admin:home')]]))
- except Exception as e:
-  await state.clear(); await m.answer('اتصال ناموفق بود: '+escape(str(e)[:250]))
+ @dp.message(Flow.rep_link_telegram)
+ async def admin_link_representative_telegram(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear(); return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip(); data=await state.get_data()
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('اتصال لغو شد.')
+  if not raw.isdigit() or not 1<=int(raw)<=2**63-1: return await m.answer('شناسه تلگرام باید عدد مثبت باشد.')
+  try:
+   await asyncio.to_thread(link_representative_telegram,cfg.database_path,int(data.get('rep_link_id',0)),int(raw),str(m.from_user.id))
+   await state.clear(); await m.answer('شناسه تلگرام به نماینده متصل شد.',reply_markup=kb([[('مدیریت نمایندگان','admin:representatives')],[('مدیریت ربات','admin:home')]]))
+  except Exception as e:
+   await state.clear(); await m.answer('اتصال ناموفق بود: '+escape(str(e)[:250]))
 
  # Admin tools
  @dp.message(Command('orders'))
