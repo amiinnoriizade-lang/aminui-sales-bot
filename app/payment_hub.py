@@ -66,11 +66,15 @@ def ensure_hub_tables(conn):
       method_key TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,
       amount_toman INTEGER NOT NULL,expected_amount TEXT NOT NULL,
       asset TEXT NOT NULL,network TEXT NOT NULL,wallet_address TEXT NOT NULL,
-      txid TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending'
+      txid TEXT NOT NULL DEFAULT '',instructions TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending'
         CHECK(status IN ('pending','submitted','paid','rejected','expired')),
       expires_at TEXT NOT NULL,reviewed_by TEXT NOT NULL DEFAULT '',
       reviewed_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    cols={r[1] for r in conn.execute("PRAGMA table_info(crypto_wallet_payments)").fetchall()}
+    if "instructions" not in cols:
+        conn.execute("ALTER TABLE crypto_wallet_payments ADD COLUMN instructions TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txid ON crypto_wallet_payments(txid) WHERE txid<>''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hub_status ON payment_hub_transactions(status,created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_wallet_status ON crypto_wallet_payments(status,created_at)")
@@ -190,7 +194,7 @@ def create_custom_rest_payment(config,amount,currency,order_id,idempotency_key,c
     headers={"Authorization":"Bearer "+str(config["api_key"]),"Content-Type":"application/json",
       "Idempotency-Key":idempotency_key}
     body={"amount":str(amount),"currency":currency,"order_id":str(order_id),
-      "callback_url":callback_url,"success_url":success_url,"cancel_url":cancel_url}
+      "callback_url":callback_url,"notify_url":callback_url,"success_url":success_url,"cancel_url":cancel_url}
     with _http_client() as client:
         response=client.post(endpoint,headers=headers,json=body); response.raise_for_status()
         data=response.json()
