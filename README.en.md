@@ -337,3 +337,14 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Reconciliation states: matched, needs review, and disputed, with bank reference and admin notes.
 - CSV export includes sales, expenses, other income, refunds, representative settlements, and accrued commissions.
 - Reconciliation is manual in this version; no direct bank/payment-gateway integration or automatic bank transfer is claimed.
+
+
+## Telegram admin tools
+
+The main administrator can also use these bot menus:
+
+- **Customer CRM:** search by Telegram ID or username, open a customer profile, review recent orders and subscriptions, add private internal notes, and add/remove tags.
+- **Promotions:** list coupon codes and usage counts, enable/disable a code, create fixed or percentage discounts, and update the customer referral reward.
+- **Support inbox:** filter tickets by status, view the customer message, update ticket status, and send a reply directly from the bot.
+
+These tools are restricted to configured main-admin Telegram IDs and use the same database tables as the web panel. CRM notes are private and are not sent to customers. Support replies are stored only after successful Telegram delivery. See [Telegram admin tools guide](docs/TELEGRAM_ADMIN.md) for command formats and limits.
