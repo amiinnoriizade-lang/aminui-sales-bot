@@ -84,6 +84,8 @@ def hub_settings():
                if (get_provider_config(c,key) or {}).get("enabled")]
         submitted=c.execute("""SELECT w.*,o.username,o.plan_code FROM crypto_wallet_payments w
           JOIN orders o ON o.id=w.order_id WHERE w.status='submitted' ORDER BY w.created_at DESC LIMIT 100""").fetchall()
+        c.execute("CREATE TABLE IF NOT EXISTS manual_card_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,token_hash TEXT NOT NULL UNIQUE,amount_toman INTEGER NOT NULL,card_number TEXT NOT NULL,cardholder_name TEXT NOT NULL,instructions TEXT NOT NULL DEFAULT '',reference TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','submitted','paid','rejected','expired')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        manual_submitted=c.execute("""SELECT p.*,o.username,o.plan_code FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.status='submitted' ORDER BY p.created_at DESC LIMIT 100""").fetchall()
     body=('<section class="glass panel"><h2>مدیریت یکپارچه درگاه‌ها</h2>'
       '<p>هر روش پرداخت مستقل است. اطلاعات محرمانه رمز می‌شود؛ ابتدا تست کنید و سپس روش را فعال کنید.</p>'
       '<p><a class="btn" href="/payments">بازگشت به روش‌های پرداخت</a></p></section>'
@@ -153,6 +155,10 @@ def hub_settings():
           f'<form method="post" action="/payments/hub/wallet/{int(w["id"])}/review" style="display:inline">'
           f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" name="decision" value="approve">تأیید پرداخت</button> '
           '<button class="btn" name="decision" value="reject">رد</button></form></td></tr>')
+    body+='</table></section><section class="glass panel"><h3>رسیدهای کارت‌به‌کارت در انتظار بررسی</h3><table><tr><th>سفارش</th><th>مبلغ</th><th>شماره پیگیری</th><th>عملیات</th></tr>'
+    for p in manual_submitted:
+        body+=(f'<tr><td>#{int(p["order_id"])} — {escape(str(p["username"]))}</td><td>{int(p["amount_toman"]):,} تومان</td><td>{escape(p["reference"])}</td><td>'
+          f'<form method="post" action="/payments/hub/manual/{int(p["id"])}/review" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" name="decision" value="approve">تأیید پرداخت</button> <button class="btn" name="decision" value="reject">رد</button></form></td></tr>')
     body+='</table></section>'
     return page("درگاه‌های پیشرفته و رمزارز",body)
 
@@ -269,6 +275,30 @@ def create_checkout_selection_link():
     except Exception as exc: flash(str(exc)[:250])
     return redirect("/payments/hub")
 
+@bp.post("/payments/hub/manual/<int:payment_id>/review")
+@auth
+def review_manual_card(payment_id):
+    check()
+    decision=request.form.get("decision","")
+    if decision not in ("approve","reject"): abort(400)
+    try:
+        with closing(db()) as c:
+            ensure_hub_tables(c)
+            row=c.execute("SELECT * FROM manual_card_payments WHERE id=?",(payment_id,)).fetchone()
+            if not row or row["status"]!="submitted": raise ValueError("رسید در انتظار بررسی پیدا نشد.")
+            if decision=="approve":
+                _mark_paid(c,row["order_id"],row["amount_toman"],"manual_card",row["reference"])
+                status="paid"
+            else:
+                status="rejected"
+            c.execute("UPDATE manual_card_payments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='submitted'",(status,payment_id))
+            c.commit()
+        flash("پرداخت کارت‌به‌کارت تأیید شد و سفارش برای تحویل به صف بررسی رفت." if decision=="approve" else "رسید کارت‌به‌کارت رد شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/payments/hub")
+
+
 @bp.get("/pay/select/<raw_token>")
 def payment_method_select(raw_token):
     digest=hashlib.sha256(raw_token.encode()).hexdigest()
@@ -278,12 +308,16 @@ def payment_method_select(raw_token):
           FROM payment_checkout_sessions s JOIN orders o ON o.id=s.order_id
           WHERE s.token_hash=?""",(digest,)).fetchone()
         methods=list_hosted_methods(c); wallets=list_wallet_methods(c,enabled_only=True)
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        manual_cfg={k:(c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone() or [""])[0] for k in ("manual_payment_enabled","card_number","cardholder_name","payment_instructions")}
         from .payment_gateways import get_provider_config
         banks=[(key,label) for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال"))
                if (get_provider_config(c,key) or {}).get("enabled")]
     if not row or row["status"]!="pending" or row["order_status"]!="awaiting_receipt" or int(row["current_amount"])!=int(row["amount_toman"]) or row["expires_at"]<=datetime.now(timezone.utc).isoformat(): abort(404)
     choices=[]
     for key,label in banks: choices.append((key,label,"پرداخت بانکی"))
+    if manual_cfg["manual_payment_enabled"]=="1" and manual_cfg["card_number"] and manual_cfg["cardholder_name"]:
+        choices.append(("manual_card","کارت‌به‌کارت","پرداخت با کارت بانکی و ثبت شماره پیگیری؛ بررسی توسط مدیر"))
     for m in methods:
         if m["enabled"]: choices.append((m["method_key"],m["name"],"درگاه میزبانی‌شده"))
     for w in wallets:
@@ -315,11 +349,23 @@ def payment_method_select_submit(raw_token):
             prior=c.execute("SELECT status FROM payment_hub_transactions WHERE order_id=?",(order_id,)).fetchone()
             prior_wallet=c.execute("SELECT status FROM crypto_wallet_payments WHERE order_id=?",(order_id,)).fetchone()
             legacy=c.execute("SELECT status FROM gateway_payments WHERE order_id=?",(order_id,)).fetchone()
-            if any(x and x["status"] in ("open","confirming","partially_paid","pending","submitted","paid") for x in (prior,prior_wallet,legacy)):
+            manual_prior=c.execute("SELECT status FROM manual_card_payments WHERE order_id=?",(order_id,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_card_payments'").fetchone() else None
+            if any(x and x["status"] in ("open","confirming","partially_paid","pending","submitted","paid") for x in (prior,prior_wallet,legacy,manual_prior)):
                 raise ValueError("برای این سفارش قبلاً پرداخت یا فاکتور فعالی ثبت شده است.")
             hosted=get_hosted_method(c,method_key)
             wallet=c.execute("SELECT * FROM crypto_wallet_methods WHERE method_key=? AND enabled=1",(method_key,)).fetchone()
-            if method_key in ("zarinpal","zibal"):
+            if method_key=="manual_card":
+                c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                cfg={k:(c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone() or [""])[0] for k in ("manual_payment_enabled","card_number","cardholder_name","payment_instructions")}
+                if cfg["manual_payment_enabled"]!="1" or not cfg["card_number"] or not cfg["cardholder_name"]:
+                    raise ValueError("کارت‌به‌کارت توسط مدیر فعال نشده است.")
+                child,child_hash=new_hub_token()
+                c.execute("""CREATE TABLE IF NOT EXISTS manual_card_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,token_hash TEXT NOT NULL UNIQUE,amount_toman INTEGER NOT NULL,card_number TEXT NOT NULL,cardholder_name TEXT NOT NULL,instructions TEXT NOT NULL DEFAULT '',reference TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','submitted','paid','rejected','expired')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+                c.execute("""INSERT INTO manual_card_payments(order_id,token_hash,amount_toman,card_number,cardholder_name,instructions,status)
+                  VALUES(?,?,?,?,?,?,'pending') ON CONFLICT(order_id) DO UPDATE SET token_hash=excluded.token_hash,amount_toman=excluded.amount_toman,card_number=excluded.card_number,cardholder_name=excluded.cardholder_name,instructions=excluded.instructions,reference='',status='pending',updated_at=CURRENT_TIMESTAMP""",
+                  (order_id,child_hash,order_amount,cfg["card_number"],cfg["cardholder_name"],cfg["payment_instructions"]))
+                link=base+"/pay/"+child
+            elif method_key in ("zarinpal","zibal"):
                 from .payment_gateways import get_provider_config,new_checkout_token
                 cfg=get_provider_config(c,method_key)
                 if not cfg or not cfg["enabled"]: raise ValueError("درگاه بانکی فعال نیست.")
@@ -425,6 +471,7 @@ def pay_page(raw_token):
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
         wallet=c.execute("""SELECT p.*,o.username,o.plan_code FROM crypto_wallet_payments p
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
+        manual=c.execute("""SELECT p.*,o.username,o.plan_code FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_card_payments'").fetchone() else None
         if wallet and wallet["status"]=="pending" and wallet["expires_at"]<=datetime.now(timezone.utc).isoformat():
             c.execute("UPDATE crypto_wallet_payments SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(wallet["id"]),))
             c.commit()
@@ -438,6 +485,16 @@ def pay_page(raw_token):
           '<p>پس از انتقال به درگاه، تأیید نهایی فقط از سرور درگاه انجام می‌شود.</p>'
           '<form method="post"><button class="btn">ادامه به درگاه پرداخت</button></form></section>')
         return page("پرداخت سفارش",body)
+    if manual:
+        if manual["status"] in ("paid","rejected","expired"):
+            return page("وضعیت کارت‌به‌کارت",f'<section class="glass panel">وضعیت پرداخت: {escape(manual["status"])}</section>')
+        if manual["status"]=="submitted":
+            return page("رسید ثبت شد",'<section class="glass panel">شماره پیگیری ثبت شد و در انتظار بررسی مدیر است. تا اعلام نتیجه، از پرداخت مجدد خودداری کنید.</section>')
+        body=('<section class="glass panel"><h2>پرداخت کارت‌به‌کارت</h2>'
+          f'<p>سفارش: {escape(str(manual["plan_code"]))}</p><p>مبلغ دقیق: <strong>{int(manual["amount_toman"]):,} تومان</strong></p>'
+          f'<p>شماره کارت مقصد: <strong>{escape(manual["card_number"])}</strong></p><p>به نام: <strong>{escape(manual["cardholder_name"])}</strong></p>'
+          f'<p>{escape(manual["instructions"])}</p><form method="post"><label>شماره پیگیری / مرجع بانکی</label><input class="field" name="reference" minlength="6" maxlength="100" required><button class="btn">ثبت پرداخت برای بررسی مدیر</button></form></section>')
+        return page("پرداخت کارت‌به‌کارت",body)
     if wallet:
         if wallet["status"] in ("paid","rejected","expired"): return page("وضعیت پرداخت",f'<section class="glass panel">وضعیت: {escape(wallet["status"])}</section>')
         if wallet["status"]=="submitted":
@@ -462,6 +519,14 @@ def pay_start(raw_token):
             ensure_hub_tables(c)
             row=c.execute("SELECT * FROM payment_hub_transactions WHERE token_hash=?",(digest,)).fetchone()
             if not row:
+                manual=c.execute("SELECT * FROM manual_card_payments WHERE token_hash=?",(digest,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_card_payments'").fetchone() else None
+                if manual:
+                    reference=request.form.get("reference","").strip()
+                    if not re.fullmatch(r"[A-Za-z0-9۰-۹٠-٩-]{6,100}",reference): raise ValueError("شماره پیگیری باید حداقل ۶ نویسه معتبر داشته باشد.")
+                    cur=c.execute("UPDATE manual_card_payments SET reference=?,status='submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(reference,int(manual["id"])))
+                    if cur.rowcount!=1: raise ValueError("این پرداخت قبلاً ثبت شده یا وضعیت آن تغییر کرده است.")
+                    c.commit()
+                    return page("رسید ثبت شد",'<section class="glass panel">شماره پیگیری ثبت شد و پس از بررسی مدیر نتیجه اعلام می‌شود.</section>')
                 wallet=c.execute("SELECT * FROM crypto_wallet_payments WHERE token_hash=?",(digest,)).fetchone()
                 if not wallet or wallet["status"] not in ("pending","submitted"): abort(404)
                 txid=request.form.get("txid","").strip()
