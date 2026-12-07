@@ -140,7 +140,7 @@ def _security_session_guard():
 
 
 STAFF_PERMISSION_PREFIXES = {
- "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view",
+ "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view", "/branding": "settings.manage",
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
  "/welcome": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
  "/promotions": "promotions.manage", "/support": "support.manage",
@@ -693,3 +693,4 @@ from . import web_representatives  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
 from . import web_security  # noqa: E402,F401
+from . import web_branding  # noqa: E402,F401
