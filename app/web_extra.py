@@ -37,6 +37,17 @@ def _ensure_tables(c):
     c.execute("CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id)")
     c.execute("CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id INTEGER NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("""CREATE TABLE IF NOT EXISTS support_replies(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,ticket_id INTEGER NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('customer','admin','system')),
+        actor_id TEXT NOT NULL DEFAULT '',message TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_support_replies_ticket ON support_replies(ticket_id,id)")
+    c.execute("""CREATE TABLE IF NOT EXISTS support_macros(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        body TEXT NOT NULL,created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
     c.execute("""CREATE TABLE IF NOT EXISTS api_keys(
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
         key_hash TEXT NOT NULL UNIQUE, scopes_json TEXT NOT NULL DEFAULT '[]',
@@ -60,6 +71,13 @@ def _ensure_tables(c):
         c.execute("ALTER TABLE support_messages ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
     if "assigned_to" not in cols:
         c.execute("ALTER TABLE support_messages ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''")
+    for column,definition in (
+        ("sla_due_at","TEXT"),("first_response_at","TEXT"),("closed_at","TEXT"),
+        ("satisfaction_score","INTEGER"),("satisfaction_comment","TEXT"),
+        ("satisfaction_requested_at","TEXT"),("updated_at","TEXT")
+    ):
+        if column not in cols:
+            c.execute(f"ALTER TABLE support_messages ADD COLUMN {column} {definition}")
 
 def _audit(action, detail=""):
     with closing(db()) as c:
