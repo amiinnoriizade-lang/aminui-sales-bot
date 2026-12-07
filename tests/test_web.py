@@ -808,10 +808,14 @@ class TestWebAdmin(unittest.TestCase):
             },
         )
         self.assertEqual(denied.status_code, 403)
-        with self.client.session_transaction() as current_session:
+        staff2 = self.app.test_client()
+        with staff2.session_transaction() as current_session:
+            current_session["ok"] = True
+            current_session["role"] = "staff"
             current_session["staff_id"] = 2
-        self.assertEqual(self.client.get("/finance").status_code, 200)
-        allowed = self.client.post(
+            current_session["_csrf"] = self.csrf
+        self.assertEqual(staff2.get("/finance").status_code, 200)
+        allowed = staff2.post(
             "/finance/expenses",
             data={
                 "_csrf": self.csrf, "category": "x", "amount": "100",
@@ -896,6 +900,134 @@ class TestWebAdmin(unittest.TestCase):
                 "SELECT value FROM settings WHERE key='support_sla_hours'"
             ).fetchone()[0]
         self.assertEqual(json.loads(value), {"urgent": 1, "high": 4, "normal": 12, "low": 48})
+
+
+    def _login_second_admin_client(self):
+        client = self.app.test_client()
+        login_page = client.get("/login")
+        csrf_match = re.search(rb'name="_csrf" value="([^"]+)"', login_page.data)
+        self.assertIsNotNone(csrf_match)
+        response = client.post(
+            "/login",
+            data={
+                "_csrf": csrf_match.group(1).decode(),
+                "username": "test",
+                "password": "test-only-password",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        return client
+
+    def test_security_dashboard_records_active_session_and_events(self):
+        response = self.client.get("/security")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("نشست‌های فعال".encode(), response.data)
+        self.assertIn(b"login_success", response.data)
+        with sqlite3.connect(self.db_path) as db:
+            session_row = db.execute(
+                "SELECT user_type,user_id,revoked_at FROM web_sessions"
+            ).fetchone()
+        self.assertEqual(session_row, ("admin", "admin", None))
+
+    def test_revoking_a_session_invalidates_its_next_request(self):
+        other = self._login_second_admin_client()
+        with other.session_transaction() as other_session:
+            other_id = other_session["security_session_id"]
+        response = self.client.post(
+            f"/security/sessions/{other_id}/revoke",
+            data={"_csrf": self.csrf},
+        )
+        self.assertEqual(response.status_code, 302)
+        blocked = other.get("/")
+        self.assertEqual(blocked.status_code, 302)
+        self.assertIn("/login", blocked.location)
+        with sqlite3.connect(self.db_path) as db:
+            revoked = db.execute(
+                "SELECT revoked_at FROM web_sessions WHERE id=?", (other_id,)
+            ).fetchone()[0]
+        self.assertIsNotNone(revoked)
+
+    def test_revoke_others_keeps_current_session_active(self):
+        other = self._login_second_admin_client()
+        with other.session_transaction() as other_session:
+            other_id = other_session["security_session_id"]
+        with self.client.session_transaction() as current_session:
+            current_id = current_session["security_session_id"]
+        response = self.client.post(
+            "/security/sessions/revoke-others",
+            data={"_csrf": self.csrf},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertEqual(other.get("/").status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            rows = dict(db.execute(
+                "SELECT id,revoked_at FROM web_sessions"
+            ).fetchall())
+        self.assertIsNone(rows[current_id])
+        self.assertIsNotNone(rows[other_id])
+
+    def test_session_ip_change_is_recorded_as_security_event(self):
+        response = self.client.get("/", environ_base={"REMOTE_ADDR": "192.0.2.77"})
+        self.assertEqual(response.status_code, 200)
+        with sqlite3.connect(self.db_path) as db:
+            event = db.execute(
+                "SELECT event_type,risk_level FROM security_events WHERE event_type='session_ip_changed' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(event, ("session_ip_changed", "medium"))
+
+    def test_failed_login_is_recorded(self):
+        bad = self.app.test_client()
+        login_page = bad.get("/login")
+        csrf_match = re.search(rb'name="_csrf" value="([^"]+)"', login_page.data)
+        bad.post(
+            "/login",
+            data={
+                "_csrf": csrf_match.group(1).decode(),
+                "username": "wrong-user",
+                "password": "wrong-password",
+            },
+        )
+        with sqlite3.connect(self.db_path) as db:
+            event = db.execute(
+                "SELECT event_type,risk_level FROM security_events WHERE event_type='login_failure' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(event, ("login_failure", "medium"))
+
+
+    def test_new_ip_login_is_flagged_as_high_risk(self):
+        client = self.app.test_client()
+        login_page = client.get("/login", environ_base={"REMOTE_ADDR": "198.51.100.19"})
+        csrf_match = re.search(rb'name="_csrf" value="([^"]+)"', login_page.data)
+        client.post(
+            "/login",
+            data={
+                "_csrf": csrf_match.group(1).decode(),
+                "username": "test",
+                "password": "test-only-password",
+            },
+            environ_base={"REMOTE_ADDR": "198.51.100.19"},
+        )
+        with sqlite3.connect(self.db_path) as db:
+            event = db.execute(
+                "SELECT event_type,risk_level FROM security_events WHERE event_type='new_ip_login' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(event, ("new_ip_login", "high"))
+
+    def test_logout_revokes_server_side_session(self):
+        with self.client.session_transaction() as current_session:
+            sid = current_session["security_session_id"]
+        response = self.client.get("/logout")
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            revoked = db.execute(
+                "SELECT revoked_at FROM web_sessions WHERE id=?", (sid,)
+            ).fetchone()[0]
+            event = db.execute(
+                "SELECT event_type FROM security_events WHERE event_type='logout' ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0]
+        self.assertIsNotNone(revoked)
+        self.assertEqual(event, "logout")
 
 if __name__ == "__main__":
     unittest.main()

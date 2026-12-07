@@ -1,4 +1,4 @@
-import os, hmac, secrets, sqlite3, asyncio, json
+import os, hmac, secrets, sqlite3, asyncio, json, hashlib
 from pathlib import Path
 from contextlib import closing
 from html import escape
@@ -20,8 +20,127 @@ def token():
  return session["_csrf"]
 def check():
  if not hmac.compare_digest(str(request.form.get("_csrf","")),str(session.get("_csrf","!"))): abort(400)
+
+def _ensure_security_tables(conn):
+ conn.execute("""CREATE TABLE IF NOT EXISTS web_sessions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,token_hash TEXT NOT NULL UNIQUE,
+  user_type TEXT NOT NULL,user_id TEXT NOT NULL,username TEXT NOT NULL,
+  ip_address TEXT NOT NULL DEFAULT '',user_agent TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at TEXT NOT NULL,revoked_at TEXT,revoked_by TEXT NOT NULL DEFAULT '')""")
+ conn.execute("""CREATE TABLE IF NOT EXISTS security_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,event_type TEXT NOT NULL,
+  user_type TEXT NOT NULL DEFAULT '',user_id TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL DEFAULT '',ip_address TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',details TEXT NOT NULL DEFAULT '',
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+ conn.execute("CREATE INDEX IF NOT EXISTS idx_web_sessions_active ON web_sessions(revoked_at,expires_at,last_seen_at)")
+ conn.execute("CREATE INDEX IF NOT EXISTS idx_security_events_recent ON security_events(created_at,event_type,risk_level)")
+
+
+def _security_identity():
+ role=str(session.get("role") or "admin")
+ if role=="staff":
+  return role,str(session.get("staff_id") or ""),str(session.get("staff_username") or "")
+ if role=="representative":
+  return role,str(session.get("representative_id") or ""),str(session.get("representative_name") or "")
+ return "admin","admin",USER
+
+
+def _record_security_event(event_type,user_type="",user_id="",username="",details="",risk_level="low",ip=None):
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  conn.execute("""INSERT INTO security_events
+   (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+   VALUES(?,?,?,?,?,?,?,?)""",
+   (event_type,str(user_type)[:32],str(user_id)[:120],str(username)[:120],
+    (ip if ip is not None else (request.remote_addr or "unknown"))[:64],
+    (request.headers.get("User-Agent","") or "")[:300],str(details)[:500],risk_level))
+  conn.commit()
+
+
+def _register_security_session(legacy=False):
+ user_type,user_id,username=_security_identity()
+ ip=(request.remote_addr or "unknown")[:64]
+ agent=(request.headers.get("User-Agent","") or "")[:300]
+ token_value=secrets.token_urlsafe(32)
+ token_hash=hashlib.sha256(token_value.encode()).hexdigest()
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  prior=conn.execute("""SELECT COUNT(*) FROM security_events
+   WHERE event_type='login_success' AND user_type=? AND user_id=?
+     AND ip_address<>? AND created_at>=datetime('now','-30 days')""",
+   (user_type,user_id,ip)).fetchone()[0]
+  cur=conn.execute("""INSERT INTO web_sessions
+   (token_hash,user_type,user_id,username,ip_address,user_agent,expires_at)
+   VALUES(?,?,?,?,?,?,datetime('now','+8 hours'))""",
+   (token_hash,user_type,user_id,username,ip,agent))
+  session["security_session_id"]=int(cur.lastrowid)
+  session["security_session_token"]=token_value
+  conn.execute("""INSERT INTO security_events
+   (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+   VALUES(?,?,?,?,?,?,?,?)""",
+   ("session_migrated" if legacy else "login_success",user_type,user_id,username,ip,agent,
+    "legacy session registered" if legacy else "successful login","low"))
+  if prior and not legacy:
+   conn.execute("""INSERT INTO security_events
+    (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+    VALUES(?,?,?,?,?,?,?,?)""",
+    ("new_ip_login",user_type,user_id,username,ip,agent,
+     "successful login from an IP not seen for this account in the last 30 days","high"))
+  conn.commit()
+
+
+def _revoke_current_security_session(reason="logout"):
+ sid=session.get("security_session_id")
+ if not sid: return
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  conn.execute("""UPDATE web_sessions SET revoked_at=CURRENT_TIMESTAMP,revoked_by=?
+   WHERE id=? AND revoked_at IS NULL""",(str(reason)[:120],int(sid)))
+  conn.commit()
+
+
+@app.before_request
+def _security_session_guard():
+ if not (session.get("ok") or session.get("representative_ok")):
+  return None
+ sid=session.get("security_session_id")
+ token_value=session.get("security_session_token")
+ if not sid or not token_value:
+  _register_security_session(legacy=True)
+  return None
+ token_hash=hashlib.sha256(str(token_value).encode()).hexdigest()
+ ip=(request.remote_addr or "unknown")[:64]
+ agent=(request.headers.get("User-Agent","") or "")[:300]
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  row=conn.execute("SELECT * FROM web_sessions WHERE id=?",(int(sid),)).fetchone()
+  expected_type,expected_id,expected_username=_security_identity()
+  if (not row or row["revoked_at"] or row["expires_at"]<=__import__("datetime").datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+      or not hmac.compare_digest(str(row["token_hash"]),token_hash)
+      or row["user_type"]!=expected_type or row["user_id"]!=expected_id):
+   conn.commit()
+   session.clear()
+   flash("نشست شما پایان یافته یا اعتبار آن تغییر کرده است؛ دوباره وارد شوید.")
+   return redirect("/login")
+  if row["ip_address"]!=ip:
+   conn.execute("""INSERT INTO security_events
+    (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+    VALUES(?,?,?,?,?,?,?,?)""",
+    ("session_ip_changed",row["user_type"],row["user_id"],row["username"],ip,agent,
+     "IP address changed during an active session","medium"))
+  conn.execute("""UPDATE web_sessions SET ip_address=?,user_agent=?,
+   last_seen_at=CURRENT_TIMESTAMP,expires_at=datetime('now','+8 hours') WHERE id=?""",
+   (ip,agent,int(sid)))
+  conn.commit()
+ return None
+
+
 STAFF_PERMISSION_PREFIXES = {
- "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view",
+ "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view",
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
  "/welcome": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
  "/promotions": "promotions.manage", "/support": "support.manage",
@@ -35,6 +154,8 @@ def _staff_permission(path,method='GET'):
   return 'customers.manage'
  if method == 'POST' and path.startswith('/finance/'):
   return 'finance.manage'
+ if method == 'POST' and path.startswith('/security/'):
+  return 'security.manage'
  if method == 'POST' and path.startswith('/orders/'):
   return 'orders.manage'
  if method == 'POST' and path.startswith('/accounts/'):
@@ -53,6 +174,7 @@ def auth(fn):
     with closing(db()) as c:
      staff=c.execute("SELECT active,permissions_json FROM admin_users WHERE id=?",(session.get("staff_id"),)).fetchone()
     if not staff or not staff["active"]:
+     _revoke_current_security_session("staff disabled")
      session.clear()
      return redirect(url_for("login"))
     try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
@@ -62,7 +184,10 @@ def auth(fn):
     abort(503)
    required=_staff_permission(request.path,request.method)
    permissions=set(session.get("permissions",[]))
-   if required not in permissions and not (required=="finance.view" and "finance.manage" in permissions):
+   if required not in permissions and not (
+       (required=="finance.view" and "finance.manage" in permissions) or
+       (required=="security.view" and "security.manage" in permissions)
+   ):
     abort(403)
   return fn(*a,**kw)
  return inner
@@ -192,7 +317,7 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a><a href="/finance">💰 حسابداری</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a><a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 def _login_fingerprint(username):
@@ -210,7 +335,15 @@ def _record_login_failure(ip,username):
  with closing(db()) as c:
   c.execute("CREATE TABLE IF NOT EXISTS web_login_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,ip_address TEXT NOT NULL,username_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
   c.execute("INSERT INTO web_login_attempts(ip_address,username_hash) VALUES(?,?)",(ip,_login_fingerprint(username)))
+  count=c.execute("""SELECT COUNT(*) FROM web_login_attempts
+   WHERE ip_address=? AND username_hash=? AND created_at>=datetime('now','-15 minutes')""",
+   (ip,_login_fingerprint(username))).fetchone()[0]
   c.commit()
+ _record_security_event("login_failure","unknown",_login_fingerprint(username),str(username)[:120],
+  "invalid username/password", "high" if count>=5 else "medium",ip=ip)
+ if count and count%5==0:
+  _record_security_event("login_lockout","unknown",_login_fingerprint(username),str(username)[:120],
+   f"{count} failed attempts in 15 minutes","high",ip=ip)
 
 def _clear_login_failures(ip,username):
  with closing(db()) as c:
@@ -229,11 +362,13 @@ def login_post():
  username=request.form.get("username","")
  ip=(request.remote_addr or "unknown")[:64]
  if _login_attempts_remaining(ip,username)<=0:
+  _record_security_event("login_lockout","unknown",_login_fingerprint(username),str(username)[:120],
+   "login attempted while rate-limited","high",ip=ip)
   flash("به‌دلیل چند تلاش ناموفق، ورود این نام کاربری از این IP برای ۱۵ دقیقه محدود شده است.")
   return redirect("/login")
  if hmac.compare_digest(username,USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
   _clear_login_failures(ip,username)
-  session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();return redirect("/")
+  session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();_register_security_session();return redirect("/")
  try:
   from werkzeug.security import check_password_hash
   with closing(db()) as c:
@@ -245,7 +380,7 @@ def login_post():
    try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
    except (TypeError,ValueError): session["permissions"]=[]
    _clear_login_failures(ip,username)
-   session.permanent=True;token();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
+   session.permanent=True;token();_register_security_session();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/finance","finance.view"),("/finance","finance.manage"),("/security","security.view"),("/security","security.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
   from .resellers import ensure_schema, authenticate_representative
   with closing(db()) as c:
    ensure_schema(c)
@@ -254,13 +389,18 @@ def login_post():
     session.clear();session["representative_ok"]=True;session["role"]="representative"
     session["representative_id"]=int(rep["id"]);session["representative_name"]=rep["display_name"]
     _clear_login_failures(ip,username)
-    session.permanent=True;token();return redirect("/rep")
+    session.permanent=True;token();_register_security_session();return redirect("/rep")
  except sqlite3.Error:
   app.logger.exception("representative login lookup failed")
  _record_login_failure(ip,username)
  flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
 @app.get("/logout")
-def logout(): session.clear();return redirect("/login")
+def logout():
+ _revoke_current_security_session("logout")
+ if session.get("ok") or session.get("representative_ok"):
+  _record_security_event("logout",*_security_identity(),details="user logged out")
+ session.clear()
+ return redirect("/login")
 @app.get("/")
 @auth
 def dashboard():
@@ -502,3 +642,4 @@ from . import host_monitor  # noqa: E402,F401
 from . import web_representatives  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
+from . import web_security  # noqa: E402,F401
