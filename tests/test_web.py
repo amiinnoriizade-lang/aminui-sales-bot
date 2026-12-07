@@ -300,7 +300,7 @@ class TestWebAdmin(unittest.TestCase):
         response = self.client.get("/reports?from=2026-12-03&to=2026-12-03&status=paid")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"50,000", response.data)
-        self.assertIn(b"دریافت فایل Excel", response.data)
+        self.assertIn("دریافت فایل Excel".encode(), response.data)
         export = self.client.get("/reports/export.xlsx?from=2026-12-03&to=2026-12-03&status=paid")
         self.assertEqual(export.status_code, 200)
         self.assertIn("spreadsheetml", export.mimetype)
