@@ -67,6 +67,7 @@ ask_secret() {
 
 echo "=== راه‌اندازی ربات فروش VPN ==="
 BOT_TOKEN="$(ask_secret 'توکن ربات تلگرام' "$(old_value BOT_TOKEN)" yes)"
+TELEGRAM_BOT_USERNAME="$(ask_value 'نام کاربری ربات تلگرام بدون @ (برای لینک ارجاع نماینده)' "$(old_value TELEGRAM_BOT_USERNAME)" no)"
 ADMIN_IDS="$(ask_value 'شناسه عددی مدیر (چند مدیر با کاما)' "$(old_value ADMIN_IDS)" yes)"
 VPNUI_BASE_URL="$(ask_value 'آدرس پنل VPN-UI همراه پورت و Base Path' "$(old_value VPNUI_BASE_URL)" yes)"
 VPNUI_USERNAME="$(ask_value 'نام کاربری پنل' "$(old_value VPNUI_USERNAME)" yes)"
@@ -84,11 +85,11 @@ DATABASE_PATH="$(old_value DATABASE_PATH)"
 DATABASE_PATH="${DATABASE_PATH:-./data/bot.sqlite3}"
 DEFAULT_PLANS_JSON="$(old_value DEFAULT_PLANS_JSON)"
 DEFAULT_PLANS_JSON="${DEFAULT_PLANS_JSON:-[]}"
-export BOT_TOKEN ADMIN_IDS VPNUI_BASE_URL VPNUI_USERNAME VPNUI_PASSWORD VPNUI_VERIFY_TLS VPN_PUBLIC_HOST APP_ENCRYPTION_KEY DATABASE_PATH DEFAULT_PLANS_JSON
+export BOT_TOKEN TELEGRAM_BOT_USERNAME ADMIN_IDS VPNUI_BASE_URL VPNUI_USERNAME VPNUI_PASSWORD VPNUI_VERIFY_TLS VPN_PUBLIC_HOST APP_ENCRYPTION_KEY DATABASE_PATH DEFAULT_PLANS_JSON
 .venv/bin/python - <<'PY'
 import os
 from dotenv import set_key
-keys = ['BOT_TOKEN','ADMIN_IDS','VPNUI_BASE_URL','VPNUI_USERNAME','VPNUI_PASSWORD','VPNUI_VERIFY_TLS','VPN_PUBLIC_HOST','APP_ENCRYPTION_KEY','DATABASE_PATH','DEFAULT_PLANS_JSON']
+keys = ['BOT_TOKEN','TELEGRAM_BOT_USERNAME','ADMIN_IDS','VPNUI_BASE_URL','VPNUI_USERNAME','VPNUI_PASSWORD','VPNUI_VERIFY_TLS','VPN_PUBLIC_HOST','APP_ENCRYPTION_KEY','DATABASE_PATH','DEFAULT_PLANS_JSON']
 for key in keys:
     set_key('.env', key, os.environ.get(key, ''), quote_mode='always')
 PY
