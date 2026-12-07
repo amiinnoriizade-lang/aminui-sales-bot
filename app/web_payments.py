@@ -26,12 +26,21 @@ def payment_settings():
         ensure_payment_tables(c)
         configs={p:get_provider_config(c,p) for p in ("zarinpal","zibal")}
         stars=c.execute("SELECT value FROM settings WHERE key='stars_per_1000_toman'").fetchone()
+        manual={k:(c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone() or [""])[0] for k in ("card_number","cardholder_name","payment_instructions","manual_payment_enabled")}
     body='<section class="glass panel"><h3>مدیریت کامل درگاه‌ها و رمزارز</h3><p>برای اتصال درگاه رمزارزی میزبانی‌شده، کیف پول‌های BTC / USDT / TRX / BNB و شبکه‌های مختلف، یا API سفارشی وارد شوید.</p><a class="btn" href="/payments/hub">باز کردن مدیریت پیشرفته درگاه‌ها</a></section><section class="grid">'
     body+=('<article class="glass panel"><h3>⭐ پرداخت داخل ربات — Telegram Stars</h3>'
       '<p><strong>فعال برای خرید داخل تلگرام</strong></p><p>برای خدمات دیجیتال داخل ربات، پرداخت با XTR انجام می‌شود.</p>'
       '<form method="post" action="/payments/stars" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'">'
       '<div><label>نرخ Stars به‌ازای هر ۱٬۰۰۰ تومان</label><input class="field" type="number" min="1" max="1000" name="stars_per_1000_toman" value="'+escape(str(stars[0] if stars else "1"))+'" required></div>'
       '<div><button class="btn">ذخیره نرخ Stars</button></div></form></article>')
+    body+=('<article class="glass panel"><h3>💳 کارت‌به‌کارت</h3>'
+      '<p>پرداخت دستی با ارسال رسید و بررسی مدیر. این روش پرداخت خودکار بانکی نیست و تا تأیید رسید، سفارش تحویل نمی‌شود.</p>'
+      '<form method="post" action="/payments/manual" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'">'
+      '<div><label>شماره کارت مقصد</label><input class="field" name="card_number" inputmode="numeric" maxlength="64" value="'+escape(str(manual["card_number"]))+'" required></div>'
+      '<div><label>نام صاحب کارت</label><input class="field" name="cardholder_name" maxlength="120" value="'+escape(str(manual["cardholder_name"]))+'" required></div>'
+      '<div class="wide"><label>راهنمای پرداخت و ارسال رسید</label><textarea class="field" name="payment_instructions" maxlength="2000">'+escape(str(manual["payment_instructions"]))+'</textarea></div>'
+      '<div><label><input type="checkbox" name="enabled" value="1" '+("checked" if manual["manual_payment_enabled"]=="1" else "")+'> فعال‌سازی کارت‌به‌کارت</label></div>'
+      '<div><button class="btn">ذخیره تنظیمات کارت‌به‌کارت</button></div></form></article>')
     for provider,title,field in (("zarinpal","زرین‌پال","Merchant ID"),("zibal","زیبال","کلید پذیرنده")):
         cfg=configs[provider]
         state=("فعال در تنظیمات — حالت آزمایشی" if cfg and cfg["enabled"] and cfg["sandbox"] else "فعال در تنظیمات — حالت واقعی" if cfg and cfg["enabled"] else "متصل نشده / غیرفعال")
@@ -75,15 +84,20 @@ def payment_stars_save():
 def payment_manual_save():
     check()
     vals={k:request.form.get(k,"").strip() for k in ("card_number","cardholder_name","payment_instructions")}
+    enabled="1" if request.form.get("enabled")=="1" else "0"
     if len(vals["card_number"])>64 or len(vals["cardholder_name"])>120 or len(vals["payment_instructions"])>2000:
         flash("یکی از مقادیر بیش از حد مجاز طولانی است.")
+        return redirect("/payments")
+    if enabled and (len(re.sub(r"\\D","",vals["card_number"]))<16 or not vals["cardholder_name"]):
+        flash("برای فعال‌سازی، شماره کارت معتبر و نام صاحب کارت را وارد کنید.")
         return redirect("/payments")
     with closing(db()) as c:
         c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
         for key,value in vals.items():
             c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value))
+        c.execute("INSERT INTO settings(key,value) VALUES('manual_payment_enabled',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(enabled,))
         c.commit()
-    flash("اطلاعات قدیمی ذخیره شد؛ این روش برای پرداخت خودکار سفارش‌های جدید استفاده نمی‌شود.")
+    flash("تنظیمات کارت‌به‌کارت ذخیره و فعال شد. رسیدها باید پیش از تحویل سرویس توسط مدیر بررسی شوند." if enabled else "تنظیمات ذخیره شد و کارت‌به‌کارت غیرفعال است.")
     return redirect("/payments")
 
 @bp.post("/payments/gateway/<provider>")
