@@ -43,6 +43,11 @@ async def init_db(path,plans,inbounds=None):
    id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER, actor_type TEXT NOT NULL,
    actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
    detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+  await db.execute("""CREATE TABLE IF NOT EXISTS representative_ledger(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+   order_id INTEGER NOT NULL UNIQUE, base_amount INTEGER NOT NULL DEFAULT 0,
+   sale_amount INTEGER NOT NULL DEFAULT 0, profit INTEGER NOT NULL DEFAULT 0,
+   status TEXT NOT NULL DEFAULT 'paid', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
   for table in ('users','orders','accounts'):
    cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
    if 'representative_id' not in cols:
@@ -178,7 +183,14 @@ async def finish_order(path,oid,identity,account_values):
   cur=await db.execute('SELECT * FROM orders WHERE id=?',(oid,)); o=await cur.fetchone()
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
   await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
-  await db.execute("UPDATE orders SET status='paid',panel_client_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid)); await db.commit()
+  await db.execute("UPDATE orders SET status='paid',panel_client_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
+  await db.execute("""INSERT INTO representative_ledger(representative_id,order_id,base_amount,sale_amount,profit,status)
+   SELECT representative_id,id,CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,
+   amount,amount-CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,'paid'
+   FROM orders WHERE id=? AND representative_id IS NOT NULL
+   ON CONFLICT(order_id) DO UPDATE SET representative_id=excluded.representative_id,
+   base_amount=excluded.base_amount,sale_amount=excluded.sale_amount,profit=excluded.profit,status='paid'""",(oid,))
+  await db.commit()
 async def release_order_for_retry(path,oid,err):
  async with connect(path) as db:
   cur=await db.execute("UPDATE orders SET status='review',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'",(err[:500],oid)); await db.commit(); return cur.rowcount==1
@@ -278,7 +290,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound):
   if await (await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))).fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است')
   if await (await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))).fetchone(): raise ValueError('این نام کاربری در سفارش دیگری رزرو شده است')
   plan_code=f"dyn-{row['id']}-{volume}-{row['months']}"
-  await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport',(plan_code,row['protocol'],inbound,volume,row['months'],price,row['transport']))
+  await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport']))
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],uid))
   await db.commit()
   return cur.lastrowid,{'protocol':row['protocol'],'volume_gb':volume,'months':row['months'],'price':price,'base_price':base_amount,'rate':row['rate'],'transport':row['transport']}
@@ -306,4 +318,10 @@ async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
    raise ValueError('وضعیت سفارش تمدید تغییر کرده است.')
   await db.execute("UPDATE accounts SET expiry_ms=?,volume_gb=?,status='active' WHERE id=?",(expiry_ms,volume_gb,account_id))
   await db.execute("UPDATE orders SET status='paid',panel_client_id='renewed',updated_at=CURRENT_TIMESTAMP WHERE id=?",(oid,))
+  await db.execute("""INSERT INTO representative_ledger(representative_id,order_id,base_amount,sale_amount,profit,status)
+   SELECT representative_id,id,CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,
+   amount,amount-CASE WHEN base_amount<=0 THEN amount ELSE base_amount END,'paid'
+   FROM orders WHERE id=? AND representative_id IS NOT NULL
+   ON CONFLICT(order_id) DO UPDATE SET representative_id=excluded.representative_id,
+   base_amount=excluded.base_amount,sale_amount=excluded.sale_amount,profit=excluded.profit,status='paid'""",(oid,))
   await db.commit()
