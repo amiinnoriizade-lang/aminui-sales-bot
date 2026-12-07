@@ -375,6 +375,32 @@ class TestWebAdmin(unittest.TestCase):
         page = self.client.get("/promotions")
         self.assertIn(b"25000", page.data)
 
+
+    @patch("app.web_extra.fetch_live_inbounds", return_value=[
+        {"id": 31, "protocol": "vless", "port": 443, "remark": "edge", "enable": True},
+        {"id": 32, "protocol": "l2tp", "port": 1701, "remark": "legacy", "enable": False}
+    ])
+    def test_inbound_monitoring_distinguishes_enabled_and_disabled(self, fetch):
+        page = self.client.get("/monitoring")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"edge", page.data)
+        self.assertIn("غیرفعال".encode(), page.data)
+        response = self.client.get("/api/inbound-health")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json["ok"])
+        self.assertEqual(response.json["count"], 2)
+        self.assertEqual(response.json["enabled"], 1)
+        fetch.assert_called()
+
+    @patch("app.web_extra.fetch_live_inbounds", side_effect=RuntimeError("API offline"))
+    def test_inbound_monitoring_reports_unknown_when_api_fails(self, _fetch):
+        response = self.client.get("/api/inbound-health")
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json["ok"])
+        self.assertEqual(response.json["status"], "unknown")
+        page = self.client.get("/monitoring")
+        self.assertIn("نامشخص".encode(), page.data)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
