@@ -21,7 +21,7 @@ from .telegram_finance import (finance_summary, finance_add_expense, finance_add
 from .host_metrics import get_host_metrics
 from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
 from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
-from .telegram_payments import stars_amount_for_toman, register_stars_invoice, validate_stars_precheckout, record_stars_payment
+from .telegram_payments import stars_amount_for_toman, register_stars_invoice, validate_stars_precheckout, record_stars_payment, stars_refund_details, mark_stars_refunded
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); stars_rate=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
@@ -242,308 +242,49 @@ async def main():
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
   try: oid=int(c.data.split(':',1)[1])
   except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
-  if oid <= 0: return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
   async with connect(cfg.database_path) as db:
-   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,)); await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,)); await db.commit()
+   star=await (await db.execute("SELECT status FROM telegram_star_payments WHERE order_id=?",(oid,))).fetchone()
+  if star and star['status']=='paid':
+   return await c.answer('پرداخت Stars قطعی است؛ از گزینه استرداد استفاده کنید، نه رد رسید.',show_alert=True)
+  async with connect(cfg.database_path) as db:
+   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
+   await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,))
+   await db.commit()
   await c.answer('رد شد' if cur.rowcount else 'قبلاً بررسی شده')
   if cur.rowcount:
-   o=await get_order(cfg.database_path,oid); await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
- @dp.callback_query(F.data=='trial')
- async def trial(c:CallbackQuery):
-  await c.answer()
-  iid=int(await get_setting(cfg.database_path,'trial_vless_inbound',str(cfg.vless_inbound)) or 0)
-  try:
-   if iid <= 0:
-    candidates=[x for x in await panel.list_inbounds() if str(x.get('protocol') or '').lower()=='vless' and x.get('enable')]
-    if len(candidates)==1: iid=int(candidates[0]['id'])
-    else: raise VPNUIError('مدیر باید Inbound اکانت تست را از منوی مدیریت ربات انتخاب کند.')
-   inbound_obj=await panel.get_inbound(iid)
-   if not inbound_obj.get('enable') or str(inbound_obj.get('protocol','')).lower()!='vless':
-    raise VPNUIError('Inbound تست فعال یا از نوع VLESS نیست.')
-   name=f'test{c.from_user.id}'
-   render_connection(cfg,'vless',inbound_obj,name,'PREFLIGHT')
-   remote=await panel.existing_usernames([iid])
-   if name.casefold() in remote: raise ValueError('شناسه تست از قبل در پنل وجود دارد.')
-  except Exception as e:
-   return await c.message.answer('آماده‌سازی اکانت تست ناموفق بود: '+escape(str(e)[:300]))
-  if not await claim_test(cfg.database_path,c.from_user.id):
-   return await c.message.answer('شما قبلاً یک بار حساب تست دریافت کرده‌اید؛ تست مجدد امکان‌پذیر نیست.')
-  try:
-   made=await create_panel_account(panel,cfg,'vless',iid,name,c.from_user.id,1,0,True,inbound_obj=inbound_obj)
-   conn=render_connection(cfg,'vless',inbound_obj,name,made['credential'])
-   vals=(c.from_user.id,name,'vless',iid,made['identity'],box.enc(made['credential']),made['email'],1,made['expiry_ms'],'active',None)
-   async with connect(cfg.database_path) as db:
-    cur=await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',vals)
-    await db.commit(); aid=cur.lastrowid
-   await set_test_account(cfg.database_path,c.from_user.id,aid)
-   await c.message.answer('اکانت تست ۱ گیگابایت / ۲۴ ساعت:\n'+escape(conn))
-  except Exception as e:
-   logging.exception('trial provisioning failed for telegram user %s',c.from_user.id)
-   await c.message.answer('سهمیه تست رزرو شد اما ساخت یا ثبت حساب کامل نشد. مدیر باید پنل و وضعیت حساب را بررسی کند: '+escape(str(e)[:250]))
- @dp.callback_query(F.data=='referral')
- async def referral_center(c:CallbackQuery):
-  await c.answer()
-  try:
-   code=await customer_referral_code(cfg.database_path,c.from_user.id)
-   stats=await customer_referral_stats(cfg.database_path,c.from_user.id)
-   me=await bot.get_me()
-   link=f"https://t.me/{me.username}?start=friend_{code}"
-   reward=await get_setting(cfg.database_path,'referral_reward_amount','10000')
-   await c.message.answer(
-    f"🎁 <b>دعوت دوستان و دریافت اعتبار</b>\\n\\n"
-    f"لینک اختصاصی شما:\\n<code>{escape(link)}</code>\\n\\n"
-    f"دعوت‌شده‌ها: {stats['total']} نفر\\n"
-    f"خرید موفق از طریق لینک: {stats['rewarded']} نفر\\n"
-    f"اعتبار کیف پول: {stats['balance']:,} تومان\\n"
-    f"کل پاداش کسب‌شده: {stats['earned']:,} تومان\\n\\n"
-    f"با اولین خرید موفق دوستتان، {int(reward):,} تومان اعتبار به کیف پول شما اضافه می‌شود."
-   )
-  except Exception:
-   logging.exception("customer referral page failed")
-   await c.message.answer("نمایش بخش معرفی دوستان موقتاً ممکن نیست؛ دوباره تلاش کنید.")
- @dp.callback_query(F.data=='customerportal')
- async def customer_portal_link(c:CallbackQuery):
-  await c.answer()
-  from datetime import datetime, timedelta, timezone
-  import hashlib, secrets
-  base=os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
-  if not base.startswith(('https://','http://')):
-   return await c.message.answer('لینک پنل مشتری هنوز توسط مدیر تنظیم نشده است. لطفاً از پشتیبانی پیگیری کنید.')
-  raw=secrets.token_urlsafe(32)
-  digest=hashlib.sha256(raw.encode()).hexdigest()
-  expiry=(datetime.now(timezone.utc)+timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
-  await save_customer_portal_token(cfg.database_path,c.from_user.id,digest,expiry)
-  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\\n'+escape(base+'/portal/'+raw)+'\\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.',reply_markup=kb([[('🚫 لغو لینک پنل مشتری','portal:revoke')]]))
- @dp.callback_query(F.data=='portal:revoke')
- async def revoke_customer_portal(c:CallbackQuery):
-  await c.answer()
-  revoked=await revoke_customer_portal_tokens(cfg.database_path,c.from_user.id)
-  if revoked:
-   await c.message.answer('تمام لینک‌های قبلی پنل مشتری شما لغو شدند. برای ساخت لینک جدید، دوباره از گزینه «پنل مشتری من» استفاده کنید.')
-  else:
-   await c.message.answer('لینک فعالی برای لغو وجود ندارد.')
- @dp.callback_query(F.data=='account')
- async def account(c:CallbackQuery):
-  await c.answer(); rows=await user_accounts(cfg.database_path,c.from_user.id)
-  if not rows: return await c.message.answer('هنوز حسابی ندارید.')
-  for a in rows:
-   cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
-   usage='\\nمصرف: نامشخص'
-   try:
-    tr=await panel.get_client_traffic(a['panel_identity'])
-    up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
-    usage=f"\\nمصرف: {(up+down)/1024**3:.2f} GB"
-    if a['volume_gb']: usage+=f" از {a['volume_gb']} GB"
-   except Exception as e: logging.warning('traffic lookup failed for account %s: %s',a['id'],e)
-   buttons=[]
-   if a['status']=='active':
-    buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
-    buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-   await c.message.answer(f"{a['protocol'].upper()} | {a['username']}\\nحجم: {'نامحدود' if a['volume_gb']==0 else str(a['volume_gb'])+' GB'}{usage}\\nانقضا: {exp}\\nوضعیت: {a['status']}",
-     reply_markup=kb(buttons) if buttons else None)
- @dp.callback_query(F.data.startswith('getconfig:'))
- async def get_account_config(c:CallbackQuery):
-  await c.answer()
-  try: aid=int(c.data.split(':',1)[1])
-  except Exception: return await c.message.answer('شناسه حساب نامعتبر است.')
-  async with connect(cfg.database_path) as db:
-   a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
-  if not a: return await c.message.answer('حساب فعال پیدا نشد.')
-  try:
-   inbound_obj=await panel.get_inbound(a['inbound_id'])
-   conn,filename,content=await get_connection_details(
-    panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
-    a['panel_identity'],a['transport'])
-   if content is not None:
-    await bot.send_document(c.from_user.id,BufferedInputFile(content,filename=filename or f"{a['username']}-config.txt"),caption=f"{a['protocol'].upper()} | {a['username']}")
-   else:
-    await c.message.answer(escape(conn),disable_web_page_preview=True)
-  except Exception as e:
-   logging.exception('connection config retrieval failed for account %s',aid)
-   await c.message.answer('دریافت تنظیمات اتصال از پنل ناموفق بود: '+escape(str(e)[:250]))
+   o=await get_order(cfg.database_path,oid)
+   await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
 
- @dp.callback_query(F.data.startswith('getovpn:'))
- async def get_openvpn_profile(c:CallbackQuery):
-  await c.answer()
-  try: aid=int(c.data.split(':',1)[1])
-  except Exception: return await c.message.answer('شناسه حساب نامعتبر است.')
-  async with connect(cfg.database_path) as db:
-   a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND protocol='openvpn' AND status='active'",(aid,c.from_user.id))).fetchone()
-  if not a: return await c.message.answer('حساب OpenVPN فعال پیدا نشد.')
-  try:
-   profile=await panel.download_openvpn_profile(a['inbound_id'],a['transport'])
-   await bot.send_document(c.from_user.id,BufferedInputFile(profile,filename=f"{a['username']}-{a['transport']}.ovpn"),caption=f"OpenVPN {a['transport'].upper()}\nنام کاربری: <code>{escape(a['username'])}</code>\nرمز عبور: <code>{escape(box.dec(a['credential_enc']))}</code>")
-  except Exception as e:
-   logging.exception('OpenVPN profile resend failed for account %s',aid)
-   await c.message.answer('دریافت فایل از پنل ناموفق بود: '+escape(str(e)[:250]))
-
- @dp.callback_query(F.data.startswith('renew:'))
- async def renew_start(c:CallbackQuery):
-  await c.answer()
-  try: aid=int(c.data.split(':',1)[1])
-  except Exception: return await c.message.answer('شناسه حساب نامعتبر است.')
-  async with connect(cfg.database_path) as db:
-   a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
-  if not a: return await c.message.answer('حساب فعال پیدا نشد.')
-  ps=[p for p in await plans(cfg.database_path) if p['protocol']==a['protocol'] and (not p['inbound_id'] or int(p['inbound_id'])==int(a['inbound_id']))]
-  if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
-  buttons=[]
-  for p in ps:
-   vol='نامحدود' if p['volume_gb']==0 else f"{p['volume_gb']} GB"
-   buttons.append([(f"{vol} | {p['months']} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
-  await c.message.answer('پلن تمدید را انتخاب کنید:',reply_markup=kb(buttons))
-
- @dp.callback_query(F.data.startswith('renewplan:'))
- async def renew_plan(c:CallbackQuery,state):
-  await c.answer()
-  try:
-   _,aid,code=c.data.split(':',2); oid,plan=await add_renewal_order(cfg.database_path,c.from_user.id,int(aid),code)
-  except Exception as e: return await c.message.answer('ثبت سفارش تمدید ناموفق بود: '+escape(str(e)[:250]))
-  try:
-   stars=await send_stars_invoice(c.message.chat.id,c.from_user.id,oid)
-   await c.message.answer(f'سفارش تمدید #{oid} ثبت شد. مبلغ: <b>{plan["price"]:,} تومان</b>\\nفاکتور Telegram Stars: <b>{stars} ⭐</b>\\nپس از پرداخت، سفارش برای بررسی و تمدید ارسال می‌شود.')
-  except Exception as e:
-   logging.exception('Telegram Stars renewal invoice failed for order %s',oid)
-   await c.message.answer('سفارش تمدید ثبت شد اما فاکتور Stars ساخته نشد. دوباره تلاش کنید.',reply_markup=kb([[('🔄 تلاش دوباره',f'paystars:{oid}')]]))
-
- @dp.callback_query(F.data.startswith('paystars:'))
- async def retry_stars_invoice(c:CallbackQuery):
-  await c.answer()
-  try:
-   oid=int(c.data.split(':',1)[1])
-   stars=await send_stars_invoice(c.message.chat.id,c.from_user.id,oid)
-   await c.message.answer(f'فاکتور پرداخت سفارش #{oid} ارسال شد: <b>{stars} ⭐</b>')
-  except Exception as e:
-   await c.message.answer('ارسال فاکتور ناموفق بود: '+escape(str(e)[:200]))
-
- @dp.pre_checkout_query()
- async def validate_stars_checkout(query):
-  valid=await asyncio.to_thread(
-   validate_stars_precheckout,cfg.database_path,query.from_user.id,
-   query.invoice_payload,query.currency,query.total_amount
-  )
-  if valid:
-   await bot.answer_pre_checkout_query(query.id,ok=True)
-  else:
-   await bot.answer_pre_checkout_query(
-    query.id,ok=False,error_message='این فاکتور منقضی یا نامعتبر است. از ربات فاکتور جدید بگیرید.'
-   )
-
- @dp.message(F.successful_payment)
- async def successful_stars_payment(m:Message):
-  payment=m.successful_payment
-  try:
-   result=await asyncio.to_thread(
-    record_stars_payment,cfg.database_path,m.from_user.id,payment.invoice_payload,
-    payment.currency,payment.total_amount,payment.telegram_payment_charge_id,
-    payment.provider_payment_charge_id or ''
-   )
-   oid=int(payment.invoice_payload.split(':')[1])
-   if result=='duplicate':
-    return await m.answer('این پرداخت قبلاً ثبت شده است؛ نیازی به پرداخت دوباره نیست.')
-   order=await get_order(cfg.database_path,oid)
-   for aid in cfg.admin_ids:
-    try:
-     await bot.send_message(
-      aid,f'⭐ پرداخت Telegram Stars تأیید شد\\nسفارش: #{oid}\\nکاربر: {m.from_user.id}\\nمبلغ: {payment.total_amount} Stars\\nمعادل قیمت ثبت‌شده: {int(order["amount"]):,} تومان',
-      reply_markup=kb([[('✅ تأیید و ساخت/تمدید حساب',f'approve:{oid}')]])
-     )
-    except Exception:
-     logging.exception('Stars payment admin notification failed for order %s',oid)
-   await m.answer(f'پرداخت {payment.total_amount} ⭐ با موفقیت توسط تلگرام تأیید شد. سفارش #{oid} برای تحویل سرویس به مدیر ارسال شد.')
-  except Exception as e:
-   logging.exception('Telegram Stars payment processing failed')
-   await m.answer('پرداخت دریافت شد اما ثبت سفارش با خطا روبه‌رو شد. لطفاً از دستور /paysupport پیگیری کنید. شناسه پیگیری: '+escape(str(payment.telegram_payment_charge_id)[:80]))
-
- @dp.message(Command('paysupport'))
- async def payment_support(m:Message):
-  await m.answer('پشتیبانی پرداخت AMIN SALES\\nاگر درباره پرداخت Stars، ثبت تراکنش یا تحویل اشتراک مشکلی دارید، از منوی «☎️ پشتیبانی» پیام ارسال کنید و شماره سفارش یا شناسه تراکنش را بنویسید. لطفاً اطلاعات کارت یا رمز بانکی ارسال نکنید.')
-
- @dp.callback_query(F.data.startswith('remindorder:'))
- async def resume_payment_receipt(c:CallbackQuery,state):
-  await c.answer()
+ @dp.callback_query(F.data.startswith('refundstars:'))
+ async def confirm_stars_refund(c:CallbackQuery):
+  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
   try: oid=int(c.data.split(':',1)[1])
-  except Exception: return await c.message.answer('شناسه سفارش نامعتبر است.')
-  order=await get_order(cfg.database_path,oid)
-  if not order or int(order['telegram_id'])!=int(c.from_user.id):
-   return await c.message.answer('این سفارش متعلق به شما نیست.')
-  if order['status']!='awaiting_receipt':
-   return await c.message.answer('این سفارش دیگر در انتظار رسید نیست؛ وضعیت فعلی: '+escape(str(order['status'])))
-  await state.update_data(order_id=oid)
-  await state.set_state(Flow.receipt)
+  except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
+  details=await asyncio.to_thread(stars_refund_details,cfg.database_path,oid)
+  if not details: return await c.answer('فقط سفارش پرداخت‌شده‌ای که هنوز تحویل نشده قابل استرداد خودکار است.',show_alert=True)
+  await c.answer()
   await c.message.answer(
-   f'ارسال رسید برای سفارش #{oid} فعال شد. مبلغ: {int(order["amount"]):,} تومان. تصویر رسید را همین‌جا ارسال کنید.'
+   f"⚠️ استرداد قطعی Telegram Stars برای سفارش #{oid}\\nکاربر: {details['telegram_id']}\\nبا تأیید، Stars به حساب خریدار برگردانده و سفارش لغو می‌شود.",
+   reply_markup=kb([[('تأیید استرداد',f'refundstarsconfirm:{oid}'),('انصراف','admin:orders')]])
   )
 
- @dp.callback_query(F.data.startswith('supportrate:'))
- async def support_satisfaction_rate(c:CallbackQuery):
-  try:
-   _,ticket_text,score_text=c.data.split(':',2)
-   ticket_id=int(ticket_text); score=int(score_text)
-  except Exception:
-   return await c.answer('امتیاز نامعتبر است.',show_alert=True)
-  ok=await record_support_satisfaction(cfg.database_path,ticket_id,c.from_user.id,score)
-  if not ok:
-   return await c.answer('این نظرسنجی معتبر نیست یا قبلاً ثبت شده است.',show_alert=True)
-  await c.answer('امتیاز شما ثبت شد؛ سپاسگزاریم.')
-  try: await c.message.edit_text(f'ممنون از ارزیابی شما برای تیکت #{ticket_id} 🌷')
-  except Exception: pass
-
- @dp.callback_query(F.data=='myorders')
- async def myorders(c:CallbackQuery):
-  await c.answer(); rows=await recent_orders(cfg.database_path,c.from_user.id)
-  await c.message.answer('\n'.join(f"#{x['id']} | {x['amount']:,} تومان | {x['status']}" for x in rows) or 'سفارشی ثبت نشده است.')
- @dp.callback_query(F.data=='support')
- async def support(c:CallbackQuery,state): await c.answer(); await state.set_state(Flow.support); await c.message.answer('پیام خود را ارسال کنید؛ برای خروج /cancel')
- @dp.message(Flow.support)
- async def support_msg(m:Message,state):
-  if m.text=='/cancel': await state.clear(); return await m.answer('لغو شد.')
-  ticket_id=await save_support(cfg.database_path,m.from_user.id,m.text or '[non-text message]'); await state.clear()
-  for aid in cfg.admin_ids:
-   try: await bot.send_message(aid,f'تیکت پشتیبانی #{ticket_id} از کاربر {m.from_user.id}:\n{escape(m.text or "پیام غیرمتنی")}',reply_markup=kb([[('پاسخ به تیکت',f'supportticket:{ticket_id}')]]))
-   except Exception: pass
-  await m.answer('پیام شما برای پشتیبانی ارسال شد.')
- @dp.callback_query(F.data.startswith('supportticket:'))
- async def support_ticket_reply_start(c:CallbackQuery,state):
+ @dp.callback_query(F.data.startswith('refundstarsconfirm:'))
+ async def execute_stars_refund(c:CallbackQuery):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
-  try: ticket_id=int(c.data.split(':',1)[1])
-  except Exception: return await c.answer('شناسه تیکت نامعتبر است.',show_alert=True)
-  ticket=await get_support_ticket(cfg.database_path,ticket_id)
-  if not ticket: return await c.answer('تیکت پیدا نشد.',show_alert=True)
-  await state.update_data(support_target=int(ticket['telegram_id']),support_ticket_id=ticket_id)
-  await state.set_state(Flow.support_reply)
-  await c.answer()
-  await c.message.answer(f'پاسخ تیکت #{ticket_id} برای کاربر {ticket["telegram_id"]} را ارسال کنید. /cancel برای لغو')
-
- @dp.callback_query(F.data.startswith('supportreply:'))
- async def support_reply_start(c:CallbackQuery,state):
-  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
-  try: target=int(c.data.split(':',1)[1])
-  except Exception: return await c.answer('شناسه کاربر نامعتبر است.',show_alert=True)
-  await state.update_data(support_target=target,support_ticket_id=None)
-  await state.set_state(Flow.support_reply)
-  await c.answer()
-  await c.message.answer(f'پاسخ برای کاربر {target} را ارسال کنید. /cancel برای لغو')
-
- @dp.message(Flow.support_reply)
- async def support_reply_send(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
-  if (m.text or '').strip()=='/cancel': await state.clear(); return await m.answer('پاسخ لغو شد.')
-  data=await state.get_data(); target=data.get('support_target'); ticket_id=data.get('support_ticket_id')
-  if not target: await state.clear(); return await m.answer('کاربر مقصد مشخص نیست.')
+  try: oid=int(c.data.split(':',1)[1])
+  except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
+  details=await asyncio.to_thread(stars_refund_details,cfg.database_path,oid)
+  if not details: return await c.answer('سفارش قابل استرداد نیست یا قبلاً تغییر کرده است.',show_alert=True)
   try:
-   reply_text=m.text or '[پیام غیرمتنی]'
-   await bot.send_message(int(target),'پاسخ پشتیبانی:\\n'+escape(reply_text))
-   if ticket_id:
-    await save_support_reply(cfg.database_path,int(ticket_id),'admin',m.from_user.id,reply_text)
-   await m.answer('پاسخ برای کاربر ارسال شد.')
-  except Exception as e: await m.answer('ارسال پاسخ ناموفق بود: '+escape(str(e)[:200]))
-  await state.clear()
+   await bot.refund_star_payment(user_id=int(details['telegram_id']),telegram_payment_charge_id=str(details['telegram_charge_id']))
+   await asyncio.to_thread(mark_stars_refunded,cfg.database_path,oid,details['telegram_charge_id'],str(c.from_user.id))
+   await c.answer('استرداد Stars موفق شد.')
+   await c.message.answer(f'استرداد پرداخت Stars سفارش #{oid} انجام شد و سفارش لغو شد.')
+   await bot.send_message(int(details['telegram_id']),f'مبلغ Stars سفارش #{oid} به حساب تلگرام شما مسترد شد.')
+  except Exception as e:
+   logging.exception('Telegram Stars refund failed for order %s',oid)
+   await c.answer('استرداد انجام نشد: '+str(e)[:150],show_alert=True)
 
- # Graphical admin panel
- def admin_home_kb():
-  return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements'),('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -874,12 +615,17 @@ async def main():
    rows=await orders_review(cfg.database_path)
    if not rows: return await c.message.answer('سفارش در انتظار بررسی وجود ندارد.')
    for o in rows:
-    text=f"سفارش #{o['id']}\nکاربر: {o['telegram_id']}\nنام: {o['username']}\nمبلغ: {o['amount']:,} تومان"
+    text=f"سفارش #{o['id']}\\nکاربر: {o['telegram_id']}\\nنام: {o['username']}\\nمبلغ: {o['amount']:,} تومان"
+    async with connect(cfg.database_path) as db:
+     star=await (await db.execute("SELECT status FROM telegram_star_payments WHERE order_id=?",(int(o['id']),))).fetchone()
     if o['status']=='provisioning_unknown':
-     text += "\n⚠️ وضعیت ساخت در پنل نامشخص است؛ برای جلوگیری از حساب تکراری، تأیید مجدد غیرفعال است. ابتدا پنل را بررسی کنید."
+     text += "\\n⚠️ وضعیت ساخت در پنل نامشخص است؛ ابتدا وجود حساب را در پنل بررسی کنید."
      markup=None
+    elif star and star['status']=='paid':
+     text += "\\n⭐ پرداخت Telegram Stars تأیید شده است."
+     markup=kb([[('✅ تأیید و تحویل سرویس','approve:'+str(o['id']))],[('↩️ استرداد Stars (قبل از تحویل)','refundstars:'+str(o['id']))]])
     else:
-     markup=kb([[('✅ تأیید','approve:'+str(o['id'])),('❌ رد','reject:'+str(o['id']))]])
+     markup=kb([[('✅ تأیید','approve:'+str(o['id'])),('❌ رد رسید','reject:'+str(o['id']))]])
     await c.message.answer(text,reply_markup=markup)
     if o['receipt_file_id']:
      try: await bot.send_photo(c.from_user.id,o['receipt_file_id'])
