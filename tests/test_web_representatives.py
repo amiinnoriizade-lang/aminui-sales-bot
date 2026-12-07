@@ -73,6 +73,80 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         except FileNotFoundError:
             pass
 
+    def _login_as_admin(self):
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["ok"] = True
+            sess["_csrf"] = "test-csrf"
+
+    def test_admin_settings_show_live_inbounds_as_multi_select(self):
+        from unittest.mock import patch
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                "UPDATE representatives SET allowed_inbounds_json='[4]' WHERE id=?",
+                (self.rep_a,),
+            )
+            conn.commit()
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[
+            {"id": 4, "protocol": "vless", "port": 443, "remark": "Main"},
+            {"id": 9, "protocol": "trojan", "port": 8443, "remark": "Backup"},
+        ]):
+            response = self.client.get(f"/representatives/{self.rep_a}/settings")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'name="inbounds" value="4" checked', response.data)
+        self.assertIn(b'name="inbounds" value="9"', response.data)
+        self.assertIn("Inboundهای مجاز".encode(), response.data)
+
+    def test_admin_can_save_only_selected_live_inbounds(self):
+        from unittest.mock import patch
+        self._login_as_admin()
+        form = {
+            "_csrf": "test-csrf",
+            "protocols": "",
+            "inbounds": ["4", "9"],
+            "markup_percent": "0",
+            "discount_percent": "0",
+        }
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[
+            {"id": 4, "protocol": "vless", "port": 443},
+            {"id": 9, "protocol": "trojan", "port": 8443},
+        ]):
+            response = self.client.post(
+                f"/representatives/{self.rep_a}/settings", data=form
+            )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            saved = conn.execute(
+                "SELECT allowed_inbounds_json FROM representatives WHERE id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(__import__("json").loads(saved), [4, 9])
+
+    def test_admin_cannot_save_unknown_inbound_id(self):
+        from unittest.mock import patch
+        self._login_as_admin()
+        form = {
+            "_csrf": "test-csrf",
+            "protocols": "",
+            "inbounds": ["999"],
+            "markup_percent": "0",
+            "discount_percent": "0",
+        }
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[
+            {"id": 4, "protocol": "vless", "port": 443},
+        ]):
+            response = self.client.post(
+                f"/representatives/{self.rep_a}/settings", data=form
+            )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            saved = conn.execute(
+                "SELECT allowed_inbounds_json FROM representatives WHERE id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(__import__("json").loads(saved), [])
+
     def test_rep_views_are_tenant_scoped(self):
         for path, visible, hidden in (
             ("/rep/orders", b"alice-vpn", b"bob-vpn"),
