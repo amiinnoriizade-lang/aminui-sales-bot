@@ -327,6 +327,9 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"buyer1", response.data)
         self.assertIn(b"buyer2", response.data)
+        self.assertNotIn(b"12345", response.data)
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store, private")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
         self.assertEqual(self.client.get("/portal/invalid-token").status_code, 404)
 
 
