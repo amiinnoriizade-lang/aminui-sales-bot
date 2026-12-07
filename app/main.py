@@ -385,6 +385,20 @@ async def main():
    f'ارسال رسید برای سفارش #{oid} فعال شد. مبلغ: {int(order["amount"]):,} تومان. تصویر رسید را همین‌جا ارسال کنید.'
   )
 
+ @dp.callback_query(F.data.startswith('supportrate:'))
+ async def support_satisfaction_rate(c:CallbackQuery):
+  try:
+   _,ticket_text,score_text=c.data.split(':',2)
+   ticket_id=int(ticket_text); score=int(score_text)
+  except Exception:
+   return await c.answer('امتیاز نامعتبر است.',show_alert=True)
+  ok=await record_support_satisfaction(cfg.database_path,ticket_id,c.from_user.id,score)
+  if not ok:
+   return await c.answer('این نظرسنجی معتبر نیست یا قبلاً ثبت شده است.',show_alert=True)
+  await c.answer('امتیاز شما ثبت شد؛ سپاسگزاریم.')
+  try: await c.message.edit_text(f'ممنون از ارزیابی شما برای تیکت #{ticket_id} 🌷')
+  except Exception: pass
+
  @dp.callback_query(F.data=='myorders')
  async def myorders(c:CallbackQuery):
   await c.answer(); rows=await recent_orders(cfg.database_path,c.from_user.id)
@@ -394,17 +408,29 @@ async def main():
  @dp.message(Flow.support)
  async def support_msg(m:Message,state):
   if m.text=='/cancel': await state.clear(); return await m.answer('لغو شد.')
-  await save_support(cfg.database_path,m.from_user.id,m.text or '[non-text message]'); await state.clear()
+  ticket_id=await save_support(cfg.database_path,m.from_user.id,m.text or '[non-text message]'); await state.clear()
   for aid in cfg.admin_ids:
-   try: await bot.send_message(aid,f'پشتیبانی از {m.from_user.id}:\n{escape(m.text or "پیام غیرمتنی")}',reply_markup=kb([[('پاسخ به کاربر',f'supportreply:{m.from_user.id}')]]))
+   try: await bot.send_message(aid,f'تیکت پشتیبانی #{ticket_id} از کاربر {m.from_user.id}:\n{escape(m.text or "پیام غیرمتنی")}',reply_markup=kb([[('پاسخ به تیکت',f'supportticket:{ticket_id}')]]))
    except Exception: pass
   await m.answer('پیام شما برای پشتیبانی ارسال شد.')
+ @dp.callback_query(F.data.startswith('supportticket:'))
+ async def support_ticket_reply_start(c:CallbackQuery,state):
+  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
+  try: ticket_id=int(c.data.split(':',1)[1])
+  except Exception: return await c.answer('شناسه تیکت نامعتبر است.',show_alert=True)
+  ticket=await get_support_ticket(cfg.database_path,ticket_id)
+  if not ticket: return await c.answer('تیکت پیدا نشد.',show_alert=True)
+  await state.update_data(support_target=int(ticket['telegram_id']),support_ticket_id=ticket_id)
+  await state.set_state(Flow.support_reply)
+  await c.answer()
+  await c.message.answer(f'پاسخ تیکت #{ticket_id} برای کاربر {ticket["telegram_id"]} را ارسال کنید. /cancel برای لغو')
+
  @dp.callback_query(F.data.startswith('supportreply:'))
  async def support_reply_start(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
   try: target=int(c.data.split(':',1)[1])
   except Exception: return await c.answer('شناسه کاربر نامعتبر است.',show_alert=True)
-  await state.update_data(support_target=target)
+  await state.update_data(support_target=target,support_ticket_id=None)
   await state.set_state(Flow.support_reply)
   await c.answer()
   await c.message.answer(f'پاسخ برای کاربر {target} را ارسال کنید. /cancel برای لغو')
@@ -413,10 +439,13 @@ async def main():
  async def support_reply_send(m:Message,state):
   if not admin(m.from_user.id): await state.clear(); return
   if (m.text or '').strip()=='/cancel': await state.clear(); return await m.answer('پاسخ لغو شد.')
-  data=await state.get_data(); target=data.get('support_target')
+  data=await state.get_data(); target=data.get('support_target'); ticket_id=data.get('support_ticket_id')
   if not target: await state.clear(); return await m.answer('کاربر مقصد مشخص نیست.')
   try:
-   await bot.send_message(int(target),'پاسخ پشتیبانی:\\n'+escape(m.text or '[پیام غیرمتنی]'))
+   reply_text=m.text or '[پیام غیرمتنی]'
+   await bot.send_message(int(target),'پاسخ پشتیبانی:\\n'+escape(reply_text))
+   if ticket_id:
+    await save_support_reply(cfg.database_path,int(ticket_id),'admin',m.from_user.id,reply_text)
    await m.answer('پاسخ برای کاربر ارسال شد.')
   except Exception as e: await m.answer('ارسال پاسخ ناموفق بود: '+escape(str(e)[:200]))
   await state.clear()
