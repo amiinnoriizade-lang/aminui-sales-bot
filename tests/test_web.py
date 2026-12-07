@@ -53,6 +53,8 @@ class TestWebAdmin(unittest.TestCase):
             "_csrf": self.csrf, "username": "test", "password": "test-only-password"
         })
         self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as current_session:
+            self.csrf = current_session["_csrf"]
 
     def tearDown(self):
         try:
