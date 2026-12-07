@@ -110,6 +110,18 @@ def payment_gateway_save(provider):
         flash(str(exc)[:250])
     return redirect("/payments")
 
+
+@bp.post("/payments/crypto")
+@auth
+def payment_crypto_save():
+    check()
+    with closing(db()) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        c.execute("INSERT INTO settings(key,value) VALUES('gateway_crypto_enabled','0') ON CONFLICT(key) DO UPDATE SET value='0'")
+        c.commit()
+    flash("پرداخت رمزارزی تا زمان پیاده‌سازی تأیید on-chain غیرفعال می‌ماند.")
+    return redirect("/payments")
+
 @bp.post("/payments/order/link")
 @auth
 def payment_link_create():
