@@ -316,10 +316,60 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 @media(prefers-reduced-motion:reduce){.host-orb,.host-live i,.host-scan{animation:none!important}.host-card,.host-meter span{transition:none!important}}
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
+def _brand_settings():
+ defaults={
+  "brand_name":"AMIN SALES","brand_tagline":"مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل",
+  "brand_logo_url":"","brand_primary_color":"#00d9ff","brand_accent_color":"#8b5cf6",
+  "brand_footer":"","brand_support_contact":"","brand_receipt_footer":""
+ }
+ try:
+  with closing(db()) as conn:
+   rows=conn.execute("SELECT key,value FROM settings WHERE key LIKE 'brand_%'").fetchall()
+  defaults.update({str(row["key"]):str(row["value"]) for row in rows})
+ except Exception:
+  pass
+ import re
+ for key in ("brand_primary_color","brand_accent_color"):
+  if not re.fullmatch(r"#[0-9a-fA-F]{6}",defaults.get(key,"")):
+   defaults[key]="#00d9ff" if key.endswith("primary_color") else "#8b5cf6"
+ return defaults
+
+
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a><a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ brand=_brand_settings()
+ brand_name=escape(brand["brand_name"][:50])
+ tagline=escape(brand["brand_tagline"][:120])
+ logo_url=brand["brand_logo_url"]
+ logo_html=(f'<img class="brand-logo" src="{escape(logo_url,quote=True)}" alt="logo">' if logo_url else '')
+ primary=brand["brand_primary_color"]
+ accent=brand["brand_accent_color"]
+ brand_css=(f':root{{--amin-brand-primary:{primary};--amin-brand-accent:{accent};}}'
+  f'.btn{{background:linear-gradient(120deg,{primary},{accent})!important}}'
+  f'.side .logo b,.brand-name{{color:{primary}}}.pill{{border-color:{accent}}}'
+  '.brand-logo{width:34px;height:34px;object-fit:contain;vertical-align:middle;border-radius:8px;margin-inline-end:8px}'
+  '.brand-header{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-weight:800}'
+  '.brand-header img{width:44px;height:44px;object-fit:contain}')
+ menu=(f'<aside class="side"><div class="logo">{logo_html}<span class="brand-name">{brand_name}</span></div><nav>'
+  '<a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a>'
+  '<a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a>'
+  '<a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a>'
+  '<a href="/branding">🎨 شخصی‌سازی برند</a><a href="/accounts">⌁ اشتراک‌ها</a>'
+  '<a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a>'
+  '<a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a>'
+  '<a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a>'
+  '<a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a>'
+  '<a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a>'
+  '<a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a>'
+  '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>') if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
- return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
+ brand_header='' if menu else f'<div class="brand-header">{logo_html}<span class="brand-name">{brand_name}</span></div>'
+ footer=('<footer class="muted" style="margin-top:32px;text-align:center">'+escape(brand["brand_footer"][:200])+'</footer>') if brand["brand_footer"] else ''
+ return render_template_string(
+  '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+  '<title>'+escape(str(title))+'</title><style>'+STYLE+brand_css+'</style><body>'
+  +('<div class="layout">'+menu+'<main>' if menu else '<main>')
+  +brand_header+'<h1>'+escape(str(title))+'</h1><p class="muted">'+tagline+'</p>'
+  +flashes+body+footer+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 def _login_fingerprint(username):
  import hashlib
  return hashlib.sha256(str(username or "").strip().casefold().encode("utf-8")).hexdigest()
