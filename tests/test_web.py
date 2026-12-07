@@ -248,6 +248,33 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b'name="volume_gb"', response.data)
         self.assertIn(b'name="months"', response.data)
 
+    def test_dashboard_contains_live_host_monitor(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        for marker in (b"host-monitor", b"host-ip", b"cpu-value",
+                       b"ram-value", b"disk-value", b"/api/host-stats"):
+            self.assertIn(marker, response.data)
+
+    @patch("app.host_monitor.get_host_metrics", return_value={
+        "hostname": "test-host", "public_ip": "203.0.113.10",
+        "cpu_percent": 12.5, "cpu_cores": 4, "load_average": [0.1, 0.2, 0.3],
+        "ram": {"total": 1024, "used": 512, "available": 512, "percent": 50.0},
+        "disk": {"total": 2048, "used": 1024, "free": 1024, "percent": 50.0},
+        "uptime_seconds": 3600, "platform": "x86_64", "updated_at": 1765000000
+    })
+    def test_host_metrics_api_requires_login_and_returns_live_data(self, metrics):
+        self.client.get("/logout")
+        response = self.client.get("/api/host-stats")
+        self.assertEqual(response.status_code, 302)
+        self.client.post("/login", data={
+            "_csrf": self.csrf, "username": "test", "password": "test-only-password"
+        })
+        response = self.client.get("/api/host-stats")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["public_ip"], "203.0.113.10")
+        self.assertEqual(response.json["cpu_percent"], 12.5)
+        metrics.assert_called_once()
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
