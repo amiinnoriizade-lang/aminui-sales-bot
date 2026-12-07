@@ -1,0 +1,293 @@
+"""Additional real web-admin pages for AMIN SALES.
+
+These routes reuse the existing Flask app, SQLite database, session auth,
+CSRF token and visual theme. They intentionally do not introduce a new theme.
+"""
+import asyncio
+import os
+import shutil
+import sqlite3
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from contextlib import closing
+from html import escape
+from io import BytesIO
+
+from flask import Blueprint, request, redirect, flash, abort, send_file
+
+from .web import app, auth, check, token, db, dbpath, page
+
+bp = Blueprint("web_extra", __name__)
+
+def _ensure_tables(c):
+    c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+    c.execute("""CREATE TABLE IF NOT EXISTS web_audit(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )""")
+    cols={r[1] for r in c.execute("PRAGMA table_info(support_messages)").fetchall()}
+    if "admin_reply" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN admin_reply TEXT")
+    if "replied_at" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN replied_at TEXT")
+
+def _audit(action, detail=""):
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("INSERT INTO web_audit(action,detail) VALUES(?,?)",
+                  (action[:80], detail[:500]))
+        c.commit()
+
+def _setting(c, key, default=""):
+    row=c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+def _field(label, name, value="", kind="text", required=False, wide=False):
+    req=" required" if required else ""
+    span=' class="wide"' if wide else ""
+    return (f'<div{span}><label>{escape(label)}</label>'
+            f'<input class="field" type="{kind}" name="{name}" value="{escape(str(value), quote=True)}"{req}></div>')
+
+@bp.get("/welcome")
+@auth
+def welcome_settings():
+    default=("سلام به فروشگاه ما خوش آمدید 🌹\\n\\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\\n\\n"
+             "حداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        value=_setting(c,"welcome_message",default)
+    body=('<section class="glass panel"><h3>پیام خوش‌آمدگویی ربات</h3>'
+          '<form method="post" action="/welcome"><input type="hidden" name="_csrf" value="'+token()+'">'
+          '<div><label>متن پیام</label><textarea class="field" name="message" rows="9" '
+          'style="width:100%;max-width:none;resize:vertical" maxlength="3500" required>'
+          +escape(value)+'</textarea></div><p class="muted">متن در همان تنظیم مشترک ربات ذخیره می‌شود. '
+          'می‌توانی از ایموجی، چند خط متن و لینک استفاده کنی.</p>'
+          '<button class="btn">ذخیره پیام خوش‌آمد</button></form></section>')
+    return page("مدیریت پیام خوش‌آمد",body)
+
+@bp.post("/welcome")
+@auth
+def welcome_save():
+    check()
+    value=request.form.get("message","").strip()
+    if not value or len(value)>3500:
+        flash("متن پیام باید بین ۱ تا ۳۵۰۰ نویسه باشد.")
+        return redirect("/welcome")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("INSERT INTO settings(key,value) VALUES('welcome_message',?) "
+                  "ON CONFLICT(key) DO UPDATE SET value=excluded.value",(value,))
+        c.commit()
+    _audit("welcome.update","welcome message updated")
+    flash("پیام خوش‌آمد ذخیره شد؛ ربات از همین مقدار مشترک استفاده می‌کند.")
+    return redirect("/welcome")
+
+@bp.get("/payments")
+@auth
+def payment_settings():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        values={k:_setting(c,k,d) for k,d in {
+            "card_number":"","cardholder_name":"","payment_instructions":"رسید کارت‌به‌کارت را ارسال کنید.",
+            "gateway_zarinpal_enabled":"0","gateway_zarinpal_merchant":"",
+            "gateway_zibal_enabled":"0","gateway_zibal_merchant":"",
+            "gateway_crypto_enabled":"0","gateway_crypto_provider":"",
+            "gateway_crypto_network":"TRC20","gateway_crypto_address":""
+        }.items()}
+    cards=[
+      ("کارت‌به‌کارت","card_number","cardholder_name","payment_instructions"),
+    ]
+    body='<section class="grid">'
+    body+=('<article class="glass panel"><h3>کارت‌به‌کارت</h3><form method="post" action="/payments/manual">'
+           '<input type="hidden" name="_csrf" value="'+token()+'">'
+           +_field("شماره کارت","card_number",values["card_number"])
+           +_field("نام صاحب کارت","cardholder_name",values["cardholder_name"])
+           +'<div><label>راهنمای پرداخت</label><textarea class="field" name="payment_instructions" rows="4" style="width:100%;max-width:none">'
+           +escape(values["payment_instructions"])+'</textarea></div><button class="btn">ذخیره تنظیمات</button></form></article>')
+    for slug,title,merchant in [("zarinpal","زرین‌پال","gateway_zarinpal_merchant"),("zibal","زیبال","gateway_zibal_merchant")]:
+        enabled=values[f"gateway_{slug}_enabled"]=="1"
+        body+=(f'<article class="glass panel"><h3>{title}</h3><form method="post" action="/payments/gateway/{slug}">'
+          f'<input type="hidden" name="_csrf" value="{token()}"><label><input type="checkbox" name="enabled" value="1" {"checked" if enabled else ""}> فعال‌سازی</label>'
+          +_field("Merchant ID", "merchant_id",values[merchant])
+          +'<p class="muted">برای فعال‌کردن پرداخت خودکار، اتصال و تأیید تراکنش سمت سرور باید تکمیل و با اطلاعات پذیرنده آزمایش شود.</p>'
+          '<button class="btn">ذخیره تنظیمات</button></form></article>')
+    body+=('<article class="glass panel"><h3>پرداخت رمزارزی</h3><form method="post" action="/payments/crypto">'
+      '<input type="hidden" name="_csrf" value="'+token()+'">'
+      f'<label><input type="checkbox" name="enabled" value="1" {"checked" if values["gateway_crypto_enabled"]=="1" else ""}> فعال‌سازی نمایش روش رمزارزی</label>'
+      +_field("ارائه‌دهنده درگاه","provider",values["gateway_crypto_provider"])
+      +_field("شبکه","network",values["gateway_crypto_network"])
+      +_field("آدرس دریافت","address",values["gateway_crypto_address"])
+      +'<p class="muted">این تنظیمات فعلاً فقط ذخیره می‌شوند؛ پرداخت خودکار تا زمان اتصال تأیید تراکنش شبکه فعال نمی‌شود.</p>'
+      '<button class="btn">ذخیره تنظیمات</button></form></article></section>')
+    return page("روش‌های پرداخت",body)
+
+@bp.post("/payments/manual")
+@auth
+def payment_manual_save():
+    check()
+    vals={k:request.form.get(k,"").strip() for k in ("card_number","cardholder_name","payment_instructions")}
+    if len(vals["card_number"])>64 or len(vals["cardholder_name"])>120 or len(vals["payment_instructions"])>2000:
+        flash("یکی از مقادیر بیش از حد مجاز طولانی است."); return redirect("/payments")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        for k,v in vals.items():
+            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v))
+        c.commit()
+    _audit("payments.manual.update","manual transfer settings updated")
+    flash("تنظیمات کارت‌به‌کارت ذخیره شد.")
+    return redirect("/payments")
+
+@bp.post("/payments/gateway/<slug>")
+@auth
+def payment_gateway_save(slug):
+    check()
+    if slug not in ("zarinpal","zibal"): abort(404)
+    merchant=request.form.get("merchant_id","").strip()
+    if len(merchant)>256: flash("شناسه پذیرنده نامعتبر است."); return redirect("/payments")
+    enabled="1" if request.form.get("enabled")=="1" and merchant else "0"
+    with closing(db()) as c:
+        _ensure_tables(c)
+        for k,v in ((f"gateway_{slug}_merchant",merchant),(f"gateway_{slug}_enabled",enabled)):
+            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v))
+        c.commit()
+    _audit("payments.gateway.update",f"{slug} settings saved; enabled={enabled}")
+    flash("تنظیمات ذخیره شد. اتصال خودکار درگاه هنوز فعال نشده است؛ تا تکمیل و آزمون verify، فروش از این روش انجام نمی‌شود.")
+    return redirect("/payments")
+
+@bp.post("/payments/crypto")
+@auth
+def payment_crypto_save():
+    check()
+    vals={"gateway_crypto_provider":request.form.get("provider","").strip()[:100],
+          "gateway_crypto_network":request.form.get("network","").strip()[:50],
+          "gateway_crypto_address":request.form.get("address","").strip()[:256],
+          "gateway_crypto_enabled":"1" if request.form.get("enabled")=="1" else "0"}
+    with closing(db()) as c:
+        _ensure_tables(c)
+        for k,v in vals.items():
+            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v))
+        c.commit()
+    _audit("payments.crypto.update","crypto payment settings saved")
+    flash("تنظیمات رمزارز ذخیره شد؛ تأیید خودکار تراکنش هنوز پیاده‌سازی نشده است.")
+    return redirect("/payments")
+
+@bp.get("/reports")
+@auth
+def reports():
+    with closing(db()) as c:
+        total=c.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+        paid=c.execute("SELECT COUNT(*) FROM orders WHERE status='paid'").fetchone()[0]
+        pending=c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('review','awaiting_receipt','processing')").fetchone()[0]
+        revenue=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid'").fetchone()[0]
+        today=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid' AND date(updated_at)=date('now','localtime')").fetchone()[0]
+        month=c.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='paid' AND strftime('%Y-%m',updated_at)=strftime('%Y-%m','now','localtime')").fetchone()[0]
+        rows=c.execute("SELECT date(updated_at) day,COUNT(*) orders,SUM(amount) revenue FROM orders WHERE status='paid' GROUP BY date(updated_at) ORDER BY day DESC LIMIT 30").fetchall()
+    stats=[("کل سفارش‌ها",total),("سفارش‌های پرداخت‌شده",paid),("در انتظار",pending),("کل درآمد",f"{revenue:,} تومان"),("درآمد امروز",f"{today:,} تومان"),("درآمد این ماه",f"{month:,} تومان")]
+    body='<section class="grid">'+''.join(f'<div class="glass stat"><small>{escape(str(k))}</small><strong>{escape(str(v))}</strong></div>' for k,v in stats)+'</section>'
+    body+='<section class="glass panel"><h3>گزارش روزانه فروش</h3><table><tr><th>روز</th><th>تعداد سفارش موفق</th><th>درآمد</th></tr>'
+    body+=''.join(f'<tr><td>{escape(str(r["day"]))}</td><td>{r["orders"]}</td><td>{r["revenue"]:,} تومان</td></tr>' for r in rows) or '<tr><td colspan="3">داده‌ای موجود نیست.</td></tr>'
+    return page("گزارش فروش",body+'</table></section>')
+
+@bp.get("/support")
+@auth
+def support_inbox():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT * FROM support_messages ORDER BY id DESC LIMIT 200").fetchall()
+    body='<section class="glass panel"><h3>پیام‌های پشتیبانی</h3>'
+    if not rows: body+='<div class="empty">پیام پشتیبانی ثبت نشده است.</div>'
+    for r in rows:
+        body+=('<article class="glass panel"><p><b>کاربر:</b> '+str(r["telegram_id"])+' · '+escape(str(r["created_at"]))+'</p>'
+               '<p>'+escape(str(r["message"]))+'</p>')
+        if r["admin_reply"]:
+            body+='<p class="pill">پاسخ داده شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+        else:
+            body+=(f'<form method="post" action="/support/{int(r["id"])}/reply"><input type="hidden" name="_csrf" value="{token()}">'
+                   '<textarea class="field" name="reply" rows="3" maxlength="3000" required style="width:100%;max-width:none" placeholder="پاسخ به مشتری"></textarea>'
+                   '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
+        body+='</article>'
+    return page("مرکز پشتیبانی",body+'</section>')
+
+@bp.post("/support/<int:message_id>/reply")
+@auth
+def support_reply(message_id):
+    check()
+    reply=request.form.get("reply","").strip()
+    if not reply or len(reply)>3000:
+        flash("متن پاسخ نامعتبر است."); return redirect("/support")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        row=c.execute("SELECT telegram_id FROM support_messages WHERE id=?",(message_id,)).fetchone()
+    if not row: abort(404)
+    try:
+        from .config import load_config
+        from aiogram import Bot
+        async def send():
+            cfg=load_config(); bot=Bot(cfg.bot_token)
+            try: await bot.send_message(int(row["telegram_id"]), "پاسخ پشتیبانی:\\n"+reply)
+            finally: await bot.session.close()
+        asyncio.run(send())
+    except Exception:
+        app.logger.exception("support reply delivery failed for message %s",message_id)
+        flash("ارسال پاسخ در تلگرام ناموفق بود؛ پاسخ ذخیره نشد.")
+        return redirect("/support")
+    with closing(db()) as c:
+        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP WHERE id=?",(reply,message_id))
+        c.commit()
+    _audit("support.reply",f"support message {message_id} replied")
+    flash("پاسخ برای مشتری در تلگرام ارسال شد.")
+    return redirect("/support")
+
+@bp.get("/backup")
+@auth
+def database_backup():
+    path=dbpath()
+    if not path.exists(): abort(404)
+    import tempfile
+    fd,tmp=tempfile.mkstemp(prefix="amin-sales-backup-",suffix=".sqlite3")
+    os.close(fd)
+    try:
+        with closing(sqlite3.connect(path)) as src, closing(sqlite3.connect(tmp)) as dst:
+            src.backup(dst)
+        data=Path(tmp).read_bytes()
+    finally:
+        try: os.unlink(tmp)
+        except OSError: pass
+    _audit("database.backup","database backup downloaded")
+    return send_file(BytesIO(data),mimetype="application/vnd.sqlite3",
+                     as_attachment=True,download_name="amin-sales-backup.sqlite3")
+
+@bp.get("/activity")
+@auth
+def activity_log():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT * FROM web_audit ORDER BY id DESC LIMIT 200").fetchall()
+        c.commit()
+    body='<section class="glass panel"><h3>آخرین عملیات مدیریتی</h3><table><tr><th>#</th><th>عملیات</th><th>جزئیات</th><th>زمان</th></tr>'
+    body+=''.join(f'<tr><td>{r["id"]}</td><td>{escape(r["action"])}</td><td>{escape(r["detail"])}</td><td>{escape(r["created_at"])}</td></tr>' for r in rows)
+    return page("گزارش رخدادها",body+'</table></section>')
+
+@bp.get("/system")
+@auth
+def system_status():
+    def mem():
+        try:
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith("MemTotal:"): total=int(line.split()[1])
+                if line.startswith("MemAvailable:"): avail=int(line.split()[1])
+            return total//1024, (total-avail)//1024
+        except Exception: return 0,0
+    total,used=mem()
+    disk=shutil.disk_usage("/")
+    body='<section class="grid">'
+    for label,value in [("RAM مصرف‌شده",f"{used:,} / {total:,} MB" if total else "نامشخص"),
+                        ("فضای دیسک",f"{disk.used//(1024**3)} / {disk.total//(1024**3)} GB"),
+                        ("فضای آزاد",f"{disk.free//(1024**3)} GB"),
+                        ("نسخه Python",__import__("platform").python_version())]:
+        body+=f'<div class="glass stat"><small>{label}</small><strong>{escape(value)}</strong></div>'
+    body+='</section><section class="glass panel"><p class="muted">این صفحه فقط منابع همین میزبان وب را نمایش می‌دهد؛ مدیریت چندسرور یا Node در این پروژه فعال نیست.</p></section>'
+    return page("وضعیت منابع میزبان",body)
+
+app.register_blueprint(bp)
