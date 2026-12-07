@@ -45,6 +45,10 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             password_hash TEXT NOT NULL,
             display_name TEXT NOT NULL,
+            brand_name TEXT NOT NULL DEFAULT '',
+            support_contact TEXT NOT NULL DEFAULT '',
+            welcome_message TEXT NOT NULL DEFAULT '',
+            telegram_id INTEGER,
             referral_code TEXT NOT NULL UNIQUE,
             active INTEGER NOT NULL DEFAULT 1,
             permissions_json TEXT NOT NULL DEFAULT '{}',
@@ -61,6 +65,17 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    rep_columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(representatives)"
+    ).fetchall()}
+    for column, definition in (
+        ("brand_name", "TEXT NOT NULL DEFAULT ''"),
+        ("support_contact", "TEXT NOT NULL DEFAULT ''"),
+        ("welcome_message", "TEXT NOT NULL DEFAULT ''"),
+        ("telegram_id", "INTEGER"),
+    ):
+        if column not in rep_columns:
+            conn.execute("ALTER TABLE representatives ADD COLUMN %s %s" % (column, definition))
     conn.execute("""
         CREATE TABLE IF NOT EXISTS representative_audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -114,6 +129,10 @@ def create_representative(
     allowed_protocols_json: str = "[]",
     allowed_inbounds_json: str = "[]",
     price_rules_json: str = "{}",
+    brand_name: str = "",
+    support_contact: str = "",
+    welcome_message: str = "",
+    telegram_id: Optional[int] = None,
 ) -> int:
     username = (username or "").strip()
     display_name = (display_name or "").strip()
@@ -122,12 +141,13 @@ def create_representative(
     code = referral_code or secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12]
     cur = conn.execute(
         """INSERT INTO representatives
-        (username,password_hash,display_name,referral_code,permissions_json,
-         allowed_protocols_json,allowed_inbounds_json,price_rules_json)
-        VALUES(?,?,?,?,?,?,?,?)""",
-        (username, hash_password(password), display_name, code,
-         permissions_json, allowed_protocols_json, allowed_inbounds_json,
-         price_rules_json),
+        (username,password_hash,display_name,brand_name,support_contact,welcome_message,
+         telegram_id,referral_code,permissions_json,allowed_protocols_json,
+         allowed_inbounds_json,price_rules_json)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (username, hash_password(password), display_name, brand_name or display_name,
+         support_contact, welcome_message, telegram_id, code, permissions_json,
+         allowed_protocols_json, allowed_inbounds_json, price_rules_json),
     )
     conn.commit()
     return int(cur.lastrowid)
