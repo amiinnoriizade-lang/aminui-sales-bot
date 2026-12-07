@@ -611,11 +611,13 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(self.client.get("/customers/99999").status_code, 404)
 
     def test_customer_crm_rejects_empty_or_oversized_notes(self):
-        response = self.client.post(
-            "/customers/12345/notes",
-            data={"_csrf": self.csrf, "note": " "},
-        )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.get("/customers/12345").status_code, 200)
+        for note in (" ", "x" * 2001):
+            response = self.client.post(
+                "/customers/12345/notes",
+                data={"_csrf": self.csrf, "note": note},
+            )
+            self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
             count = db.execute(
                 "SELECT COUNT(*) FROM customer_notes WHERE telegram_id=12345"
