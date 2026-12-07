@@ -34,7 +34,7 @@ def payment_settings():
       '<div><button class="btn">ذخیره نرخ Stars</button></div></form></article>')
     for provider,title,field in (("zarinpal","زرین‌پال","Merchant ID"),("zibal","زیبال","کلید پذیرنده")):
         cfg=configs[provider]
-        state=("فعال در حالت آزمایشی" if cfg and cfg["enabled"] and cfg["sandbox"] else "فعال در حالت واقعی" if cfg and cfg["enabled"] else "متصل نشده / غیرفعال")
+        state=("فعال در تنظیمات — حالت آزمایشی" if cfg and cfg["enabled"] and cfg["sandbox"] else "فعال در تنظیمات — حالت واقعی" if cfg and cfg["enabled"] else "متصل نشده / غیرفعال")
         body+=(f'<article class="glass panel"><h3>🏦 {title}</h3><p><strong>وضعیت: {state}</strong></p>'
           f'<form method="post" action="/payments/gateway/{provider}" class="form-grid">'
           f'<input type="hidden" name="_csrf" value="{token()}">'
@@ -129,6 +129,7 @@ def payment_link_create():
     try:
         order_id=int(request.form.get("order_id","0"))
         provider=request.form.get("provider","")
+        public_base=_public_base()
         with closing(db()) as c:
             ensure_payment_tables(c)
             cfg=get_provider_config(c,provider)
@@ -144,7 +145,7 @@ def payment_link_create():
               gateway_token='',reference='',status='pending',updated_at=CURRENT_TIMESTAMP""",
               (order_id,provider,digest,int(order["amount"]),int(order["amount"])*10))
             c.commit()
-        link=_public_base()+"/checkout/"+raw
+        link=public_base+"/checkout/"+raw
         flash("لینک پرداخت ساخته شد: "+link)
     except Exception as exc:
         flash(str(exc)[:300])
