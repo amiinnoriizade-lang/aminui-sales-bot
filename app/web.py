@@ -138,7 +138,7 @@ def _security_session_guard():
 
 
 STAFF_PERMISSION_PREFIXES = {
- "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view",
+ "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view",
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
  "/welcome": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
  "/promotions": "promotions.manage", "/support": "support.manage",
@@ -152,6 +152,8 @@ def _staff_permission(path,method='GET'):
   return 'customers.manage'
  if method == 'POST' and path.startswith('/finance/'):
   return 'finance.manage'
+ if method == 'POST' and path.startswith('/security/'):
+  return 'security.manage'
  if method == 'POST' and path.startswith('/orders/'):
   return 'orders.manage'
  if method == 'POST' and path.startswith('/accounts/'):
@@ -179,7 +181,10 @@ def auth(fn):
     abort(503)
    required=_staff_permission(request.path,request.method)
    permissions=set(session.get("permissions",[]))
-   if required not in permissions and not (required=="finance.view" and "finance.manage" in permissions):
+   if required not in permissions and not (
+       (required=="finance.view" and "finance.manage" in permissions) or
+       (required=="security.view" and "security.manage" in permissions)
+   ):
     abort(403)
   return fn(*a,**kw)
  return inner
@@ -309,7 +314,7 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a><a href="/finance">💰 حسابداری</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a><a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 def _login_fingerprint(username):
@@ -372,7 +377,7 @@ def login_post():
    try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
    except (TypeError,ValueError): session["permissions"]=[]
    _clear_login_failures(ip,username)
-   session.permanent=True;token();_register_security_session();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
+   session.permanent=True;token();_register_security_session();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/security","security.view"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
   from .resellers import ensure_schema, authenticate_representative
   with closing(db()) as c:
    ensure_schema(c)
@@ -634,3 +639,4 @@ from . import host_monitor  # noqa: E402,F401
 from . import web_representatives  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
+from . import web_security  # noqa: E402,F401
