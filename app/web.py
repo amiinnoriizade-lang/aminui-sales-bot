@@ -189,13 +189,43 @@ def page(title,body,nav=True):
  menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
+def _login_fingerprint(username):
+ import hashlib
+ return hashlib.sha256(str(username or "").strip().casefold().encode("utf-8")).hexdigest()
+
+def _login_attempts_remaining(ip,username):
+ with closing(db()) as c:
+  c.execute("CREATE TABLE IF NOT EXISTS web_login_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,ip_address TEXT NOT NULL,username_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+  c.execute("DELETE FROM web_login_attempts WHERE created_at<datetime('now','-7 days')")
+  row=c.execute("SELECT COUNT(*) n FROM web_login_attempts WHERE ip_address=? AND username_hash=? AND created_at>=datetime('now','-15 minutes')",(ip, _login_fingerprint(username))).fetchone()
+  return max(0,8-int(row["n"]))
+
+def _record_login_failure(ip,username):
+ with closing(db()) as c:
+  c.execute("CREATE TABLE IF NOT EXISTS web_login_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,ip_address TEXT NOT NULL,username_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+  c.execute("INSERT INTO web_login_attempts(ip_address,username_hash) VALUES(?,?)",(ip,_login_fingerprint(username)))
+  c.commit()
+
+def _clear_login_failures(ip,username):
+ with closing(db()) as c:
+  c.execute("CREATE TABLE IF NOT EXISTS web_login_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,ip_address TEXT NOT NULL,username_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+  c.execute("DELETE FROM web_login_attempts WHERE ip_address=? AND username_hash=?",(ip,_login_fingerprint(username)))
+  c.commit()
+
+
 @app.get("/login")
 def login():
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود | AMIN SALES</title><style>'+STYLE+'</style><body><div class="login-page"><div class="login-wrap"><header class="login-brand"><div class="logo"><span class="logo-mark">A</span> AMIN <b>SALES</b></div><p>SALES & SUBSCRIPTION MANAGEMENT</p></header><section class="glass login"><h2>ورود به پنل مدیریت</h2><p class="hint">برای ادامه، اطلاعات مدیر را وارد کنید</p><form method="post"><input type="hidden" name="_csrf" value="'+token()+'"><label>نام کاربری</label><input name="username" autocomplete="username" placeholder="نام کاربری مدیر" required><label>رمز عبور</label><input type="password" name="password" autocomplete="current-password" placeholder="رمز عبور" required><button class="btn">ورود امن به پنل</button></form></section></div></div></body></html>')
 @app.post("/login")
 def login_post():
  check()
- if hmac.compare_digest(request.form.get("username",""),USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
+ username=request.form.get("username","")
+ ip=(request.remote_addr or "unknown")[:64]
+ if _login_attempts_remaining(ip,username)<=0:
+  flash("به‌دلیل چند تلاش ناموفق، ورود این نام کاربری از این IP برای ۱۵ دقیقه محدود شده است.")
+  return redirect("/login")
+ if hmac.compare_digest(username,USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
+  _clear_login_failures(ip,username)
   session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();return redirect("/")
  try:
   from werkzeug.security import check_password_hash
@@ -207,7 +237,7 @@ def login_post():
    session["staff_id"]=int(staff["id"]);session["staff_username"]=staff["username"]
    try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
    except (TypeError,ValueError): session["permissions"]=[]
-   session.permanent=True;token();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
+   _clear_login_failures(ip,username)\n   session.permanent=True;token();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
   from .resellers import ensure_schema, authenticate_representative
   with closing(db()) as c:
    ensure_schema(c)
@@ -215,10 +245,10 @@ def login_post():
    if rep:
     session.clear();session["representative_ok"]=True;session["role"]="representative"
     session["representative_id"]=int(rep["id"]);session["representative_name"]=rep["display_name"]
-    session.permanent=True;token();return redirect("/rep")
+    _clear_login_failures(ip,username)\n    session.permanent=True;token();return redirect("/rep")
  except sqlite3.Error:
   app.logger.exception("representative login lookup failed")
- flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
+ _record_login_failure(ip,username)\n flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
 @app.get("/logout")
 def logout(): session.clear();return redirect("/login")
 @app.get("/")
