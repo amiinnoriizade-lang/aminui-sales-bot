@@ -180,3 +180,57 @@ def record_stars_payment(path: str, telegram_id: int, payload: str, currency: st
         )
         conn.commit()
         return "paid"
+
+
+def stars_refund_details(path: str, order_id: int):
+    """Only permit automated refunds before a VPN account has been provisioned."""
+    with closing(_db(path)) as conn:
+        row = conn.execute(
+            """SELECT p.telegram_id,p.telegram_charge_id,p.status,o.status AS order_status
+            FROM telegram_star_payments p JOIN orders o ON o.id=p.order_id
+            WHERE p.order_id=?""",
+            (int(order_id),),
+        ).fetchone()
+        if not row or row["status"] != "paid" or row["order_status"] != "review" or not row["telegram_charge_id"]:
+            return None
+        return dict(row)
+
+
+def mark_stars_refunded(path: str, order_id: int, telegram_charge_id: str, actor: str = "admin"):
+    with closing(_db(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT p.status,p.telegram_charge_id,o.status AS order_status
+            FROM telegram_star_payments p JOIN orders o ON o.id=p.order_id
+            WHERE p.order_id=?""",
+            (int(order_id),),
+        ).fetchone()
+        if (not row or row["status"] != "paid" or row["order_status"] != "review"
+                or row["telegram_charge_id"] != str(telegram_charge_id)):
+            conn.rollback()
+            raise ValueError("فقط پرداخت Stars تأییدشده و سفارش تحویل‌نشده قابل استرداد خودکار است.")
+        conn.execute(
+            """UPDATE telegram_star_payments SET status='refunded',updated_at=CURRENT_TIMESTAMP
+            WHERE order_id=? AND status='paid'""",
+            (int(order_id),),
+        )
+        conn.execute(
+            """UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP,
+            error='Telegram Stars refunded' WHERE id=? AND status='review'""",
+            (int(order_id),),
+        )
+        conn.execute(
+            "UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",
+            (int(order_id),),
+        )
+        conn.execute(
+            """UPDATE payment_reconciliations SET note='Refunded through Telegram Stars',
+            reconciled_by=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=?""",
+            (str(actor)[:120], int(order_id)),
+        )
+        conn.execute(
+            """UPDATE sales_automation_jobs SET status='cancelled',updated_at=CURRENT_TIMESTAMP
+            WHERE order_id=? AND status IN ('pending','sending')""",
+            (int(order_id),),
+        )
+        conn.commit()
