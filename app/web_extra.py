@@ -186,7 +186,14 @@ def promotions_page():
     with closing(db()) as c:
         _ensure_tables(c)
         rows=c.execute("SELECT p.*,COUNT(CASE WHEN r.status IN ('reserved','used') THEN 1 END) uses FROM promotion_codes p LEFT JOIN promotion_redemptions r ON r.code=p.code GROUP BY p.code ORDER BY p.created_at DESC").fetchall()
-    body=('<section class="glass panel"><h3>ساخت کد تخفیف</h3><form method="post" action="/promotions/add" class="form-grid">'
+    with closing(db()) as c:
+        reward_amount=_setting(c,"referral_reward_amount","10000")
+    body=(f'<section class="glass panel"><h3>تنظیم پاداش معرفی دوستان</h3><form method="post" action="/promotions/referral-reward" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          f'<div><label>اعتبار کیف پول به ازای اولین خرید موفق دوست (تومان)</label><input class="field" type="number" name="reward_amount" min="0" max="100000000" value="{escape(str(reward_amount),quote=True)}" required></div>'
+          '<div><button class="btn">ذخیره مبلغ پاداش</button></div></form>'
+          '<p class="muted">پاداش فقط یک‌بار و پس از پرداخت و ساخت موفق اولین سفارش مشتری معرفی‌شده ثبت می‌شود.</p></section>'
+              body+=('<section class="glass panel"><h3>ساخت کد تخفیف</h3><form method="post" action="/promotions/add" class="form-grid">'
           f'<input type="hidden" name="_csrf" value="{token()}">'
           '<div><label>کد تخفیف</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{3,40}" maxlength="40" required></div>'
           '<div><label>نوع تخفیف</label><select class="field" name="discount_type"><option value="percent">درصدی</option><option value="fixed">مبلغ ثابت (تومان)</option></select></div>'
@@ -209,6 +216,25 @@ def promotions_page():
                    f'<button class="btn">{"غیرفعال‌سازی" if r["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
         body+='</table>'
     return page("تخفیف‌ها و کمپین‌ها",body)
+
+
+@bp.post("/promotions/referral-reward")
+@auth
+def referral_reward_save():
+    check()
+    try:
+        amount=int(request.form.get("reward_amount",""))
+        if not 0<=amount<=100000000: raise ValueError()
+    except (ValueError,TypeError):
+        flash("مبلغ پاداش باید بین صفر تا ۱۰۰ میلیون تومان باشد.")
+        return redirect("/promotions")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("INSERT INTO settings(key,value) VALUES('referral_reward_amount',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(amount),))
+        c.commit()
+    _audit("referral.reward.update",f"customer referral reward set to {amount}")
+    flash("مبلغ پاداش معرفی دوستان ذخیره شد.")
+    return redirect("/promotions")
 
 
 @bp.post("/promotions/add")
