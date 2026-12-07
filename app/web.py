@@ -1,4 +1,4 @@
-import os, hmac, secrets, sqlite3, asyncio, json
+import os, hmac, secrets, sqlite3, asyncio, json, hashlib
 from pathlib import Path
 from contextlib import closing
 from html import escape
@@ -20,6 +20,123 @@ def token():
  return session["_csrf"]
 def check():
  if not hmac.compare_digest(str(request.form.get("_csrf","")),str(session.get("_csrf","!"))): abort(400)
+
+def _ensure_security_tables(conn):
+ conn.execute("""CREATE TABLE IF NOT EXISTS web_sessions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,token_hash TEXT NOT NULL UNIQUE,
+  user_type TEXT NOT NULL,user_id TEXT NOT NULL,username TEXT NOT NULL,
+  ip_address TEXT NOT NULL DEFAULT '',user_agent TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at TEXT NOT NULL,revoked_at TEXT,revoked_by TEXT NOT NULL DEFAULT '')""")
+ conn.execute("""CREATE TABLE IF NOT EXISTS security_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,event_type TEXT NOT NULL,
+  user_type TEXT NOT NULL DEFAULT '',user_id TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL DEFAULT '',ip_address TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',details TEXT NOT NULL DEFAULT '',
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+ conn.execute("CREATE INDEX IF NOT EXISTS idx_web_sessions_active ON web_sessions(revoked_at,expires_at,last_seen_at)")
+ conn.execute("CREATE INDEX IF NOT EXISTS idx_security_events_recent ON security_events(created_at,event_type,risk_level)")
+
+
+def _security_identity():
+ role=str(session.get("role") or "admin")
+ if role=="staff":
+  return role,str(session.get("staff_id") or ""),str(session.get("staff_username") or "")
+ if role=="representative":
+  return role,str(session.get("representative_id") or ""),str(session.get("representative_name") or "")
+ return "admin","admin",USER
+
+
+def _record_security_event(event_type,user_type="",user_id="",username="",details="",risk_level="low",ip=None):
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  conn.execute("""INSERT INTO security_events
+   (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+   VALUES(?,?,?,?,?,?,?,?)""",
+   (event_type,str(user_type)[:32],str(user_id)[:120],str(username)[:120],
+    (ip if ip is not None else (request.remote_addr or "unknown"))[:64],
+    (request.headers.get("User-Agent","") or "")[:300],str(details)[:500],risk_level))
+  conn.commit()
+
+
+def _register_security_session(legacy=False):
+ user_type,user_id,username=_security_identity()
+ ip=(request.remote_addr or "unknown")[:64]
+ agent=(request.headers.get("User-Agent","") or "")[:300]
+ token_value=secrets.token_urlsafe(32)
+ token_hash=hashlib.sha256(token_value.encode()).hexdigest()
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  prior=conn.execute("""SELECT COUNT(*) FROM security_events
+   WHERE event_type='login_success' AND user_type=? AND user_id=?
+     AND ip_address<>? AND created_at>=datetime('now','-30 days')""",
+   (user_type,user_id,ip)).fetchone()[0]
+  cur=conn.execute("""INSERT INTO web_sessions
+   (token_hash,user_type,user_id,username,ip_address,user_agent,expires_at)
+   VALUES(?,?,?,?,?,?,datetime('now','+8 hours'))""",
+   (token_hash,user_type,user_id,username,ip,agent))
+  session["security_session_id"]=int(cur.lastrowid)
+  session["security_session_token"]=token_value
+  conn.execute("""INSERT INTO security_events
+   (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+   VALUES(?,?,?,?,?,?,?,?)""",
+   ("session_migrated" if legacy else "login_success",user_type,user_id,username,ip,agent,
+    "legacy session registered" if legacy else "successful login","low"))
+  if prior and not legacy:
+   conn.execute("""INSERT INTO security_events
+    (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+    VALUES(?,?,?,?,?,?,?,?)""",
+    ("new_ip_login",user_type,user_id,username,ip,agent,
+     "successful login from an IP not seen for this account in the last 30 days","high"))
+  conn.commit()
+
+
+def _revoke_current_security_session(reason="logout"):
+ sid=session.get("security_session_id")
+ if not sid: return
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  conn.execute("""UPDATE web_sessions SET revoked_at=CURRENT_TIMESTAMP,revoked_by=?
+   WHERE id=? AND revoked_at IS NULL""",(str(reason)[:120],int(sid)))
+  conn.commit()
+
+
+@app.before_request
+def _security_session_guard():
+ if not (session.get("ok") or session.get("representative_ok")):
+  return None
+ sid=session.get("security_session_id")
+ token_value=session.get("security_session_token")
+ if not sid or not token_value:
+  _register_security_session(legacy=True)
+  return None
+ token_hash=hashlib.sha256(str(token_value).encode()).hexdigest()
+ ip=(request.remote_addr or "unknown")[:64]
+ agent=(request.headers.get("User-Agent","") or "")[:300]
+ with closing(db()) as conn:
+  _ensure_security_tables(conn)
+  row=conn.execute("SELECT * FROM web_sessions WHERE id=?",(int(sid),)).fetchone()
+  if (not row or row["revoked_at"] or row["expires_at"]<=__import__("datetime").datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+      or not hmac.compare_digest(str(row["token_hash"]),token_hash)):
+   conn.commit()
+   session.clear()
+   flash("نشست شما پایان یافته یا توسط مدیر لغو شده است؛ دوباره وارد شوید.")
+   return redirect("/login")
+  if row["ip_address"]!=ip:
+   conn.execute("""INSERT INTO security_events
+    (event_type,user_type,user_id,username,ip_address,user_agent,details,risk_level)
+    VALUES(?,?,?,?,?,?,?,?)""",
+    ("session_ip_changed",row["user_type"],row["user_id"],row["username"],ip,agent,
+     "IP address changed during an active session","medium"))
+  conn.execute("""UPDATE web_sessions SET ip_address=?,user_agent=?,
+   last_seen_at=CURRENT_TIMESTAMP,expires_at=datetime('now','+8 hours') WHERE id=?""",
+   (ip,agent,int(sid)))
+  conn.commit()
+ return None
+
+
 STAFF_PERMISSION_PREFIXES = {
  "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view",
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
