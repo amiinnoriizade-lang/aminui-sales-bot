@@ -138,7 +138,8 @@ def hub_settings():
         if m["enabled"]: body+=f'<option value="{escape(m["method_key"])}">{escape(m["name"])}</option>'
     for w in wallets:
         if w["enabled"]: body+=f'<option value="{escape(w["method_key"])}">{escape(w["asset"])} — {escape(w["network"])}</option>'
-    body+='</select></div><div><button class="btn">ساخت لینک پرداخت</button></div></form></section>'
+    body+='</select></div><div><button class="btn">ساخت لینک پرداخت مشخص</button></div></form>'
+    body+='<form method="post" action="/payments/hub/order/checkout-link" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>شماره سفارش برای انتخاب روش توسط مشتری</label><input class="field" type="number" name="order_id" min="1" required></div><div><button class="btn">ساخت لینک انتخاب روش پرداخت</button></div></form></section>'
     body+='<section class="glass panel"><h3>کیف پول‌های مستقیم</h3><table><tr><th>ارز</th><th>شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>وضعیت</th><th>عملیات</th></tr>'
     for w in wallets:
         body+=(f'<tr><td>{escape(w["asset"])}</td><td>{escape(w["network"])}</td><td>{escape(w["wallet_address"])}</td><td>{escape(w["toman_per_coin"])}</td><td>{"فعال" if w["enabled"] else "غیرفعال"}</td><td>'
@@ -242,6 +243,113 @@ def save_wallet():
         flash("روش کیف پول ذخیره شد.")
     except Exception as exc: flash(str(exc)[:250])
     return redirect("/payments/hub")
+
+@bp.post("/payments/hub/order/checkout-link")
+@auth
+def create_checkout_selection_link():
+    check()
+    try:
+        order_id=int(request.form.get("order_id","0")); base=_base()
+        raw,digest=new_hub_token()
+        expires=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
+        with closing(db()) as c:
+            ensure_hub_tables(c)
+            order=c.execute("SELECT id,amount,status FROM orders WHERE id=?",(order_id,)).fetchone()
+            if not order or order["status"]!="awaiting_receipt": raise ValueError("سفارش در انتظار پرداخت پیدا نشد.")
+            active=c.execute("SELECT status FROM payment_checkout_sessions WHERE order_id=?",(order_id,)).fetchone()
+            if active and active["status"]=="pending": raise ValueError("برای این سفارش لینک انتخاب روش فعال وجود دارد.")
+            c.execute("""INSERT INTO payment_checkout_sessions(order_id,token_hash,amount_toman,status,expires_at)
+              VALUES(?,?,?,'pending',?) ON CONFLICT(order_id) DO UPDATE SET token_hash=excluded.token_hash,
+              amount_toman=excluded.amount_toman,status='pending',expires_at=excluded.expires_at,
+              updated_at=CURRENT_TIMESTAMP""",(order_id,digest,int(order["amount"]),expires))
+            c.commit()
+        flash("لینک انتخاب روش پرداخت: "+base+"/pay/select/"+raw)
+    except Exception as exc: flash(str(exc)[:250])
+    return redirect("/payments/hub")
+
+@bp.get("/pay/select/<raw_token>")
+def payment_method_select(raw_token):
+    digest=hashlib.sha256(raw_token.encode()).hexdigest()
+    with closing(db()) as c:
+        ensure_hub_tables(c)
+        row=c.execute("""SELECT s.*,o.username,o.plan_code,o.status AS order_status
+          FROM payment_checkout_sessions s JOIN orders o ON o.id=s.order_id
+          WHERE s.token_hash=?""",(digest,)).fetchone()
+        methods=list_hosted_methods(c); wallets=list_wallet_methods(c,enabled_only=True)
+        from .payment_gateways import get_provider_config
+        banks=[(key,label) for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال"))
+               if (get_provider_config(c,key) or {}).get("enabled")]
+    if not row or row["status"]!="pending" or row["order_status"]!="awaiting_receipt" or row["expires_at"]<=datetime.now(timezone.utc).isoformat(): abort(404)
+    choices=[]
+    for key,label in banks: choices.append((key,label,"پرداخت بانکی"))
+    for m in methods:
+        if m["enabled"]: choices.append((m["method_key"],m["name"],"درگاه میزبانی‌شده"))
+    for w in wallets:
+        choices.append((w["method_key"],w["asset"]+" — "+w["network"],"واریز مستقیم کیف پول"))
+    body=('<section class="glass panel"><h2>انتخاب روش پرداخت</h2>'
+      f'<p>سفارش: {escape(str(row["plan_code"]))}</p><p>مبلغ: <strong>{int(row["amount_toman"]):,} تومان</strong></p>'
+      '<p>روش پرداخت موردنظر را انتخاب کن. فقط یک روش برای این فاکتور قابل ثبت است.</p>')
+    for key,label,description in choices:
+        body+=(f'<form method="post" action="/pay/select/{escape(raw_token)}" class="glass panel">'
+          f'<input type="hidden" name="method_key" value="{escape(key)}"><h3>{escape(label)}</h3>'
+          f'<p>{escape(description)}</p><button class="btn">انتخاب و ادامه</button></form>')
+    if not choices: body+='<p>در حال حاضر روش پرداخت فعالی وجود ندارد. با پشتیبانی تماس بگیر.</p>'
+    body+='</section>'
+    return page("انتخاب روش پرداخت",body)
+
+@bp.post("/pay/select/<raw_token>")
+def payment_method_select_submit(raw_token):
+    digest=hashlib.sha256(raw_token.encode()).hexdigest()
+    method_key=request.form.get("method_key","")
+    try:
+        base=_base()
+        with closing(db()) as c:
+            ensure_hub_tables(c)
+            session_row=c.execute("""SELECT s.*,o.status AS order_status FROM payment_checkout_sessions s
+              JOIN orders o ON o.id=s.order_id WHERE s.token_hash=?""",(digest,)).fetchone()
+            if not session_row or session_row["status"]!="pending" or session_row["order_status"]!="awaiting_receipt" or session_row["expires_at"]<=datetime.now(timezone.utc).isoformat():
+                abort(404)
+            order_id=int(session_row["order_id"]); order_amount=int(session_row["amount_toman"])
+            prior=c.execute("SELECT status FROM payment_hub_transactions WHERE order_id=?",(order_id,)).fetchone()
+            prior_wallet=c.execute("SELECT status FROM crypto_wallet_payments WHERE order_id=?",(order_id,)).fetchone()
+            legacy=c.execute("SELECT status FROM gateway_payments WHERE order_id=?",(order_id,)).fetchone()
+            if any(x and x["status"] in ("open","confirming","partially_paid","pending","submitted","paid") for x in (prior,prior_wallet,legacy)):
+                raise ValueError("برای این سفارش قبلاً پرداخت یا فاکتور فعالی ثبت شده است.")
+            hosted=get_hosted_method(c,method_key)
+            wallet=c.execute("SELECT * FROM crypto_wallet_methods WHERE method_key=? AND enabled=1",(method_key,)).fetchone()
+            if method_key in ("zarinpal","zibal"):
+                from .payment_gateways import get_provider_config,new_checkout_token
+                cfg=get_provider_config(c,method_key)
+                if not cfg or not cfg["enabled"]: raise ValueError("درگاه بانکی فعال نیست.")
+                child,child_hash=new_checkout_token()
+                c.execute("""INSERT INTO gateway_payments(order_id,provider,token_hash,amount_toman,amount_rial,status)
+                  VALUES(?,?,?,?,?,'pending')""",(order_id,method_key,child_hash,order_amount,order_amount*10))
+                link=base+"/checkout/"+child
+            elif hosted and hosted["enabled"]:
+                child,child_hash=new_hub_token(); idem=secrets.token_urlsafe(24); cfg=hosted["config"]
+                amount=_amount_for_currency(order_amount,cfg["toman_per_unit"])
+                c.execute("""INSERT INTO payment_hub_transactions(order_id,method_key,token_hash,idempotency_key,
+                  amount_toman,requested_amount,requested_currency,status)
+                  VALUES(?,?,?,?,?,?,?,'open')""",(order_id,method_key,child_hash,idem,order_amount,amount,cfg["currency"]))
+                link=base+"/pay/"+child
+            elif wallet:
+                child,child_hash=new_hub_token()
+                expected=wallet_quote(order_amount,wallet["toman_per_coin"],wallet["decimals"])
+                expires=(datetime.now(timezone.utc)+timedelta(minutes=60)).isoformat()
+                c.execute("""INSERT INTO crypto_wallet_payments(order_id,method_key,token_hash,amount_toman,
+                  expected_amount,asset,network,wallet_address,confirmations,instructions,status,expires_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?)""",
+                  (order_id,method_key,child_hash,order_amount,expected,wallet["asset"],wallet["network"],
+                   wallet["wallet_address"],int(wallet["confirmations"]),wallet["instructions"],expires))
+                link=base+"/pay/"+child
+            else:
+                raise ValueError("روش پرداخت انتخاب‌شده فعال نیست یا وجود ندارد.")
+            c.execute("UPDATE payment_checkout_sessions SET status='used',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(session_row["id"]),))
+            c.commit()
+        return redirect(link,code=303)
+    except Exception as exc:
+        app.logger.exception("payment method selection failed")
+        return page("انتخاب روش پرداخت",'<section class="glass panel">این روش قابل استفاده نیست یا فاکتور قبلاً مصرف شده است. به صفحه انتخاب روش بازگرد و وضعیت را بررسی کن.</section>'),400
 
 @bp.post("/payments/hub/order/link")
 @auth
