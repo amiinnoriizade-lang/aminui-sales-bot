@@ -198,9 +198,12 @@ def dynamic_service_admin():
                            "remark":str(item.get("remark") or "")[:100],"enable":enabled})
     saleable=[x for x in normalized if x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS]
     add_options=''.join(
-        f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}">'
-        f'#{x["id"]} · {escape(x["protocol"].upper())} · {x["port"]} · {escape(x["remark"] or "بدون توضیح")}</option>'
-        for x in saleable)
+        f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}" '
+        f'{" " if x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS else "disabled "}>'
+        f'#{x["id"]} · {escape(x["protocol"].upper())} · {x["port"]} · {escape(x["remark"] or "بدون توضیح")}'
+        f'{" · غیرفعال" if not x["enable"] else ""}'
+        f'{" · هنوز قابل فروش نیست" if x["protocol"] not in SUPPORTED_PLAN_PROTOCOLS else ""}</option>'
+        for x in normalized)
     body='<section class="glass panel"><h3>افزودن سرویس حجمی</h3>'
     if not saleable:
         body+='<div class="flash">هیچ Inbound فعال و قابل‌فروش برای موتور فعلی پیدا نشد.</div>'
