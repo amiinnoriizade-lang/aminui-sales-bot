@@ -32,6 +32,12 @@ class VPNUIClient:
   d=await self.request('GET',f'/panel/api/inbounds/get/{int(iid)}'); o=d.get('obj') if isinstance(d,dict) else None
   if not isinstance(o,dict): raise VPNUIError('ساختار Inbound نامعتبر است.')
   return o
+ async def import_inbound(self,inbound):
+  if not isinstance(inbound,dict): raise VPNUIError('ساختار Inbound بکاپ نامعتبر است.')
+  # The public VPN-UI API imports the exported Inbound object, including its clients/settings.
+  return await self.request('POST','/panel/api/inbounds/import',json=inbound)
+ async def delete_inbound(self,inbound_id):
+  return await self.request('POST',f'/panel/api/inbounds/del/{int(inbound_id)}')
  async def existing_usernames(self,inbound_ids):
   names=set()
   # vpn-ui enforces account email uniqueness panel-wide, not just per Inbound.
