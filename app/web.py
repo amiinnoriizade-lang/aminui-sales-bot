@@ -1,9 +1,9 @@
 import os, hmac, secrets, sqlite3
 from pathlib import Path
 from contextlib import closing
-from html import escape
+from html import escape\nfrom io import BytesIO
 from functools import wraps
-from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort
+from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file
 ROOT=Path(__file__).resolve().parent.parent
 def dbpath():
  p=Path(os.getenv("DATABASE_PATH","./data/bot.sqlite3"))
@@ -58,7 +58,17 @@ def table(rows,fields):
 @auth
 def orders():
  with db() as c: rows=c.execute("select * from orders order by id desc limit 300").fetchall()
- return page("سفارش‌ها",'<section class="glass panel">'+table(rows,['id','telegram_id','username','protocol','volume_gb','months','amount','status','created_at'])+'</section>')
+ html='<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
+ for r in rows:
+  rid=int(r["id"]); status=escape(str(r["status"])); receipt=f'<a class="pill" href="/orders/{rid}/receipt">مشاهده رسید</a>' if r["receipt_file_id"] else '—'
+  actions='—'
+  if r["status"]=="review":
+   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت/تمدید</button></form> '
+            f'<form method="post" action="/orders/{rid}/reject" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>')
+  elif r["status"]=="provisioning_unknown":
+   actions='<span class="pill" style="color:#ffb36b">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
+  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["volume_gb"]} GB</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
+ return page("سفارش‌ها و رسیدها",html+'</table></section>')
 @app.get("/customers")
 @auth
 def customers():
@@ -68,7 +78,17 @@ def customers():
 @auth
 def accounts():
  with db() as c: rows=c.execute("select * from accounts order by id desc limit 300").fetchall()
- return page("اشتراک‌های VPN",'<section class="glass panel">'+table(rows,['id','telegram_id','username','protocol','inbound_id','volume_gb','status','expiry_ms'])+'</section>')
+ html='<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
+ for r in rows:
+  aid=int(r["id"]); status=escape(str(r["status"])); expiry='بدون انقضا' if not r["expiry_ms"] else __import__("datetime").datetime.fromtimestamp(r["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
+  actions='—'
+  if status!="deleted":
+   toggle="disable" if status=="active" else "enable"
+   label="غیرفعال‌سازی" if status=="active" else "فعال‌سازی"
+   actions=(f'<form method="post" action="/accounts/{aid}/{toggle}" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{label}</button></form> '
+            f'<form method="post" action="/accounts/{aid}/delete" style="display:inline" onsubmit="return confirm(\'حذف دائمی از پنل VPN؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف از VPN</button></form>')
+  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{r["volume_gb"]} GB</td><td>{status}</td><td>{expiry}</td><td>{actions}</td></tr>'
+ return page("اشتراک‌های VPN",html+'</table></section>')
 @app.get("/plans")
 @auth
 def plans():
@@ -93,3 +113,69 @@ def plan_update(code):
  return redirect("/plans")
 @app.errorhandler(400)
 def bad(e):return page("درخواست نامعتبر",'<section class="glass panel">توکن امنیتی نامعتبر است؛ صفحه را تازه‌سازی کنید.</section>'),400
+
+def run_receipt_download(file_id):
+ import asyncio
+ from aiogram import Bot
+ from .config import load_config
+ async def fetch():
+  cfg=load_config(); bot=Bot(cfg.bot_token)
+  try:
+   info=await bot.get_file(file_id)
+   stream=await bot.download_file(info.file_path)
+   stream.seek(0)
+   return stream.read()
+  finally:
+   await bot.session.close()
+ return asyncio.run(fetch())
+
+@app.get("/orders/<int:order_id>/receipt")
+@auth
+def order_receipt(order_id):
+ with closing(db()) as c:
+  row=c.execute("select receipt_file_id from orders where id=?",(order_id,)).fetchone()
+ if not row or not row["receipt_file_id"]: abort(404)
+ try:
+  data=run_receipt_download(row["receipt_file_id"])
+  return send_file(BytesIO(data),mimetype="application/octet-stream",download_name=f"receipt-{order_id}",as_attachment=False)
+ except Exception:
+  app.logger.exception("receipt download failed for order %s",order_id)
+  flash("دریافت رسید از تلگرام ناموفق بود.")
+  return redirect("/orders")
+
+@app.post("/orders/<int:order_id>/approve")
+@auth
+def order_approve(order_id):
+ check()
+ try:
+  from .web_ops import run_approve_order
+  flash(run_approve_order(order_id))
+ except Exception as exc:
+  app.logger.exception("web order approval failed")
+  flash(str(exc)[:400])
+ return redirect("/orders")
+
+@app.post("/orders/<int:order_id>/reject")
+@auth
+def order_reject(order_id):
+ check()
+ try:
+  from .web_ops import run_reject_order
+  flash(run_reject_order(order_id))
+ except Exception as exc:
+  app.logger.exception("web order rejection failed")
+  flash(str(exc)[:400])
+ return redirect("/orders")
+
+@app.post("/accounts/<int:account_id>/<action>")
+@auth
+def account_action(account_id,action):
+ check()
+ if action not in ("enable","disable","delete"): abort(404)
+ try:
+  from .web_ops import run_account_action
+  flash(run_account_action(account_id,action))
+ except Exception as exc:
+  app.logger.exception("web account operation failed")
+  flash(str(exc)[:400])
+ return redirect("/accounts")
