@@ -18,6 +18,7 @@ from io import BytesIO
 from flask import Blueprint, request, redirect, flash, abort, send_file, jsonify, session
 
 from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
+from .system_health import collect_system_health
 
 bp = Blueprint("web_extra", __name__)
 
@@ -1517,24 +1518,59 @@ def activity_log():
 @bp.get("/system")
 @auth
 def system_status():
-    def mem():
-        try:
-            for line in Path("/proc/meminfo").read_text().splitlines():
-                if line.startswith("MemTotal:"): total=int(line.split()[1])
-                if line.startswith("MemAvailable:"): avail=int(line.split()[1])
-            return total//1024, (total-avail)//1024
-        except Exception: return 0,0
-    total,used=mem()
-    disk=shutil.disk_usage("/")
-    body='<section class="grid">'
-    for label,value in [("RAM مصرف‌شده",f"{used:,} / {total:,} MB" if total else "نامشخص"),
-                        ("فضای دیسک",f"{disk.used//(1024**3)} / {disk.total//(1024**3)} GB"),
-                        ("فضای آزاد",f"{disk.free//(1024**3)} GB"),
-                        ("نسخه Python",__import__("platform").python_version())]:
-        body+=f'<div class="glass stat"><small>{label}</small><strong>{escape(value)}</strong></div>'
-    body+='</section><section class="glass panel"><p class="muted">این صفحه فقط منابع همین میزبان وب را نمایش می‌دهد؛ مدیریت چندسرور یا Node در این پروژه فعال نیست.</p></section>'
-    return page("وضعیت منابع میزبان",body)
+    panel_ok = None
+    inbound_count = None
+    try:
+        live = fetch_live_inbounds()
+        panel_ok = live is not None
+        inbound_count = len(live or [])
+    except Exception:
+        panel_ok = False
+    report = collect_system_health(dbpath(), panel_ok=panel_ok, inbound_count=inbound_count)
+    metrics = report["metrics"]
+    ram = metrics["ram"]
+    disk = metrics["disk"]
+    cpu = "نامشخص" if metrics["cpu_percent"] is None else f"{metrics['cpu_percent']}٪"
+    backup = report["latest_backup"]
+    backup_age = "ثبت نشده" if backup["age_hours"] is None else f"{backup['age_hours']} ساعت قبل"
+    panel_label = "متصل" if report["panel_ok"] else ("نامشخص" if report["panel_ok"] is None else "خطا")
+    body = '<section class="grid">'
+    cards = [
+        ("CPU", cpu), ("RAM", f"{ram['percent']}٪"),
+        ("دیسک", f"{disk['percent']}٪"), ("فضای آزاد", f"{disk['free']//(1024**3):,} GB"),
+        ("سلامت دیتابیس", report["database_integrity"]),
+        ("آخرین بکاپ", backup_age), ("VPN-UI", panel_label),
+        ("Inboundهای قابل خواندن", report["inbound_count"] if report["inbound_count"] is not None else "نامشخص"),
+    ]
+    body += ''.join(f'<article class="glass stat"><small>{escape(k)}</small><strong>{escape(str(v))}</strong></article>' for k, v in cards)
+    body += '</section><section class="glass panel"><h3>وضعیت سرویس‌ها</h3><table><tr><th>سرویس</th><th>وضعیت</th></tr>'
+    for name, state in report["services"].items():
+        body += f'<tr><td>{escape(name)}</td><td>{escape(state)}</td></tr>'
+    body += '</table><h3 style="margin-top:22px">سلامت و هشدارها</h3>'
+    if report["ok"]:
+        body += '<div class="flash">همه بررسی‌های اصلی سالم هستند.</div>'
+    else:
+        body += '<ul>' + ''.join(f'<li>{escape(issue)}</li>' for issue in report["issues"]) + '</ul>'
+    body += f'<p class="muted">آخرین بررسی: {escape(report["checked_at"])}'
+    if backup["timestamp"]:
+        body += f'<br>زمان بکاپ: {escape(backup["timestamp"])} | حجم: {backup["size_bytes"]//1024:,} KB'
+    body += '</p><a class="btn" href="/system">بررسی دوباره</a></section>'
+    body += '<section class="glass panel"><p class="muted">پایش فقط‌خواندنی است. هیچ سرویس یا Inbound به‌صورت خودکار restart نمی‌شود. بکاپ روزانه دیتابیس در پوشه data/backups نگهداری و پس از ۷ روز پاک‌سازی می‌شود.</p></section>'
+    return page("مرکز سلامت سامانه", body)
 
+
+@bp.get("/api/system-health")
+@auth
+def system_health_api():
+    panel_ok = None
+    inbound_count = None
+    try:
+        live = fetch_live_inbounds()
+        panel_ok = live is not None
+        inbound_count = len(live or [])
+    except Exception:
+        panel_ok = False
+    return jsonify(collect_system_health(dbpath(), panel_ok=panel_ok, inbound_count=inbound_count))
 
 
 @bp.get("/renewals")
