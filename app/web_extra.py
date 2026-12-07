@@ -934,7 +934,7 @@ def customer_portal(token_value):
                    f'<td>{escape(str(o["created_at"]))}</td></tr>')
         body+='</table>'
     body+='</section><section class="glass panel"><p class="muted">برای خرید یا تمدید سرویس، از ربات تلگرام فروشگاه اقدام کنید. لینک این صفحه محرمانه است و پس از ۷ روز منقضی می‌شود.</p></section>'
-    response=page("پنل اختصاصی مشتری",body,nav=False)
+    response=app.make_response(page("پنل اختصاصی مشتری",body,nav=False))
     response.headers["Cache-Control"]="no-store, private"
     response.headers["Pragma"]="no-cache"
     response.headers["Referrer-Policy"]="no-referrer"
