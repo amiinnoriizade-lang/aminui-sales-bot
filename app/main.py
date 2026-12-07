@@ -20,14 +20,18 @@ from .telegram_admin import (customer_search, customer_profile, customer_add_not
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 from .host_metrics import get_host_metrics
 from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
+from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
  bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
  panel=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,cfg.dry_run)
  def admin(uid): return uid in cfg.admin_ids
+ async def bot_permission(uid, permission):
+  if admin(uid): return True
+  return await asyncio.to_thread(staff_has_permission,cfg.database_path,uid,permission)
  def inbound(protocol):
   if protocol == 'vless': return cfg.vless_inbound
   if protocol == 'l2tp': return cfg.l2tp_inbound
@@ -43,6 +47,8 @@ async def main():
   rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🎁 دعوت دوستان و پاداش','referral')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if rep: rows.append([('🏢 پنل نماینده','repbot:home')])
+  staff=await asyncio.to_thread(staff_for_telegram,cfg.database_path,m.from_user.id)
+  if staff: rows.append([('👨‍💻 پنل اپراتور','tgstaff:home')])
   if admin(m.from_user.id): rows.append([('⚙️ مدیریت ربات','admin:home')])
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   await m.answer(escape(welcome),reply_markup=kb(rows))
@@ -460,7 +466,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements'),('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -513,6 +519,26 @@ async def main():
    except Exception as e:
     logging.exception('account management operation failed')
     return await c.message.answer('عملیات حساب ناموفق بود: '+escape(str(e)[:300]))
+  if action=='staff':
+   items=await asyncio.to_thread(staff_list,cfg.database_path); buttons=[]
+   for x in items:
+    status='🟢' if x['active'] else '🔴'; linked=str(x['telegram_id']) if x['telegram_id'] else 'بدون اتصال'
+    buttons.append([(f"{status} {x['username']} | {linked} | {len(staff_permissions(x))} مجوز",f"admin:stafflink:{x['id']}")])
+    if x['telegram_id']: buttons.append([(f"قطع اتصال تلگرام {x['username']}",f"admin:staffunlink:{x['id']}")])
+   buttons.append([('⬅️ بازگشت','admin:home')])
+   return await c.message.answer('اتصال اپراتورها به تلگرام؛ مجوزها از وب‌پنل خوانده می‌شوند:',reply_markup=kb(buttons))
+  if action.startswith('stafflink:'):
+   try: sid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه اپراتور نامعتبر است.')
+   await state.update_data(staff_link_id=sid); await state.set_state(Flow.staff_link_telegram)
+   return await c.message.answer('شناسه تلگرام اپراتور را ارسال کنید. اپراتور با /id شناسه خود را می‌گیرد. لغو: /cancel')
+  if action.startswith('staffunlink:'):
+   try: sid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه اپراتور نامعتبر است.')
+   try:
+    await asyncio.to_thread(unlink_staff_telegram,cfg.database_path,sid,str(c.from_user.id))
+    return await c.message.answer('اتصال تلگرام اپراتور قطع شد؛ دسترسی او از این لحظه لغو است.',reply_markup=kb([[('فهرست اپراتورها','admin:staff')]]))
+   except Exception as e: return await c.message.answer('قطع اتصال ناموفق بود: '+escape(str(e)[:200]))
   if action=='representatives':
    reps=await asyncio.to_thread(representative_list,cfg.database_path); buttons=[]
    for r in reps:
@@ -970,6 +996,29 @@ async def main():
  async def telegram_id_command(m:Message):
   await m.answer(f'شناسه تلگرام شما: <code>{m.from_user.id}</code>')
 
+ @dp.message(Command('staff'))
+ async def staff_command(m:Message):
+  staff=await asyncio.to_thread(staff_for_telegram,cfg.database_path,m.from_user.id)
+  if not staff: return await m.answer('حساب اپراتوری فعال و متصل به تلگرام پیدا نشد.')
+  await m.answer('👨‍💻 پنل اپراتور',reply_markup=kb([[('باز کردن پنل اپراتور','tgstaff:home')]]))
+
+ @dp.callback_query(F.data=='tgstaff:home')
+ async def staff_home(c:CallbackQuery):
+  await c.answer()
+  staff=await asyncio.to_thread(staff_for_telegram,cfg.database_path,c.from_user.id)
+  if not staff: return await c.message.answer('حساب اپراتوری فعال و متصل پیدا نشد.')
+  perms=staff_permissions(staff); rows=[]
+  if 'customers.view' in perms: rows.append([('👤 CRM مشتریان','tgadmin:crm')])
+  if 'promotions.manage' in perms: rows.append([('🎟 تخفیف‌ها','tgadmin:promotions')])
+  if 'support.manage' in perms: rows.append([('🎧 پشتیبانی','tgadmin:support:open')])
+  if 'finance.view' in perms: rows.append([('📊 گزارش مالی','tgfinance:reports')])
+  if 'finance.manage' in perms: rows.append([('💰 حسابداری','tgfinance:home')])
+  if 'system.view' in perms: rows.append([('🖥 وضعیت سیستم','tgops:health')])
+  if 'settings.manage' in perms: rows.append([('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')])
+  rows.append([('🔄 بروزرسانی دسترسی‌ها','tgstaff:home')])
+  if len(rows)==1: return await c.message.answer('برای حساب شما هیچ مجوز تلگرامی فعالی تعریف نشده است.')
+  return await c.message.answer(f"👨‍💻 اپراتور: <b>{escape(staff['username'])}</b>\nدسترسی‌ها از حساب وب‌پنل خوانده می‌شوند.",reply_markup=kb(rows))
+
  @dp.message(Command('rep'))
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
@@ -1061,6 +1110,20 @@ async def main():
   except Exception as e:
    await state.clear(); await m.answer('ثبت درخواست ناموفق بود: '+escape(str(e)[:250]))
 
+ @dp.message(Flow.staff_link_telegram)
+ async def admin_link_staff_telegram(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear(); return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip(); data=await state.get_data()
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('اتصال اپراتور لغو شد.')
+  if not raw.isdigit() or not 1<=int(raw)<=2**63-1: return await m.answer('شناسه تلگرام باید عدد مثبت باشد.')
+  try:
+   await asyncio.to_thread(link_staff_telegram,cfg.database_path,int(data.get('staff_link_id',0)),int(raw),str(m.from_user.id))
+   await state.clear(); await m.answer('شناسه تلگرام اپراتور متصل شد. مجوزهای وب‌پنل در ربات اعمال می‌شوند.',reply_markup=kb([[('مدیریت اپراتورها','admin:staff')]]))
+  except Exception as e:
+   await state.clear(); await m.answer('اتصال ناموفق بود: '+escape(str(e)[:250]))
+
  @dp.message(Flow.rep_link_telegram)
  async def admin_link_representative_telegram(m:Message,state):
   if not admin(m.from_user.id):
@@ -1077,9 +1140,13 @@ async def main():
 
  @dp.callback_query(F.data.startswith('tgadmin:'))
  async def telegram_admin_tools(c:CallbackQuery,state):
-  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
-  await c.answer()
   action=c.data.split(':',1)[1]
+  if action.startswith(('note:','tags:','tagremove:')): required='customers.manage'
+  elif action.startswith(('promotions','promotoggle:','promoadd','reward')): required='promotions.manage'
+  elif action.startswith(('support:','ticket:','ticketstatus:','ticketreply:')): required='support.manage'
+  else: required='customers.view'
+  if not await bot_permission(c.from_user.id,required): return await c.answer('مجوز لازم برای این عملیات را ندارید.',show_alert=True)
+  await c.answer()
   if action=='crm':
    await state.set_state(Flow.crm_search)
    return await c.message.answer('شناسه تلگرام یا بخشی از نام کاربری مشتری را ارسال کنید. لغو: /cancel')
@@ -1164,7 +1231,7 @@ async def main():
 
  @dp.message(Flow.crm_search)
  async def telegram_crm_search(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'customers.view'): await state.clear(); return
   query=(m.text or '').strip()
   if query=='/cancel': await state.clear(); return await m.answer('جست‌وجو لغو شد.')
   items=await asyncio.to_thread(customer_search,cfg.database_path,query,10)
@@ -1176,7 +1243,7 @@ async def main():
 
  @dp.message(Flow.crm_note)
  async def telegram_crm_note(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'customers.manage'): await state.clear(); return
   raw=(m.text or '').strip(); data=await state.get_data()
   if raw=='/cancel': await state.clear(); return await m.answer('ثبت یادداشت لغو شد.')
   try:
@@ -1187,7 +1254,7 @@ async def main():
 
  @dp.message(Flow.crm_tags)
  async def telegram_crm_tags(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'customers.manage'): await state.clear(); return
   raw=(m.text or '').strip(); data=await state.get_data()
   if raw=='/cancel': await state.clear(); return await m.answer('افزودن برچسب لغو شد.')
   try:
@@ -1197,7 +1264,7 @@ async def main():
 
  @dp.message(Flow.promotion_create)
  async def telegram_promotion_create(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'promotions.manage'): await state.clear(); return
   raw=(m.text or '').strip()
   if raw=='/cancel': await state.clear(); return await m.answer('ساخت کد تخفیف لغو شد.')
   parts=raw.split()
@@ -1212,7 +1279,7 @@ async def main():
 
  @dp.message(Flow.referral_reward)
  async def telegram_referral_reward(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'promotions.manage'): await state.clear(); return
   raw=(m.text or '').strip()
   if raw=='/cancel': await state.clear(); return await m.answer('تغییر پاداش لغو شد.')
   if not raw.isdigit() or not 0<=int(raw)<=100000000: return await m.answer('مبلغ باید بین صفر تا ۱۰۰ میلیون تومان باشد.')
@@ -1221,7 +1288,7 @@ async def main():
 
  @dp.message(Flow.support_reply_admin)
  async def telegram_admin_support_reply(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'support.manage'): await state.clear(); return
   raw=(m.text or '').strip(); data=await state.get_data()
   if raw=='/cancel': await state.clear(); return await m.answer('پاسخ لغو شد.')
   mid=int(data.get('support_message_id',0)); target=int(data.get('support_target',0))
@@ -1238,9 +1305,10 @@ async def main():
 
  @dp.callback_query(F.data.startswith('tgfinance:'))
  async def telegram_finance_tools(c:CallbackQuery,state):
-  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
-  await c.answer()
   action=c.data.split(':',1)[1]
+  required='finance.view' if (action=='reports' or action.startswith('summary:') or action=='reconciliations' or action.startswith('receipt:')) else 'finance.manage'
+  if not await bot_permission(c.from_user.id,required): return await c.answer('مجوز مالی لازم را ندارید.',show_alert=True)
+  await c.answer()
   if action=='reports':
    return await c.message.answer('بازه گزارش را انتخاب کنید:',reply_markup=kb([[('امروز','tgfinance:summary:today'),('۷ روز اخیر','tgfinance:summary:week')],[('ماه جاری','tgfinance:summary:month')],[('⬅️ مدیریت ربات','admin:home')]]))
   if action=='home':
@@ -1283,6 +1351,7 @@ async def main():
    if not x or not x['receipt_file_id']: return await c.message.answer('فایل رسید برای این سفارش موجود نیست.')
    return await bot.send_photo(c.from_user.id,x['receipt_file_id'],caption=f"رسید سفارش #{x['order_id']} | {escape(x['username'])} | {x['amount']:,} تومان")
   if action.startswith('reconcile:'):
+   if not await bot_permission(c.from_user.id,'finance.manage'): return await c.message.answer('مجوز مدیریت تطبیق پرداخت را ندارید.')
    try: _,rid,status=action.split(':',2); rid=int(rid)
    except ValueError: return await c.message.answer('شناسه تطبیق نامعتبر است.')
    if status not in ('matched','disputed','needs_review'): return await c.message.answer('وضعیت نامعتبر است.')
@@ -1295,7 +1364,7 @@ async def main():
 
  @dp.message(Flow.finance_expense)
  async def telegram_finance_expense(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'finance.manage'): await state.clear(); return
   raw=(m.text or '').strip()
   if raw=='/cancel': await state.clear(); return await m.answer('ثبت هزینه لغو شد.')
   parts=raw.split('|')
@@ -1308,7 +1377,7 @@ async def main():
 
  @dp.message(Flow.finance_adjustment)
  async def telegram_finance_adjustment(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'finance.manage'): await state.clear(); return
   raw=(m.text or '').strip()
   if raw=='/cancel': await state.clear(); return await m.answer('ثبت گردش مالی لغو شد.')
   parts=raw.split('|')
@@ -1324,9 +1393,10 @@ async def main():
 
  @dp.callback_query(F.data.startswith('tgops:'))
  async def telegram_ops_tools(c:CallbackQuery,state):
-  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
-  await c.answer()
   action=c.data.split(':',1)[1]
+  required='system.view' if action=='health' else 'settings.manage'
+  if not await bot_permission(c.from_user.id,required): return await c.answer('مجوز مشاهده سیستم یا تنظیمات لازم را ندارید.',show_alert=True)
+  await c.answer()
   if action=='health':
    try:
     x=await asyncio.to_thread(get_host_metrics)
@@ -1379,7 +1449,7 @@ async def main():
  
  @dp.message(Flow.renewal_days)
  async def telegram_set_renewal_days(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'settings.manage'): await state.clear(); return
   raw=(m.text or '').strip()
   if raw=='/cancel': await state.clear(); return await m.answer('تغییر روزهای تمدید لغو شد.')
   try:
@@ -1391,7 +1461,7 @@ async def main():
 
  @dp.message(Flow.automation_hours)
  async def telegram_set_automation_hours(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'settings.manage'): await state.clear(); return
   raw=(m.text or '').strip()
   if raw=='/cancel': await state.clear(); return await m.answer('تغییر ساعت‌های اتوماسیون لغو شد.')
   try:
@@ -1403,7 +1473,7 @@ async def main():
 
  @dp.message(Flow.automation_template)
  async def telegram_set_automation_template(m:Message,state):
-  if not admin(m.from_user.id): await state.clear(); return
+  if not await bot_permission(m.from_user.id,'settings.manage'): await state.clear(); return
   raw=m.text or ''
   if raw.strip()=='/cancel': await state.clear(); return await m.answer('تغییر متن اتوماسیون لغو شد.')
   try:
