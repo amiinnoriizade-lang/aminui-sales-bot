@@ -584,9 +584,9 @@ def representative_finance_admin(rep_id):
         action = "—"
         if item["status"] == "pending":
             action = (
-                f'<form method="post" action="/representative-settlements/{item["id"]}/approve" style="display:inline">'
+                f'<form method="post" action="/representatives/settlements/{item["id"]}/approve" style="display:inline">'
                 f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و تسویه</button></form> '
-                f'<form method="post" action="/representative-settlements/{item["id"]}/reject" style="display:inline">'
+                f'<form method="post" action="/representatives/settlements/{item["id"]}/reject" style="display:inline">'
                 f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">رد</button></form>'
             )
         body += (
@@ -626,7 +626,7 @@ def representative_finance_adjust(rep_id):
     return redirect(f"/representatives/{rep_id}/finance")
 
 
-@app.post("/representative-settlements/<int:settlement_id>/<action>")
+@app.post("/representatives/settlements/<int:settlement_id>/<action>")
 @auth
 def representative_settlement_process(settlement_id, action):
     check()
