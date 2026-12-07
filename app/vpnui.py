@@ -34,8 +34,9 @@ class VPNUIClient:
   return o
  async def import_inbound(self,inbound):
   if not isinstance(inbound,dict): raise VPNUIError('ساختار Inbound بکاپ نامعتبر است.')
-  # The public VPN-UI API imports the exported Inbound object, including its clients/settings.
-  return await self.request('POST','/panel/api/inbounds/import',json=inbound)
+  # VPN-UI's import handler binds the exported object from the form field named "data".
+  payload=json.dumps(inbound,ensure_ascii=False,separators=(',',':'))
+  return await self.request('POST','/panel/api/inbounds/import',data={'data':payload})
  async def delete_inbound(self,inbound_id):
   return await self.request('POST',f'/panel/api/inbounds/del/{int(inbound_id)}')
  async def existing_usernames(self,inbound_ids):
