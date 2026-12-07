@@ -397,7 +397,8 @@ async def attach_receipt(path,oid,uid,fileid):
    await _cancel_payment_reminders(db,oid)
    await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
     (order_id,telegram_id,amount,method,receipt_file_id,status,reconciled_by)
-    SELECT id,telegram_id,amount,'manual_receipt',receipt_file_id,'matched','receipt_approved'
+    SELECT id,telegram_id,amount,'manual_receipt',receipt_file_id,
+     CASE WHEN receipt_file_id IS NULL THEN 'needs_review' ELSE 'matched' END,'receipt_approved'
     FROM orders WHERE id=? AND status='processing' AND amount>0""",(oid,))
   await db.commit(); return cur.rowcount==1
 async def claim_order(path,oid):
