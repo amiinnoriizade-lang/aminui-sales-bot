@@ -496,6 +496,41 @@ class TestWebAdmin(unittest.TestCase):
         })
         self.assertEqual(denied.status_code, 401)
 
+
+    @patch("app.web_extra.fetch_live_inbounds", return_value=[
+        {"id": 71, "protocol": "vless", "port": 443, "remark": "public", "enable": True}
+    ])
+    def test_api_v1_orders_and_inbounds_require_separate_scopes(self, _fetch):
+        self.client.post("/api-keys/add", data={
+            "_csrf": self.csrf, "name": "read-only-orders",
+            "scopes": ["orders.read"]
+        })
+        page = self.client.get("/api-keys")
+        match = re.search(rb'<code>(amin_[A-Za-z0-9_-]+)</code>', page.data)
+        self.assertIsNotNone(match)
+        key = match.group(1).decode()
+        headers = {"Authorization": "Bearer " + key}
+        orders = self.client.get("/api/v1/orders?limit=5000", headers=headers)
+        self.assertEqual(orders.status_code, 200)
+        self.assertLessEqual(len(orders.json["orders"]), 100)
+        self.assertEqual(
+            self.client.get("/api/v1/inbounds", headers=headers).status_code, 401
+        )
+
+        self.client.post("/api-keys/add", data={
+            "_csrf": self.csrf, "name": "read-only-inbounds",
+            "scopes": ["inbounds.read"]
+        })
+        page = self.client.get("/api-keys")
+        keys = re.findall(rb'<code>(amin_[A-Za-z0-9_-]+)</code>', page.data)
+        inbound_key = keys[-1].decode()
+        response = self.client.get("/api/v1/inbounds", headers={
+            "Authorization": "Bearer " + inbound_key
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["count"], 1)
+        self.assertEqual(response.json["inbounds"][0]["id"], 71)
+
     def test_api_v1_rejects_missing_bearer_key(self):
         self.assertEqual(self.client.get("/api/v1/summary").status_code, 401)
 
