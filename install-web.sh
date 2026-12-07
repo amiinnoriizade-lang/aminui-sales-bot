@@ -52,6 +52,11 @@ ReadWritePaths=$APP_DIR
 [Install]
 WantedBy=multi-user.target
 UNIT
-systemctl daemon-reload; systemctl enable --now aminui-sales-web
+systemctl daemon-reload
+# The Telegram bot reads WEB_PUBLIC_URL from the systemd environment file at startup.
+if systemctl is-active --quiet aminui-sales-bot; then
+  systemctl restart aminui-sales-bot
+fi
+systemctl enable --now aminui-sales-web
 systemctl is-active --quiet aminui-sales-web
 echo "Web admin active on 127.0.0.1:8091 (keep private; use Nginx reverse proxy)."
