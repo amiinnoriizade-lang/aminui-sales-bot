@@ -994,5 +994,40 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()
         self.assertEqual(event, ("login_failure", "medium"))
 
+
+    def test_new_ip_login_is_flagged_as_high_risk(self):
+        client = self.app.test_client()
+        login_page = client.get("/login", environ_base={"REMOTE_ADDR": "198.51.100.19"})
+        csrf_match = re.search(rb'name="_csrf" value="([^"]+)"', login_page.data)
+        client.post(
+            "/login",
+            data={
+                "_csrf": csrf_match.group(1).decode(),
+                "username": "test",
+                "password": "test-only-password",
+            },
+            environ_base={"REMOTE_ADDR": "198.51.100.19"},
+        )
+        with sqlite3.connect(self.db_path) as db:
+            event = db.execute(
+                "SELECT event_type,risk_level FROM security_events WHERE event_type='new_ip_login' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(event, ("new_ip_login", "high"))
+
+    def test_logout_revokes_server_side_session(self):
+        with self.client.session_transaction() as current_session:
+            sid = current_session["security_session_id"]
+        response = self.client.get("/logout")
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            revoked = db.execute(
+                "SELECT revoked_at FROM web_sessions WHERE id=?", (sid,)
+            ).fetchone()[0]
+            event = db.execute(
+                "SELECT event_type FROM security_events WHERE event_type='logout' ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0]
+        self.assertIsNotNone(revoked)
+        self.assertEqual(event, "logout")
+
 if __name__ == "__main__":
     unittest.main()
