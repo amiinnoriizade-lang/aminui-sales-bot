@@ -14,8 +14,9 @@ from .db import (
 from .security import SecretBox
 from .service import (
     create_panel_account, render_connection, renew_panel_account,
-    validate_openvpn_transport,
+    validate_openvpn_transport, get_connection_details,
 )
+from .protocols import IDENTITY_FIELD
 from .vpnui import VPNUIClient
 
 
@@ -35,6 +36,8 @@ async def _approve_order_async(order_id):
             raise ValueError("سفارش پیدا نشد.")
         write_started = False
         profile = None
+        filename = None
+        file_content = None
         existing = None
         made = None
         try:
@@ -57,14 +60,10 @@ async def _approve_order_async(order_id):
                 write_started = True
                 expiry = await renew_panel_account(
                     panel, existing, order["months"], order["volume_gb"])
-                if existing["protocol"] == "openvpn":
-                    connection = (f"OpenVPN {existing['transport'].upper()}\n"
-                                  f"نام کاربری: {existing['username']}\n"
-                                  f"رمز عبور: {box.dec(existing['credential_enc'])}")
-                else:
-                    connection = render_connection(
-                        cfg, existing["protocol"], inbound, existing["username"],
-                        box.dec(existing["credential_enc"]))
+                connection, filename, file_content = await get_connection_details(
+                    panel, cfg, existing["protocol"], inbound, existing["username"],
+                    box.dec(existing["credential_enc"]), existing["panel_identity"],
+                    existing["transport"])
                 await finish_renewal(cfg.database_path, order_id, existing["id"],
                                      expiry, order["volume_gb"])
                 credential = box.dec(existing["credential_enc"])
@@ -84,14 +83,9 @@ async def _approve_order_async(order_id):
                     panel, cfg, order["protocol"], order["inbound_id"],
                     order["username"], order["telegram_id"], order["volume_gb"],
                     order["months"], transport=order["transport"], inbound_obj=inbound)
-                if order["protocol"] == "openvpn":
-                    connection = (f"OpenVPN {order['transport'].upper()}\n"
-                                  f"نام کاربری: {order['username']}\n"
-                                  f"رمز عبور: {made['credential']}")
-                else:
-                    connection = render_connection(
-                        cfg, order["protocol"], inbound, order["username"],
-                        made["credential"])
+                connection, filename, file_content = await get_connection_details(
+                    panel, cfg, order["protocol"], inbound, order["username"],
+                    made["credential"], made["identity"], order["transport"])
                 values = (
                     order["telegram_id"], order["username"], order["protocol"],
                     order["inbound_id"], made["identity"], box.enc(made["credential"]),
@@ -112,13 +106,12 @@ async def _approve_order_async(order_id):
             raise
 
         try:
-            if profile is not None:
+            if file_content is not None:
                 await bot.send_document(
                     order["telegram_id"],
-                    BufferedInputFile(profile, filename=f"{username}-{transport}.ovpn"),
+                    BufferedInputFile(file_content, filename=filename or f"{username}-config.txt"),
                     caption=(f"پرداخت سفارش #{order_id} تأیید شد.\n"
-                             f"نام کاربری: <code>{username}</code>\n"
-                             f"رمز عبور: <code>{credential}</code>"))
+                             f"نام کاربری: <code>{username}</code>"))
             else:
                 await bot.send_message(
                     order["telegram_id"],
@@ -183,7 +176,9 @@ async def _account_action_async(account_id, action):
                 import json
                 settings = json.loads(settings)
             clients = settings.get("clients", []) if isinstance(settings, dict) else []
-            key = "id" if account["protocol"] == "vless" else "password"
+            key = IDENTITY_FIELD.get(str(account["protocol"]).lower())
+            if not key:
+                raise ValueError("فیلد هویت این پروتکل شناخته‌شده نیست.")
             match = next((x for x in clients
                           if str(x.get(key)) == str(account["panel_identity"])), None)
             if match is None:
