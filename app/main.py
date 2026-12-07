@@ -591,7 +591,7 @@ async def main():
    buttons=[]
    for entry in entries:
     proto=str(entry.get('protocol') or '').lower()
-    if proto in ('vless','l2tp','openvpn') and entry.get('enable'):
+    if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
      buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:plansetinbound:{code}:{entry.get('id')}:{proto}")])
    buttons.append([('لغو','admin:plan:'+code)])
    return await c.message.answer('Inbound جدید پلن را انتخاب کنید:',reply_markup=kb(buttons))
