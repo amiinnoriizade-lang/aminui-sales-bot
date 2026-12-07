@@ -6,7 +6,7 @@ SCHEMA='''
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
-CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER, paid_at TEXT);
 CREATE TABLE IF NOT EXISTS sales_automation_jobs(
  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, telegram_id INTEGER NOT NULL,
  event_key TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
@@ -15,6 +15,30 @@ CREATE TABLE IF NOT EXISTS sales_automation_jobs(
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  sent_at TEXT, UNIQUE(order_id,event_key));
 CREATE INDEX IF NOT EXISTS idx_sales_automation_due ON sales_automation_jobs(status,due_at);
+CREATE TABLE IF NOT EXISTS payment_reconciliations(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL UNIQUE,
+ telegram_id INTEGER NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+ method TEXT NOT NULL DEFAULT 'manual_receipt', reference TEXT NOT NULL DEFAULT '',
+ receipt_file_id TEXT, status TEXT NOT NULL DEFAULT 'needs_review'
+ CHECK(status IN ('matched','needs_review','disputed')),
+ reconciled_by TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+ reconciled_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_payment_reconciliation_status ON payment_reconciliations(status,reconciled_at);
+CREATE TABLE IF NOT EXISTS finance_expenses(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL,
+ amount INTEGER NOT NULL CHECK(amount>0), expense_date TEXT NOT NULL,
+ vendor TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+ created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_finance_expenses_date ON finance_expenses(expense_date,id DESC);
+CREATE TABLE IF NOT EXISTS finance_adjustments(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ entry_type TEXT NOT NULL CHECK(entry_type IN ('other_income','refund')),
+ category TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+ reference TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+ created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_finance_adjustments_type ON finance_adjustments(entry_type,created_at);
+
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
@@ -132,6 +156,16 @@ async def init_db(path,plans,inbounds=None):
    await db.execute('ALTER TABLE orders ADD COLUMN base_amount INTEGER NOT NULL DEFAULT 0')
   if ocols and 'transport' not in ocols:
    await db.execute("ALTER TABLE orders ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
+  if ocols and 'paid_at' not in ocols:
+   await db.execute("ALTER TABLE orders ADD COLUMN paid_at TEXT")
+  await db.execute("""UPDATE orders SET paid_at=COALESCE(paid_at,updated_at,created_at)
+   WHERE status='paid' AND paid_at IS NULL""")
+  await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
+   (order_id,telegram_id,amount,method,reference,receipt_file_id,status,reconciled_by,reconciled_at)
+   SELECT id,telegram_id,amount,'legacy_import','',receipt_file_id,
+    CASE WHEN receipt_file_id IS NULL THEN 'needs_review' ELSE 'matched' END,
+    'migration',COALESCE(paid_at,updated_at,created_at)
+   FROM orders WHERE status='paid' AND amount>0""")
   acols={r['name'] for r in await (await db.execute('PRAGMA table_info(accounts)')).fetchall()}
   if acols and 'transport' not in acols:
    await db.execute("ALTER TABLE accounts ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
@@ -372,8 +406,13 @@ async def finish_order(path,oid,identity,account_values):
   cur=await db.execute('SELECT * FROM orders WHERE id=?',(oid,)); o=await cur.fetchone()
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
   await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
-  await db.execute("UPDATE orders SET status='paid',panel_client_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
+  await db.execute("UPDATE orders SET status='paid',panel_client_id=?,paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
   await _cancel_payment_reminders(db,oid)
+  await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
+   (order_id,telegram_id,amount,method,receipt_file_id,status,reconciled_by)
+   SELECT id,telegram_id,amount,'manual_receipt',receipt_file_id,
+    CASE WHEN receipt_file_id IS NULL THEN 'needs_review' ELSE 'matched' END,
+    'provisioning_success' FROM orders WHERE id=? AND status='paid'""",(oid,))
   await db.execute("UPDATE promotion_redemptions SET status='used' WHERE order_id=? AND status='reserved'",(oid,))
   ref=await (await db.execute("SELECT referrer_telegram_id FROM customer_referrals WHERE invited_telegram_id=? AND status='pending'",(o['telegram_id'],))).fetchone()
   if ref and int(ref['referrer_telegram_id'])!=int(o['telegram_id']):
@@ -535,8 +574,13 @@ async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
   if not o or o['status']!='processing' or o['renewal_account_id']!=account_id:
    raise ValueError('وضعیت سفارش تمدید تغییر کرده است.')
   await db.execute("UPDATE accounts SET expiry_ms=?,volume_gb=?,status='active' WHERE id=?",(expiry_ms,volume_gb,account_id))
-  await db.execute("UPDATE orders SET status='paid',panel_client_id='renewed',updated_at=CURRENT_TIMESTAMP WHERE id=?",(oid,))
+  await db.execute("UPDATE orders SET status='paid',panel_client_id='renewed',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(oid,))
   await _cancel_payment_reminders(db,oid)
+  await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
+   (order_id,telegram_id,amount,method,receipt_file_id,status,reconciled_by)
+   SELECT id,telegram_id,amount,'manual_receipt',receipt_file_id,
+    CASE WHEN receipt_file_id IS NULL THEN 'needs_review' ELSE 'matched' END,
+    'renewal_success' FROM orders WHERE id=? AND status='paid'""",(oid,))
 
   rep_fin=await (await db.execute("""SELECT o.representative_id,o.amount,r.commission_percent
    FROM orders o JOIN representatives r ON r.id=o.representative_id WHERE o.id=?""",(oid,))).fetchone()
