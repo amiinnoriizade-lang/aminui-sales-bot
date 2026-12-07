@@ -47,7 +47,7 @@ class TestWebAdmin(unittest.TestCase):
         web.app.secret_key = "test-session-secret"
         web.app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
         self.app = web.app
-        self.client = app.test_client()
+        self.client = self.app.test_client()
         response = self.client.get("/login")
         match = re.search(rb'name="_csrf" value="([^"]+)"', response.data)
         self.assertIsNotNone(match)
