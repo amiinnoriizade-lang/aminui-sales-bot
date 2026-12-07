@@ -30,6 +30,8 @@ class TestFullBackupRestore(unittest.TestCase):
                 CREATE TABLE accounts(id INTEGER PRIMARY KEY, inbound_id INTEGER);
                 CREATE TABLE plans(code TEXT PRIMARY KEY, inbound_id INTEGER);
                 CREATE TABLE dynamic_services(id INTEGER PRIMARY KEY, inbound_id INTEGER);
+                CREATE TABLE representatives(id INTEGER PRIMARY KEY, allowed_inbounds_json TEXT);
+                INSERT INTO representatives VALUES(1,'[7,9]');
                 INSERT INTO users VALUES(123,'buyer');
                 INSERT INTO orders VALUES(1,7);
                 INSERT INTO accounts VALUES(2,7);
@@ -77,6 +79,10 @@ class TestFullBackupRestore(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             for table in ("orders", "accounts", "plans", "dynamic_services"):
                 self.assertEqual(db.execute(f"SELECT inbound_id FROM {table}").fetchone()[0], 27)
+            allowed = json.loads(db.execute(
+                "SELECT allowed_inbounds_json FROM representatives WHERE id=1"
+            ).fetchone()[0])
+        self.assertEqual(allowed, [27, 9])
 
     def test_restore_keeps_new_server_vpnui_endpoint_but_restores_secrets(self):
         current = {
