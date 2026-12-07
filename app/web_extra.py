@@ -977,27 +977,64 @@ def support_inbox():
     if status not in ("all","open","in_progress","answered","closed"): abort(400)
     with closing(db()) as c:
         _ensure_tables(c)
+        macros=c.execute("SELECT id,name FROM support_macros ORDER BY name").fetchall()
         if status=="all":
-            rows=c.execute("SELECT * FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300").fetchall()
+            rows=c.execute("""SELECT *,CASE WHEN sla_due_at IS NOT NULL AND sla_due_at<datetime('now')
+                AND status!='closed' THEN 1 ELSE 0 END sla_overdue
+                FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
+                WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300""").fetchall()
         else:
-            rows=c.execute("SELECT * FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300",(status,)).fetchall()
+            rows=c.execute("""SELECT *,CASE WHEN sla_due_at IS NOT NULL AND sla_due_at<datetime('now')
+                AND status!='closed' THEN 1 ELSE 0 END sla_overdue
+                FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0
+                WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300""",(status,)).fetchall()
+        ids=[int(row["id"]) for row in rows]
+        replies_by_ticket={}
+        if ids:
+            placeholders=",".join("?" for _ in ids)
+            reply_rows=c.execute(
+                f"SELECT * FROM support_replies WHERE ticket_id IN ({placeholders}) ORDER BY id",
+                ids,
+            ).fetchall()
+            for reply in reply_rows:
+                replies_by_ticket.setdefault(int(reply["ticket_id"]),[]).append(reply)
     labels={"open":"باز","in_progress":"در حال پیگیری","answered":"پاسخ داده‌شده","closed":"بسته"}
-    body='<section class="glass panel"><h3>تیکت‌ها و پیام‌های پشتیبانی</h3><div style="display:flex;gap:8px;flex-wrap:wrap">'
+    body=('<section class="glass panel"><h3>تیکت‌ها و پیام‌های پشتیبانی</h3>'
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+          '<a class="pill" href="/support/macros">پاسخ‌های آماده</a> '
+          '<a class="pill" href="/support/settings">تنظیم SLA</a></div><div style="display:flex;gap:8px;flex-wrap:wrap">')
     for value,label in (("all","همه"),("open","باز"),("in_progress","در حال پیگیری"),("answered","پاسخ داده‌شده"),("closed","بسته")):
         body+=f'<a class="btn" href="/support?status={value}">{label}</a>'
     body+='</div>'
     if not rows: body+='<div class="empty">تیکتی در این وضعیت ثبت نشده است.</div>'
     for r in rows:
-        body+=(f'<article class="glass panel"><p><b>تیکت #{r["id"]}</b> · کاربر {r["telegram_id"]} · {escape(str(r["created_at"]))}</p>'
-               f'<p>{escape(str(r["message"]))}</p>'
+        ticket_id=int(r["id"])
+        thread=replies_by_ticket.get(ticket_id,[])
+        body+=(f'<article class="glass panel"><p><b>تیکت #{ticket_id}</b> · کاربر {r["telegram_id"]} · {escape(str(r["created_at"]))}</p>'
                f'<p class="muted">وضعیت: {labels.get(r["status"],"باز")} · اولویت: {escape(str(r["priority"]))} · دسته: {escape(str(r["category"]))} · مسئول: {escape(str(r["assigned_to"] or "تعیین‌نشده"))}</p>')
-        if r["admin_reply"]:
-            body+='<p class="pill">آخرین پاسخ ارسال‌شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+        if r["sla_due_at"]:
+            sla_label="تاخیر در SLA" if r["sla_overdue"] else "مهلت پاسخ"
+            body+=f'<p class="muted">{sla_label}: {escape(str(r["sla_due_at"]))}</p>'
+        if thread:
+            body+='<div class="glass panel"><b>تاریخچه گفتگو</b>'
+            for item in thread:
+                who={"customer":"مشتری","admin":"پشتیبان","system":"سامانه"}.get(item["actor_type"],"")
+                body+=(f'<p><b>{who}</b> · {escape(str(item["created_at"]))}<br>{escape(str(item["message"]))}</p>')
+            body+='</div>'
         else:
-            body+=(f'<form method="post" action="/support/{int(r["id"])}/reply"><input type="hidden" name="_csrf" value="{token()}">'
-                   '<textarea class="field" name="reply" rows="3" maxlength="3000" required style="width:100%;max-width:none" placeholder="پاسخ به مشتری"></textarea>'
-                   '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
-        body+=(f'<form method="post" action="/support/{int(r["id"])}/update" class="form-grid"><input type="hidden" name="_csrf" value="{token()}">'
+            body+=f'<p>{escape(str(r["message"]))}</p>'
+            if r["admin_reply"]:
+                body+='<p class="pill">آخرین پاسخ ارسال‌شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+        if r["satisfaction_score"] is not None:
+            body+=f'<p class="pill">امتیاز رضایت مشتری: {int(r["satisfaction_score"])} از ۵</p>'
+            if r["satisfaction_comment"]:
+                body+=f'<p>{escape(str(r["satisfaction_comment"]))}</p>'
+        body+=(f'<form method="post" action="/support/{ticket_id}/reply"><input type="hidden" name="_csrf" value="{token()}">'
+               '<label>پاسخ آماده</label><select class="field" name="macro_id"><option value="">بدون پاسخ آماده</option>'
+               +''.join(f'<option value="{int(m["id"])}">{escape(m["name"])}</option>' for m in macros)+
+               '</select><textarea class="field" name="reply" rows="3" maxlength="3000" style="width:100%;max-width:none" placeholder="متن تکمیلی پاسخ (اختیاری)"></textarea>'
+               '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
+        body+=(f'<form method="post" action="/support/{ticket_id}/update" class="form-grid"><input type="hidden" name="_csrf" value="{token()}">'
                '<div><label>وضعیت</label><select class="field" name="status">'
                +''.join(f'<option value="{v}" {"selected" if r["status"]==v else ""}>{label}</option>' for v,label in labels.items())+
                '</select></div><div><label>اولویت</label><select class="field" name="priority">'
