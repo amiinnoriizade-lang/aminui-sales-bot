@@ -464,6 +464,27 @@ def customer_portal(token_value):
             "SELECT id,username,protocol,volume_gb,months,amount,status,created_at "
             "FROM orders WHERE telegram_id=? ORDER BY id DESC LIMIT 20",(uid,)
         ).fetchall()
+    usage_by_account={}
+    if accounts:
+        client=_panel_client()
+        async def read_usage():
+            result={}
+            try:
+                for account in accounts[:100]:
+                    try:
+                        traffic=await client.get_client_traffic(account["panel_identity"])
+                        up=max(0,int(traffic.get("up") or 0))
+                        down=max(0,int(traffic.get("down") or 0))
+                        result[int(account["id"])]=up+down
+                    except Exception:
+                        app.logger.warning("customer portal traffic unavailable for account %s",account["id"])
+                return result
+            finally:
+                await client.close()
+        try:
+            usage_by_account=asyncio.run(read_usage())
+        except Exception:
+            app.logger.exception("customer portal traffic query failed")
     body='<section class="grid">'
     body+=f'<article class="glass stat"><small>شناسه مشتری</small><strong>{uid}</strong></article>'
     body+=f'<article class="glass stat"><small>تعداد اشتراک‌ها</small><strong>{len(accounts)}</strong></article>'
@@ -472,11 +493,13 @@ def customer_portal(token_value):
     if not accounts:
         body+='<div class="empty">هنوز اشتراکی برای این حساب ثبت نشده است.</div>'
     else:
-        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th></tr>'
+        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>مصرف</th><th>وضعیت</th><th>انقضا</th></tr>'
         for a in accounts:
             expiry="بدون انقضا" if not a["expiry_ms"] else datetime.fromtimestamp(a["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
+            used=usage_by_account.get(int(a["id"]))
+            usage=(f'{used/1024**3:.2f} GB' if used is not None else 'نامشخص')
             body+=(f'<tr><td>{escape(str(a["username"]))}</td><td>{escape(str(a["protocol"]).upper())}</td>'
-                   f'<td>#{a["inbound_id"]}</td><td>{a["volume_gb"]} GB</td>'
+                   f'<td>#{a["inbound_id"]}</td><td>{a["volume_gb"]} GB</td><td>{usage}</td>'
                    f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td></tr>')
         body+='</table>'
     body+='</section><section class="glass panel"><h3>تاریخچه سفارش‌ها</h3>'
