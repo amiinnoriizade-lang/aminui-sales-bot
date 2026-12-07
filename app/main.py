@@ -1698,15 +1698,65 @@ async def main():
     logging.exception('sales automation reminder cycle failed')
    await asyncio.sleep(15*60)
 
+ async def system_health_worker():
+  while True:
+   try:
+    await asyncio.to_thread(create_automatic_backup,cfg.database_path)
+    panel_ok=None; inbound_count=None
+    try:
+     inbounds=await panel.list_inbounds()
+     panel_ok=inbounds is not None
+     inbound_count=len(inbounds or [])
+    except Exception:
+     panel_ok=False
+    report=await asyncio.to_thread(collect_system_health,cfg.database_path,panel_ok,inbound_count)
+    codes=[]
+    for service,status in report['services'].items():
+     if status not in ('active','unknown'): codes.append('service:'+service)
+    if report['database_integrity']!='ok': codes.append('database')
+    metrics=report['metrics']
+    if metrics['disk']['percent']>=90: codes.append('disk')
+    if metrics['ram']['percent']>=90: codes.append('ram')
+    if metrics['cpu_percent'] is not None and metrics['cpu_percent']>=95: codes.append('cpu')
+    backup_age=report['latest_backup']['age_hours']
+    if backup_age is None or backup_age>=48: codes.append('backup')
+    if panel_ok is False: codes.append('vpnui')
+    signature='|'.join(sorted(codes))
+    previous=await get_setting(cfg.database_path,'health_alert_signature','')
+    if signature!=previous:
+     if signature:
+      message='🚨 هشدار سلامت AMIN SALES\\n'+'\\n'.join('• '+escape(issue) for issue in report['issues'][:8])
+     elif previous:
+      message='✅ وضعیت سلامت AMIN SALES به حالت عادی بازگشت.'
+     else:
+      message=''
+     if message:
+      delivered=False
+      for aid in cfg.admin_ids:
+       try:
+        await bot.send_message(aid,message)
+        delivered=True
+       except Exception:
+        logging.exception('system health alert delivery failed for admin %s',aid)
+      if delivered:
+       await set_setting(cfg.database_path,'health_alert_signature',signature)
+   except asyncio.CancelledError:
+    raise
+   except Exception:
+    logging.exception('system health monitor cycle failed')
+   await asyncio.sleep(5*60)
+
  reminder_task=asyncio.create_task(renewal_reminder_worker())
  sales_task=asyncio.create_task(sales_automation_worker())
+ health_task=asyncio.create_task(system_health_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
   await dp.start_polling(bot)
  finally:
   reminder_task.cancel()
   sales_task.cancel()
-  for task in (reminder_task,sales_task):
+  health_task.cancel()
+  for task in (reminder_task,sales_task,health_task):
    try:
     await task
    except asyncio.CancelledError:
