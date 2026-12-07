@@ -31,11 +31,14 @@ def _amount_for_currency(amount_toman,rate):
     return format(value.quantize(Decimal("0.01")),".2f")
 
 def _mark_paid(conn,order_id,amount_toman,method,reference):
-    conn.execute("BEGIN IMMEDIATE")
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     order=conn.execute("SELECT telegram_id,amount,status FROM orders WHERE id=?",(int(order_id),)).fetchone()
     if not order or int(order["amount"])!=int(amount_toman) or order["status"]!="awaiting_receipt":
         raise ValueError("سفارش دیگر در انتظار پرداخت نیست یا مبلغ آن تغییر کرده است.")
-    conn.execute("UPDATE orders SET status='review',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,error=NULL WHERE id=? AND status='awaiting_receipt'",(int(order_id),))
+    cur=conn.execute("UPDATE orders SET status='review',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,error=NULL WHERE id=? AND status='awaiting_receipt'",(int(order_id),))
+    if cur.rowcount!=1:
+        raise ValueError("وضعیت سفارش هم‌زمان تغییر کرده است.")
     conn.execute("""INSERT INTO payment_reconciliations
       (order_id,telegram_id,amount,method,reference,receipt_file_id,status,reconciled_by,reconciled_at,updated_at)
       VALUES(?,?,?,?,?,NULL,'matched','gateway',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
@@ -62,9 +65,9 @@ def _verify_hosted_and_mark(conn,row,method):
     else:
         raise ValueError("نوع درگاه پشتیبانی نمی‌شود.")
     if not valid: return False
-    conn.execute("UPDATE payment_hub_transactions SET status='paid',reference=?,provider_payload=?,paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('open','confirming','partially_paid')",
+    cur=conn.execute("UPDATE payment_hub_transactions SET status='paid',reference=?,provider_payload=?,paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('open','confirming','partially_paid')",
       (str(reference)[:200],json.dumps(data,ensure_ascii=False)[:12000],int(row["id"])))
-    if conn.total_changes:
+    if cur.rowcount==1:
         _mark_paid(conn,row["order_id"],row["amount_toman"],row["method_key"],reference)
     return True
 
@@ -120,6 +123,10 @@ def hub_settings():
       '<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="instructions" maxlength="1000"></textarea></div>'
       '<div><label><input type="checkbox" name="enabled" value="1"> فعال‌سازی</label></div>'
       '<div><button class="btn">ذخیره کیف پول</button></div></form></section>'
+      '<section class="glass panel"><h3>ساخت لینک پرداخت برای سفارش</h3><form method="post" action="/payments/hub/order/link" class="form-grid">'
+      f'<input type="hidden" name="_csrf" value="{token()}"><div><label>شماره سفارش</label><input class="field" type="number" name="order_id" min="1" required></div>'
+      '<div><label>روش پرداخت</label><select class="field" name="method_key"><option value="zarinpal">زرین‌پال</option><option value="zibal">زیبال</option><option value="coino_live">Coino Live</option></select></div>'
+      '<div><button class="btn">ساخت لینک پرداخت</button></div></form></section>'
       '<section class="glass panel"><h3>روش‌های میزبانی‌شده</h3><table><tr><th>شناسه</th><th>نام</th><th>نوع</th><th>وضعیت</th></tr>')
     for m in methods:
         body+=f'<tr><td>{escape(m["method_key"])}</td><td>{escape(m["name"])}</td><td>{escape(m["kind"])}</td><td>{"فعال" if m["enabled"] else "غیرفعال"}</td></tr>'
@@ -211,7 +218,18 @@ def create_hub_link():
             if not order or order["status"]!="awaiting_receipt": raise ValueError("سفارش در انتظار پرداخت پیدا نشد.")
             hosted=get_hosted_method(c,method_key)
             wallet=c.execute("SELECT * FROM crypto_wallet_methods WHERE method_key=? AND enabled=1",(method_key,)).fetchone()
-            if hosted and hosted["enabled"]:
+            if method_key in ("zarinpal","zibal"):
+                from .payment_gateways import get_provider_config,new_checkout_token
+                cfg=get_provider_config(c,method_key)
+                if not cfg or not cfg["enabled"]: raise ValueError("این درگاه بانکی فعال نشده است.")
+                raw,digest=new_checkout_token()
+                c.execute("""INSERT INTO gateway_payments(order_id,provider,token_hash,amount_toman,amount_rial,status)
+                  VALUES(?,?,?,?,?,'pending') ON CONFLICT(order_id) DO UPDATE SET provider=excluded.provider,
+                  token_hash=excluded.token_hash,amount_toman=excluded.amount_toman,amount_rial=excluded.amount_rial,
+                  gateway_token='',reference='',status='pending',updated_at=CURRENT_TIMESTAMP""",
+                  (order_id,method_key,digest,int(order["amount"]),int(order["amount"])*10))
+                c.commit(); link=base+"/checkout/"+raw
+            elif hosted and hosted["enabled"]:
                 raw,digest=new_hub_token(); idem=secrets.token_urlsafe(24)
                 cfg=hosted["config"]
                 amount=_amount_for_currency(order["amount"],cfg["toman_per_unit"])
@@ -229,13 +247,13 @@ def create_hub_link():
                 expected=wallet_quote(order["amount"],wallet["toman_per_coin"],wallet["decimals"])
                 expires=(datetime.now(timezone.utc)+timedelta(minutes=60)).isoformat()
                 c.execute("""INSERT INTO crypto_wallet_payments(order_id,method_key,token_hash,amount_toman,
-                  expected_amount,asset,network,wallet_address,status,expires_at)
-                  VALUES(?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(order_id) DO UPDATE SET
+                  expected_amount,asset,network,wallet_address,instructions,status,expires_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(order_id) DO UPDATE SET
                   method_key=excluded.method_key,token_hash=excluded.token_hash,amount_toman=excluded.amount_toman,
                   expected_amount=excluded.expected_amount,asset=excluded.asset,network=excluded.network,
                   wallet_address=excluded.wallet_address,txid='',status='pending',expires_at=excluded.expires_at,
                   updated_at=CURRENT_TIMESTAMP""",
-                  (order_id,method_key,digest,int(order["amount"]),expected,wallet["asset"],wallet["network"],wallet["wallet_address"],expires))
+                  (order_id,method_key,digest,int(order["amount"]),expected,wallet["asset"],wallet["network"],wallet["wallet_address"],wallet["instructions"],expires))
                 c.commit(); link=base+"/pay/"+raw
             else: raise ValueError("روش پرداخت انتخاب‌شده فعال نیست یا وجود ندارد.")
         flash("لینک پرداخت ساخته شد: "+link)
@@ -267,7 +285,7 @@ def pay_page(raw_token):
           f'<p>شبکه: <strong>{escape(wallet["network"])}</strong></p>'
           f'<p>آدرس کیف پول: <code>{escape(wallet["wallet_address"])}</code></p>'
           '<p>فقط از شبکه مشخص‌شده استفاده کن. پس از انتقال، TXID را ثبت کن. تأیید نهایی پس از بررسی مدیر انجام می‌شود.</p>'
-          f'<p>{escape(wallet["instructions"] if "instructions" in wallet.keys() else "")}</p>'
+          f'<p>{escape(wallet["instructions"])}</p>'
           '<form method="post"><input class="field" name="txid" minlength="16" maxlength="180" required placeholder="شناسه تراکنش TXID">'
           '<button class="btn">ثبت شناسه تراکنش</button></form></section>')
         return page("پرداخت رمزارزی مستقیم",body)
