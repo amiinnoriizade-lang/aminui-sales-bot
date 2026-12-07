@@ -32,6 +32,12 @@ class VPNUIClient:
   d=await self.request('GET',f'/panel/api/inbounds/get/{int(iid)}'); o=d.get('obj') if isinstance(d,dict) else None
   if not isinstance(o,dict): raise VPNUIError('ساختار Inbound نامعتبر است.')
   return o
+ async def import_inbound(self,inbound):
+  if not isinstance(inbound,dict): raise VPNUIError('ساختار Inbound بکاپ نامعتبر است.')
+  # The public VPN-UI API imports the exported Inbound object, including its clients/settings.
+  return await self.request('POST','/panel/api/inbounds/import',json=inbound)
+ async def delete_inbound(self,inbound_id):
+  return await self.request('POST',f'/panel/api/inbounds/del/{int(inbound_id)}')
  async def existing_usernames(self,inbound_ids):
   names=set()
   # vpn-ui enforces account email uniqueness panel-wide, not just per Inbound.
@@ -87,6 +93,14 @@ class VPNUIClient:
    raise VPNUIError('فایل دریافتی از پنل، پروفایل OpenVPN معتبر یا دارای auth-user-pass نیست.')
   if 'json' in content_type: raise VPNUIError('پنل به‌جای فایل .ovpn پاسخ JSON برگرداند.')
   return body
+ async def get_generated_configs(self,inbound_id,kind,email):
+  allowed={'wgc','awg','gre','ssh'}
+  if kind not in allowed: raise VPNUIError('نوع تنظیمات درخواستی معتبر نیست.')
+  d=await self.request('GET',f'/panel/api/inbounds/{int(inbound_id)}/{kind}-configs',params={'email':str(email)})
+  obj=d.get('obj') if isinstance(d,dict) else None
+  if not isinstance(obj,list): raise VPNUIError(f'ساختار تنظیمات {kind} از پنل نامعتبر است.')
+  return obj
+
  async def get_client_traffic(self,identity):
   from urllib.parse import quote
   d=await self.request('GET',f'/panel/api/inbounds/getClientTrafficsById/{quote(str(identity),safe="")}')

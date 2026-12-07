@@ -12,7 +12,7 @@ def dbpath():
 def db():
  c=sqlite3.connect(dbpath(),timeout=10); c.row_factory=sqlite3.Row; c.execute("PRAGMA busy_timeout=10000"); return c
 app=Flask(__name__); app.secret_key=os.getenv("WEB_SESSION_SECRET") or secrets.token_urlsafe(48)
-app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=os.getenv("WEB_COOKIE_SECURE","false")=="true",PERMANENT_SESSION_LIFETIME=__import__("datetime").timedelta(hours=8),MAX_CONTENT_LENGTH=1048576)
+app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=os.getenv("WEB_COOKIE_SECURE","false")=="true",PERMANENT_SESSION_LIFETIME=__import__("datetime").timedelta(hours=8),MAX_CONTENT_LENGTH=536870912)
 USER=os.getenv("WEB_ADMIN_USER","admin"); PASSWORD=os.getenv("WEB_ADMIN_PASSWORD","")
 if not PASSWORD: raise RuntimeError("WEB_ADMIN_PASSWORD must be configured in .env")
 def token():
@@ -27,7 +27,8 @@ def auth(fn):
   return fn(*a,**kw)
  return inner
 
-SUPPORTED_PLAN_PROTOCOLS={"vless","l2tp","openvpn"}
+from .protocols import SUPPORTED_PROTOCOLS
+SUPPORTED_PLAN_PROTOCOLS=SUPPORTED_PROTOCOLS
 
 def fetch_live_inbounds():
  """Fetch Inbounds from the configured VPN-UI instance for this request."""
@@ -151,7 +152,7 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/support">🎧 پشتیبانی</a><a href="/system">▣ منابع میزبان</a><a href="/backup">💾 پشتیبان‌گیری</a><a href="/activity">◷ رخدادها</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 @app.get("/login")
@@ -161,7 +162,18 @@ def login():
 def login_post():
  check()
  if hmac.compare_digest(request.form.get("username",""),USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
-  session.clear();session["ok"]=True;session.permanent=True;token();return redirect("/")
+  session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();return redirect("/")
+ try:
+  from .resellers import ensure_schema, authenticate_representative
+  with closing(db()) as c:
+   ensure_schema(c)
+   rep=authenticate_representative(c,request.form.get("username",""),request.form.get("password",""))
+   if rep:
+    session.clear();session["representative_ok"]=True;session["role"]="representative"
+    session["representative_id"]=int(rep["id"]);session["representative_name"]=rep["display_name"]
+    session.permanent=True;token();return redirect("/rep")
+ except sqlite3.Error:
+  app.logger.exception("representative login lookup failed")
  flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
 @app.get("/logout")
 def logout(): session.clear();return redirect("/login")
@@ -403,3 +415,4 @@ def account_action(account_id,action):
 from . import web_extra  # noqa: E402,F401
 
 from . import host_monitor  # noqa: E402,F401
+from . import web_representatives  # noqa: E402,F401

@@ -1,0 +1,230 @@
+"""Multi-tenant representative primitives shared by the web panel and Telegram bot.
+
+This module deliberately contains no server-specific identifiers. Each installation
+creates its own representative records and referral codes in its local SQLite DB.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import sqlite3
+from typing import Optional
+
+PBKDF2_ITERATIONS = 310_000
+
+
+def hash_password(password: str) -> str:
+    if not isinstance(password, str) or len(password) < 12:
+        raise ValueError("رمز عبور نماینده باید حداقل ۱۲ نویسه باشد.")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ITERATIONS)
+    return "pbkdf2_sha256$%d$%s$%s" % (
+        PBKDF2_ITERATIONS, salt.hex(), digest.hex()
+    )
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    try:
+        algorithm, rounds, salt_hex, digest_hex = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        actual = hashlib.pbkdf2_hmac(
+            "sha256", password.encode(), bytes.fromhex(salt_hex), int(rounds)
+        )
+        return hmac.compare_digest(actual.hex(), digest_hex)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """Idempotent local migration. Safe to run on existing installations."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representatives (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            brand_name TEXT NOT NULL DEFAULT '',
+            support_contact TEXT NOT NULL DEFAULT '',
+            welcome_message TEXT NOT NULL DEFAULT '',
+            telegram_id INTEGER,
+            referral_code TEXT NOT NULL UNIQUE,
+            active INTEGER NOT NULL DEFAULT 1,
+            permissions_json TEXT NOT NULL DEFAULT '{}',
+            allowed_protocols_json TEXT NOT NULL DEFAULT '[]',
+            allowed_inbounds_json TEXT NOT NULL DEFAULT '[]',
+            price_rules_json TEXT NOT NULL DEFAULT '{}',
+            max_customers INTEGER,
+            max_active_accounts INTEGER,
+            daily_sales_limit INTEGER,
+            monthly_sales_limit INTEGER,
+            wallet_balance INTEGER NOT NULL DEFAULT 0,
+            credit_limit INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    rep_columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(representatives)"
+    ).fetchall()}
+    for column, definition in (
+        ("brand_name", "TEXT NOT NULL DEFAULT ''"),
+        ("support_contact", "TEXT NOT NULL DEFAULT ''"),
+        ("welcome_message", "TEXT NOT NULL DEFAULT ''"),
+        ("telegram_id", "INTEGER"),
+    ):
+        if column not in rep_columns:
+            conn.execute("ALTER TABLE representatives ADD COLUMN %s %s" % (column, definition))
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            representative_id INTEGER,
+            actor_type TEXT NOT NULL,
+            actor_id TEXT,
+            action TEXT NOT NULL,
+            entity_type TEXT,
+            entity_id TEXT,
+            detail TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            representative_id INTEGER NOT NULL,
+            order_id INTEGER NOT NULL UNIQUE,
+            base_amount INTEGER NOT NULL DEFAULT 0,
+            sale_amount INTEGER NOT NULL DEFAULT 0,
+            profit INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'paid',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    for table in ("users", "orders", "accounts"):
+        columns = {row[1] for row in conn.execute(
+            "PRAGMA table_info(%s)" % table
+        ).fetchall()}
+        if columns and "representative_id" not in columns:
+            conn.execute(
+                "ALTER TABLE %s ADD COLUMN representative_id INTEGER" % table
+            )
+            columns.add("representative_id")
+        if columns:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_%s_representative ON %s(representative_id)"
+                % (table, table)
+            )
+    conn.commit()
+
+
+def create_representative(
+    conn: sqlite3.Connection,
+    username: str,
+    password: str,
+    display_name: str,
+    *,
+    referral_code: Optional[str] = None,
+    permissions_json: str = "{}",
+    allowed_protocols_json: str = "[]",
+    allowed_inbounds_json: str = "[]",
+    price_rules_json: str = "{}",
+    brand_name: str = "",
+    support_contact: str = "",
+    welcome_message: str = "",
+    telegram_id: Optional[int] = None,
+) -> int:
+    username = (username or "").strip()
+    display_name = (display_name or "").strip()
+    if not 3 <= len(username) <= 64 or not display_name:
+        raise ValueError("نام کاربری یا نام نماینده نامعتبر است.")
+    code = referral_code or secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12]
+    cur = conn.execute(
+        """INSERT INTO representatives
+        (username,password_hash,display_name,brand_name,support_contact,welcome_message,
+         telegram_id,referral_code,permissions_json,allowed_protocols_json,
+         allowed_inbounds_json,price_rules_json)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (username, hash_password(password), display_name, brand_name or display_name,
+         support_contact, welcome_message, telegram_id, code, permissions_json,
+         allowed_protocols_json, allowed_inbounds_json, price_rules_json),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def authenticate_representative(
+    conn: sqlite3.Connection, username: str, password: str
+):
+    row = conn.execute(
+        "SELECT * FROM representatives WHERE username=? COLLATE NOCASE",
+        ((username or "").strip(),),
+    ).fetchone()
+    if not row or not row["active"] or not verify_password(
+        password or "", row["password_hash"]
+    ):
+        return None
+    return row
+
+
+def attribute_customer(
+    conn: sqlite3.Connection, telegram_id: int, referral_code: str
+) -> Optional[int]:
+    """First valid referral wins; subsequent /start links cannot overwrite it."""
+    rep = conn.execute(
+        "SELECT id FROM representatives WHERE referral_code=? AND active=1",
+        (referral_code,),
+    ).fetchone()
+    if not rep:
+        return None
+    cur = conn.execute(
+        """UPDATE users SET representative_id=?
+        WHERE telegram_id=? AND representative_id IS NULL""",
+        (int(rep["id"]), int(telegram_id)),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT representative_id FROM users WHERE telegram_id=?",
+        (int(telegram_id),),
+    ).fetchone()
+    return int(row["representative_id"]) if row and row["representative_id"] is not None else None
+
+
+def transfer_customer(
+    conn: sqlite3.Connection, telegram_id: int, representative_id: Optional[int]
+) -> None:
+    """Explicit ownership transfer; caller must enforce main-admin authorization."""
+    if representative_id is not None:
+        exists = conn.execute(
+            "SELECT 1 FROM representatives WHERE id=? AND active=1",
+            (int(representative_id),),
+        ).fetchone()
+        if not exists:
+            raise ValueError("نماینده مقصد فعال نیست.")
+    conn.execute(
+        "UPDATE users SET representative_id=? WHERE telegram_id=?",
+        (representative_id, int(telegram_id)),
+    )
+    conn.execute(
+        "UPDATE orders SET representative_id=? WHERE telegram_id=?",
+        (representative_id, int(telegram_id)),
+    )
+    conn.execute(
+        "UPDATE accounts SET representative_id=? WHERE telegram_id=?",
+        (representative_id, int(telegram_id)),
+    )
+    conn.execute(
+        "UPDATE representative_ledger SET representative_id=? WHERE order_id IN "
+        "(SELECT id FROM orders WHERE telegram_id=?)",
+        (representative_id, int(telegram_id)),
+    )
+    conn.commit()
+
+
+def scoped_clause(representative_id: Optional[int], column: str = "representative_id"):
+    """Return a parameterized ownership predicate; None means main-admin scope."""
+    if representative_id is None:
+        return "1=1", ()
+    if column not in {"representative_id"}:
+        raise ValueError("unsupported ownership column")
+    return column + "=?", (int(representative_id),)
