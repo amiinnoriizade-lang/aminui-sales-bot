@@ -18,8 +18,10 @@ from .renewals import run_renewal_reminder_cycle
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
+from .host_metrics import get_host_metrics
+from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
@@ -458,7 +460,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -1318,6 +1320,98 @@ async def main():
    await state.clear()
    return await m.answer('گردش مالی ثبت شد.',reply_markup=kb([[('گزارش ماه جاری','tgfinance:summary:month')],[('حسابداری','tgfinance:home')]]))
   except Exception as e: return await m.answer('ثبت گردش مالی ناموفق بود: '+escape(str(e)[:250]))
+
+
+ @dp.callback_query(F.data.startswith('tgops:'))
+ async def telegram_ops_tools(c:CallbackQuery,state):
+  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
+  await c.answer()
+  action=c.data.split(':',1)[1]
+  if action=='health':
+   try:
+    x=await asyncio.to_thread(get_host_metrics)
+    panel_state='نامشخص'; inbound_count=0
+    try:
+     inbounds=await panel.list_inbounds(); inbound_count=len(inbounds); panel_state='متصل' if inbounds is not None else 'نامشخص'
+    except Exception as e:
+     panel_state='خطا: '+str(e)[:100]
+    ram=x['ram']; disk=x['disk']; uptime=int(x['uptime_seconds']); days,rem=divmod(uptime,86400); hours,rem=divmod(rem,3600); minutes=rem//60
+    cpu='نامشخص' if x['cpu_percent'] is None else f"{x['cpu_percent']}٪"
+    return await c.message.answer(
+     f"🖥 <b>وضعیت میزبان ربات</b>\nنام میزبان: <code>{escape(x['hostname'])}</code>\nIP عمومی: <code>{escape(x['public_ip'])}</code>\n"
+     f"CPU: {cpu} ({x['cpu_cores']} هسته)\nRAM: {ram['used']//1024**2:,}/{ram['total']//1024**2:,} MB ({ram['percent']}٪)\n"
+     f"دیسک: {disk['used']//1024**3:,}/{disk['total']//1024**3:,} GB ({disk['percent']}٪)\n"
+     f"فضای آزاد: {disk['free']//1024**3:,} GB\nآپ‌تایم میزبان: {days} روز و {hours} ساعت و {minutes} دقیقه\n"
+     f"اتصال API پنل VPN-UI: {escape(panel_state)}\nتعداد Inbound قابل‌خواندن: {inbound_count}",
+     reply_markup=kb([[('🔄 بروزرسانی','tgops:health')],[('مدیریت ربات','admin:home')]]))
+   except Exception as e: return await c.message.answer('خواندن وضعیت میزبان ناموفق بود: '+escape(str(e)[:200]))
+  if action=='renewals':
+   enabled=await get_setting(cfg.database_path,'renewal_reminders_enabled','1')
+   days=await get_setting(cfg.database_path,'renewal_reminder_days','3,1')
+   return await c.message.answer(f"🔁 <b>یادآوری تمدید هوشمند</b>\nوضعیت: {'فعال' if enabled=='1' else 'غیرفعال'}\nروزهای یادآوری: <code>{escape(days)}</code>",reply_markup=kb([[('فعال‌سازی','tgops:renewals:enable'),('غیرفعال‌سازی','tgops:renewals:disable')],[('✏️ تغییر روزها','tgops:renewals:days')],[('مدیریت ربات','admin:home')]]))
+  if action.startswith('renewals:'):
+   parts=action.split(':')
+   if len(parts)!=2: return await c.message.answer('عملیات تمدید نامعتبر است.')
+   if parts[1] in ('enable','disable'):
+    await set_setting(cfg.database_path,'renewal_reminders_enabled','1' if parts[1]=='enable' else '0')
+    return await c.message.answer('تنظیمات یادآوری تمدید ذخیره شد.',reply_markup=kb([[('بازگشت','tgops:renewals')]]))
+   if parts[1]=='days':
+    await state.set_state(Flow.renewal_days)
+    return await c.message.answer('روزهای یادآوری را با کاما وارد کنید (۱ تا ۳۰، حداکثر ۵ مورد). مثال: 7,3,1')
+  if action=='automation':
+   enabled=await get_setting(cfg.database_path,'sales_reminders_enabled','1')
+   hours=await get_setting(cfg.database_path,'sales_reminder_hours','2,24')
+   from .sales_automation import DEFAULT_TEMPLATE
+   template=await get_setting(cfg.database_path,'sales_reminder_template',DEFAULT_TEMPLATE)
+   return await c.message.answer(f"🤖 <b>پیگیری خودکار سفارش‌های بدون رسید</b>\nوضعیت: {'فعال' if enabled=='1' else 'غیرفعال'}\nساعت‌ها: <code>{escape(hours)}</code>\nمتن: {escape(template[:700])}",reply_markup=kb([[('فعال‌سازی','tgops:automation:enable'),('غیرفعال‌سازی','tgops:automation:disable')],[('✏️ تغییر ساعت‌ها','tgops:automation:hours'),('✏️ تغییر متن','tgops:automation:template')],[('مدیریت ربات','admin:home')]]))
+  if action.startswith('automation:'):
+   parts=action.split(':')
+   if len(parts)!=2: return await c.message.answer('عملیات اتوماسیون نامعتبر است.')
+   if parts[1] in ('enable','disable'):
+    await set_setting(cfg.database_path,'sales_reminders_enabled','1' if parts[1]=='enable' else '0')
+    return await c.message.answer('تنظیمات اتوماسیون فروش ذخیره شد.',reply_markup=kb([[('بازگشت','tgops:automation')]]))
+   if parts[1]=='hours':
+    await state.set_state(Flow.automation_hours)
+    return await c.message.answer('ساعت‌های پیگیری را با کاما وارد کنید (۱ تا ۱۶۸ ساعت، حداکثر ۵ مقدار). مثال: 2,24')
+   if parts[1]=='template':
+    await state.set_state(Flow.automation_template)
+    return await c.message.answer('متن پیام را ارسال کنید. متغیرهای مجاز: {order_id} ، {username} ، {amount}')
+ 
+ @dp.message(Flow.renewal_days)
+ async def telegram_set_renewal_days(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر روزهای تمدید لغو شد.')
+  try:
+   days=parse_renewal_days(raw)
+   await set_setting(cfg.database_path,'renewal_reminder_days',days)
+   await state.clear()
+   return await m.answer('روزهای یادآوری تمدید ذخیره شد: '+days,reply_markup=kb([[('تنظیمات تمدید','tgops:renewals')]]))
+  except Exception as e: return await m.answer('مقدار نامعتبر است: '+escape(str(e)[:200]))
+
+ @dp.message(Flow.automation_hours)
+ async def telegram_set_automation_hours(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر ساعت‌های اتوماسیون لغو شد.')
+  try:
+   hours=parse_sales_reminder_hours(raw)
+   await set_setting(cfg.database_path,'sales_reminder_hours',hours)
+   await state.clear()
+   return await m.answer('ساعت‌های پیگیری ذخیره شد: '+hours,reply_markup=kb([[('اتوماسیون فروش','tgops:automation')]]))
+  except Exception as e: return await m.answer('مقدار نامعتبر است: '+escape(str(e)[:200]))
+
+ @dp.message(Flow.automation_template)
+ async def telegram_set_automation_template(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=m.text or ''
+  if raw.strip()=='/cancel': await state.clear(); return await m.answer('تغییر متن اتوماسیون لغو شد.')
+  try:
+   template=validate_sales_reminder_template(raw)
+   await set_setting(cfg.database_path,'sales_reminder_template',template)
+   await state.clear()
+   return await m.answer('متن یادآوری ذخیره شد.',reply_markup=kb([[('اتوماسیون فروش','tgops:automation')]]))
+  except Exception as e: return await m.answer('متن نامعتبر است: '+escape(str(e)[:200]))
 
  # Admin tools
  @dp.message(Command('orders'))

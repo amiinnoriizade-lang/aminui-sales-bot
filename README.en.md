@@ -365,3 +365,8 @@ These tools are restricted to configured main-admin Telegram IDs and use the sam
 The main administrator can review today, the last seven days, or the current month from the **Financial reports** menu. Summaries include paid revenue, expenses, operating profit, representative commissions, profit after commission, other income, refunds, payouts, net cash flow, and payment reconciliation exceptions.
 
 The **Accounting** menu supports expense entries, other-income/refund adjustments, and payment reconciliation status updates. It uses the same finance tables as the web panel. See the [Telegram finance guide](docs/TELEGRAM_FINANCE.md) for input formats and formulas.
+ `
+
+## Telegram system health and automation settings
+
+The main administrator can inspect the bot host's CPU, RAM, disk, uptime, public IP, and VPN-UI API reachability from Telegram. The bot also supports enabling/disabling renewal reminders, editing reminder days, enabling/disabling unpaid-order follow-ups, editing reminder hours, and changing the reminder message template. See the [Telegram operations guide](docs/TELEGRAM_OPS.md) for limits and details.
