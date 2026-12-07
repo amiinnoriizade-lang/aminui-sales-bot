@@ -247,18 +247,44 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(value, "سلام مشتری عزیز")
 
-    def test_manual_payment_settings_are_saved(self):
-        response = self.client.post("/payments/manual", data={
-            "_csrf": self.csrf, "card_number": "1234",
-            "cardholder_name": "Test Owner",
-            "payment_instructions": "رسید را ارسال کنید"
+    def test_stars_payment_rate_is_saved_and_displayed(self):
+        page = self.client.get("/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Telegram Stars", page.data)
+        self.assertIn(b'name="stars_per_1000_toman"', page.data)
+        self.assertNotIn("زرین‌پال".encode(), page.data)
+        self.assertNotIn("زیبال".encode(), page.data)
+        response = self.client.post("/payments/stars", data={
+            "_csrf": self.csrf, "stars_per_1000_toman": "25"
         })
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
             value = db.execute(
-                "SELECT value FROM settings WHERE key='card_number'"
+                "SELECT value FROM settings WHERE key='stars_per_1000_toman'"
             ).fetchone()[0]
-        self.assertEqual(value, "1234")
+        self.assertEqual(value, "25")
+
+    def test_stars_payment_rate_rejects_invalid_values(self):
+        for value in ("0", "1001", "-1", "1.5", "abc", ""):
+            response = self.client.post("/payments/stars", data={
+                "_csrf": self.csrf, "stars_per_1000_toman": value
+            })
+            self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT value FROM settings WHERE key='stars_per_1000_toman'"
+            ).fetchone()
+        self.assertIsNone(row)
+
+    def test_legacy_payment_endpoints_cannot_enable_unimplemented_methods(self):
+        for path, data in (
+            ("/payments/manual", {"card_number": "1234"}),
+            ("/payments/gateway/zarinpal", {"merchant_id": "test", "enabled": "1"}),
+            ("/payments/gateway/zibal", {"merchant_id": "test", "enabled": "1"}),
+            ("/payments/crypto", {"provider": "manual", "network": "TRC20", "address": "test", "enabled": "1"}),
+        ):
+            response = self.client.post(path, data={"_csrf": self.csrf, **data})
+            self.assertEqual(response.status_code, 410, path)
 
     def test_plan_cards_show_editable_fields(self):
         response = self.client.get("/plans")
