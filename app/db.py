@@ -209,8 +209,13 @@ async def _promotion_price(db,uid,base_amount,code):
  now=await (await db.execute("SELECT datetime('now','localtime') n")).fetchone()
  if promo['starts_at'] and promo['starts_at']>now['n']: raise ValueError('زمان شروع این کمپین نرسیده است.')
  if promo['ends_at'] and promo['ends_at']<now['n']: raise ValueError('مهلت استفاده از این کد تمام شده است.')
- if await (await db.execute("SELECT 1 FROM promotion_redemptions WHERE code=? COLLATE NOCASE AND telegram_id=?",(code,uid))).fetchone():
+ existing=await (await db.execute("SELECT id,status FROM promotion_redemptions WHERE code=? COLLATE NOCASE AND telegram_id=?",(code,uid))).fetchone()
+ if existing and existing['status'] in ('reserved','used'):
   raise ValueError('این کد قبلاً برای حساب شما استفاده یا رزرو شده است.')
+ # A rejected order releases its reservation. Remove that released row so the
+ # UNIQUE(code, telegram_id) constraint still permits this customer to retry.
+ if existing and existing['status']=='released':
+  await db.execute("DELETE FROM promotion_redemptions WHERE id=? AND status='released'",(existing['id'],))
  if promo['max_uses'] is not None:
   used=(await (await db.execute("SELECT COUNT(*) n FROM promotion_redemptions WHERE code=? COLLATE NOCASE AND status IN ('reserved','used')",(code,))).fetchone())['n']
   if used>=int(promo['max_uses']): raise ValueError('ظرفیت استفاده از این کد تکمیل شده است.')
