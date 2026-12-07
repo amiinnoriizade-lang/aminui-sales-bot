@@ -488,6 +488,8 @@ def pay_start(raw_token):
               (str(data["id"]),str(data["checkout_url"]),json.dumps(data,ensure_ascii=False)[:12000],int(row["id"])))
             c.commit()
         return redirect(data["checkout_url"],code=303)
+    except sqlite3.IntegrityError:
+        return page("شناسه تراکنش تکراری",'<section class="glass panel">این TXID قبلاً برای سفارش دیگری ثبت شده است. شناسه تراکنش را بررسی کن.</section>'),409
     except HTTPException:
         raise
     except Exception as exc:
