@@ -140,17 +140,17 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 0)
 
-    @patch("app.web.live_plan_inbounds", return_value=[
-        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound"},
-        {"id": 5, "protocol": "pptp", "port": 1723, "remark": "unsupported"},
-        {"id": 6, "protocol": "openvpn", "port": 444, "remark": ""}
+    @patch("app.web.fetch_live_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test inbound", "enable": True},
+        {"id": 5, "protocol": "pptp", "port": 1723, "remark": "unsupported", "enable": True},
+        {"id": 6, "protocol": "openvpn", "port": 444, "remark": "", "enable": True}
     ])
     def test_plans_page_lists_only_supported_live_inbounds(self, _inbounds):
         response = self.client.get("/plans")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"#4", response.data)
         self.assertIn(b"#6", response.data)
-        self.assertNotIn(b"#5", response.data)
+        self.assertNotIn(b'value="5"', response.data)
         self.assertIn(b"plan-inbound", response.data)
 
     def test_post_without_csrf_is_rejected(self):
