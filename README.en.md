@@ -163,3 +163,55 @@ After installing the bot, run `sudo bash install-web.sh`. The web admin uses the
 **Volume services:** Administrators can create, edit, and deactivate volume services, select a live enabled inbound of the same supported protocol, and configure price per GB per month, duration, minimum/maximum volume, and OpenVPN TCP/UDP transport. Deactivation preserves the service record for order history. The selected inbound is revalidated against the live panel API on save.
 
 The web service listens only on `127.0.0.1:8091`; expose it through an HTTPS reverse proxy. See `install-web.sh` and `deploy/nginx-sales.conf.example` for setup. Do not expose port 8091 directly to the internet.
+
+
+## Additional Web Panel Features
+
+The features below are implemented on the current feature branch. Until this branch is merged into `main`, fresh installations from `main` will not include them.
+
+### Customer portal
+- Customers request a private portal link from the Telegram bot menu.
+- Links use random tokens, expire after 7 days, and are stored as hashes. Creating a new link revokes the previous one.
+- A customer can view only their own accounts and orders. Live usage is shown when the connected VPN-UI API provides it.
+- Customers can revoke their portal links from Telegram.
+- Set the public HTTPS URL in the bot's `.env` file, then restart the bot:
+  `WEB_PUBLIC_URL=https://sales.example.com`
+  `sudo systemctl restart aminui-sales-bot`
+
+### Promotions and referrals
+- Admins can create percentage or fixed-amount coupon codes, define start/end dates and usage limits, and enable or disable campaigns.
+- Reserved coupon redemptions are released when an order is rejected; discounts are not treated as completed sales before successful payment.
+- Every customer has a referral code/link. Self-referrals are rejected.
+- The admin configures the referral wallet reward. It is credited only after the referred customer's first successful purchase and only once per referred customer.
+
+### Inbound monitoring and sales reports
+- The Inbound monitoring page reads live VPN-UI Inbounds and distinguishes enabled, disabled, and unknown states.
+- An API outage is reported as unknown, not as an Inbound failure. Monitoring is read-only and does not restart or modify services.
+- Sales reports support date/status filters and formatted Excel export.
+
+### Multiple admins and permissions
+- The primary admin can create separate staff accounts with passwords of at least 12 characters and assign granular permissions.
+- Permissions cover dashboard, orders, customers, accounts, catalog, finance, reports, promotions, support, representatives, monitoring, audit, and backup/restore.
+- Staff status and permissions are revalidated on each request. Disabled staff accounts lose access.
+- Two-factor authentication (2FA) is intentionally not included.
+
+### Support tickets
+- Filter tickets by status and set status, priority, category, and assignee.
+- Admin replies are delivered to the customer through Telegram.
+
+### Version 1 API
+The primary admin can create and revoke API keys from the API page. A raw key is shown only once; only its SHA-256 hash is stored. Keys are read-only and use separate scopes.
+
+| Endpoint | Required scope | Purpose |
+|---|---|---|
+| `GET /api/v1/summary` | `summary.read` | Customer, active-account, order, and revenue summary |
+| `GET /api/v1/orders?limit=50` | `orders.read` | Orders, capped at 100 rows |
+| `GET /api/v1/inbounds` | `inbounds.read` | Inbounds visible through the connected VPN-UI API |
+
+Example:
+```bash
+curl -H "Authorization: Bearer amin_YOUR_API_KEY" \
+  https://sales.example.com/api/v1/summary
+```
+
+Never put API keys in URLs or source control. HTTP 401 means the key is invalid or lacks the required scope. HTTP 503 from the Inbounds endpoint may indicate that the VPN-UI API is unavailable.
