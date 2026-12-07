@@ -28,6 +28,7 @@ def payment_settings():
         configs={p:get_provider_config(c,p) for p in ("zarinpal","zibal")}
         stars=c.execute("SELECT value FROM settings WHERE key='stars_per_1000_toman'").fetchone()
         manual={k:(c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone() or [""])[0] for k in ("card_number","cardholder_name","payment_instructions","manual_payment_enabled")}
+        c.commit()
     body='<section class="glass panel"><h3>مدیریت کامل درگاه‌ها و رمزارز</h3><p>برای اتصال درگاه رمزارزی میزبانی‌شده، کیف پول‌های BTC / USDT / TRX / BNB و شبکه‌های مختلف، یا API سفارشی وارد شوید.</p><a class="btn" href="/payments/hub">باز کردن مدیریت پیشرفته درگاه‌ها</a></section><section class="grid">'
     body+=('<article class="glass panel"><h3>⭐ پرداخت داخل ربات — Telegram Stars</h3>'
       '<p><strong>فعال برای خرید داخل تلگرام</strong></p><p>برای خدمات دیجیتال داخل ربات، پرداخت با XTR انجام می‌شود.</p>'
