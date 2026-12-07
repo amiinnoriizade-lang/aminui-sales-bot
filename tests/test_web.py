@@ -623,5 +623,30 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+
+    def test_staff_without_customer_manage_permission_cannot_edit_crm(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("""
+                CREATE TABLE admin_users(
+                    id INTEGER PRIMARY KEY, active INTEGER, permissions_json TEXT
+                )
+            """)
+            db.execute(
+                "INSERT INTO admin_users(id,active,permissions_json) VALUES(1,1,'[\"customers.view\"]')"
+            )
+        with self.client.session_transaction() as current_session:
+            current_session.clear()
+            current_session["ok"] = True
+            current_session["role"] = "staff"
+            current_session["staff_id"] = 1
+            current_session["_csrf"] = self.csrf
+        view = self.client.get("/customers/12345")
+        self.assertEqual(view.status_code, 200)
+        edit = self.client.post(
+            "/customers/12345/notes",
+            data={"_csrf": self.csrf, "note": "should be denied"},
+        )
+        self.assertEqual(edit.status_code, 403)
+
 if __name__ == "__main__":
     unittest.main()
