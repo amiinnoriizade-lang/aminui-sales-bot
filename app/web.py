@@ -30,7 +30,11 @@ STAFF_PERMISSION_PREFIXES = {
  "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view",
  "/api/inbound-health": "monitoring.view"
 }
-def _staff_permission(path):
+def _staff_permission(path,method='GET'):
+ if method == 'POST' and path.startswith('/orders/'):
+  return 'orders.manage'
+ if method == 'POST' and path.startswith('/accounts/'):
+  return 'accounts.manage'
  for prefix,permission in STAFF_PERMISSION_PREFIXES.items():
   if path == prefix or (prefix != "/" and path.startswith(prefix+"/")):
    return permission
@@ -52,7 +56,7 @@ def auth(fn):
    except sqlite3.Error:
     app.logger.exception("staff permission lookup failed")
     abort(503)
-   if _staff_permission(request.path) not in session.get("permissions",[]):
+   if _staff_permission(request.path,request.method) not in session.get("permissions",[]):
     abort(403)
   return fn(*a,**kw)
  return inner
