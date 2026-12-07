@@ -398,7 +398,7 @@ Configure the Stars pricing rule in **Bot Admin → Payment Settings**. The defa
 
 ## Brand customization and system health
 
-- Configure the store name, tagline, PNG/JPEG/WebP logo (up to 250 KB), primary/secondary colors, and public HTTPS URL from **Brand Customization**.
+- The same brand settings are also editable from **Bot Admin → Brand Customization** in Telegram.
 - The configured URL is used for customer-portal links. DNS, TLS certificates, and reverse-proxy setup remain server-side tasks.
 - The health center in the web panel and Telegram admin menu reports CPU/RAM/disk, bot/web systemd services, SQLite integrity, VPN-UI connectivity, and latest backup.
 - The bot creates daily SQLite backups in `data/backups`, retains seven days, and alerts administrators when the health state changes.
