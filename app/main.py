@@ -43,7 +43,9 @@ async def main():
   stars=stars_amount_for_toman(int(order['amount']),int(rate_raw))
   payload=await asyncio.to_thread(register_stars_invoice,cfg.database_path,int(order_id),int(telegram_id),stars)
   description=f"{order['protocol'].upper()} | {order['volume_gb']} GB | {order['months']} ماه | سفارش #{order_id}"
-  await bot.send_invoice(chat_id=int(chat_id),title='خرید اشتراک AMIN SALES',
+  brand=await get_setting(cfg.database_path,'brand_name','AMIN SALES')
+  invoice_title=('خرید '+brand)[:32]
+  await bot.send_invoice(chat_id=int(chat_id),title=invoice_title,
    description=description[:255],payload=payload,provider_token='',currency='XTR',
    prices=[LabeledPrice(label=f'سفارش #{order_id}',amount=stars)],start_parameter=f'amin-order-{order_id}')
   return stars
@@ -1685,7 +1687,7 @@ async def main():
     async def send_payment_reminder(uid,message,order_id):
      await bot.send_message(
       uid,escape(message),
-      reply_markup=kb([[('📎 ارسال رسید سفارش',f'remindorder:{order_id}')]])
+      reply_markup=kb([[('⭐ پرداخت سفارش با Stars',f'paystars:{order_id}')]])
      )
     result=await run_sales_reminder_cycle(
      cfg.database_path,send_payment_reminder
