@@ -16,7 +16,7 @@ from io import BytesIO
 
 from flask import Blueprint, request, redirect, flash, abort, send_file
 
-from .web import app, auth, check, token, db, dbpath, page
+from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
 
 bp = Blueprint("web_extra", __name__)
 
@@ -179,20 +179,108 @@ def payment_crypto_save():
 def dynamic_service_admin():
     with closing(db()) as c:
         rows=c.execute("SELECT * FROM dynamic_services ORDER BY protocol,months").fetchall()
-    body='<section class="grid">'
+    inbound_error=None
+    try:
+        live=fetch_live_inbounds()
+    except Exception:
+        app.logger.exception("could not load live Inbounds for dynamic services")
+        live=[]; inbound_error="دریافت Inboundها از VPN-UI ناموفق بود؛ اتصال پنل را بررسی کنید."
+    normalized=[]
+    for item in live or []:
+        if not isinstance(item,dict): continue
+        try: iid=int(item.get("id"))
+        except (TypeError,ValueError): continue
+        proto=str(item.get("protocol") or "unknown").strip().lower()
+        try: port=int(item.get("port") or 0)
+        except (TypeError,ValueError): port=0
+        enabled=item.get("enable") in (True,1,"1")
+        normalized.append({"id":iid,"protocol":proto,"port":port,
+                           "remark":str(item.get("remark") or "")[:100],"enable":enabled})
+    saleable=[x for x in normalized if x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS]
+    add_options=''.join(
+        f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}">'
+        f'#{x["id"]} · {escape(x["protocol"].upper())} · {x["port"]} · {escape(x["remark"] or "بدون توضیح")}</option>'
+        for x in saleable)
+    body='<section class="glass panel"><h3>افزودن سرویس حجمی</h3>'
+    if not saleable:
+        body+='<div class="flash">هیچ Inbound فعال و قابل‌فروش برای موتور فعلی پیدا نشد.</div>'
+    body+=('<form method="post" action="/services/add" class="form-grid">'
+           f'<input type="hidden" name="_csrf" value="{token()}">'
+           '<div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" required placeholder="volume-vless-2m"></div>'
+           '<div><label>Inbound واقعی پنل</label><select class="field" id="service-inbound" name="inbound_id" required>'
+           '<option value="">انتخاب Inbound</option>'+add_options+'</select></div>'
+           '<div><label>پروتکل</label><input class="field" id="service-protocol-label" readonly value="از Inbound انتخاب می‌شود"></div>'
+           '<div><label>قیمت هر گیگ در ماه (تومان)</label><input class="field" type="number" name="rate" min="1" max="10000000" required></div>'
+           '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div>'
+           '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="1" required></div>'
+           '<div><label>حداکثر حجم (GB)</label><input class="field" type="number" name="max_gb" min="1" max="1000" value="100" required></div>'
+           '<div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>'
+           '<div><button class="btn" '+("disabled" if not saleable else "")+'>＋ افزودن سرویس حجمی</button></div></form>'
+           '<script>const s=document.getElementById("service-inbound"),p=document.getElementById("service-protocol-label");s.addEventListener("change",()=>{const o=s.selectedOptions[0];p.value=o&&o.dataset.protocol?o.dataset.protocol.toUpperCase():"از Inbound انتخاب می‌شود";});</script></section>')
+    body+='<section class="glass panel"><h3>تمام Inboundهای موجود در VPN-UI</h3>'
+    if inbound_error: body+='<p class="flash">'+escape(inbound_error)+'</p>'
+    elif normalized:
+        body+='<table><tr><th>ID</th><th>پروتکل</th><th>پورت</th><th>توضیح</th><th>وضعیت</th><th>وضعیت فروش</th></tr>'
+        for x in normalized:
+            supported=x["protocol"] in SUPPORTED_PLAN_PROTOCOLS
+            body+=(f'<tr><td>#{x["id"]}</td><td>{escape(x["protocol"].upper())}</td><td>{x["port"]}</td>'
+                   f'<td>{escape(x["remark"] or "—")}</td><td>{"فعال" if x["enable"] else "غیرفعال"}</td>'
+                   f'<td>{"قابل انتخاب" if supported and x["enable"] else "فقط نمایش"}</td></tr>')
+        body+='</table>'
+    else: body+='<div class="empty">VPN-UI هیچ Inboundی برنگرداند.</div>'
+    body+='</section><section class="grid">'
     for r in rows:
         code=escape(str(r["code"]),quote=True)
+        choices=''.join(
+            f'<option value="{x["id"]}" {"selected" if x["id"]==r["inbound_id"] else ""}>'
+            f'#{x["id"]} · {escape(x["protocol"].upper())} · {x["port"]}</option>'
+            for x in saleable if x["protocol"]==r["protocol"])
         body+=(f'<article class="glass panel"><div style="display:flex;justify-content:space-between"><b>{escape(r["protocol"].upper())}</b><span class="pill">{"فعال" if r["enabled"] else "غیرفعال"}</span></div>'
-          f'<p class="muted">Inbound #{r["inbound_id"]} · {r["months"]} ماه · {escape(r["transport"].upper())}</p>'
           f'<form method="post" action="/services/{code}" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))"><input type="hidden" name="_csrf" value="{token()}">'
+          f'<div class="wide"><label>Inbound فعال همین پروتکل</label><select class="field" name="inbound_id" required>{choices}</select></div>'
           f'<div><label>قیمت هر گیگ در ماه (تومان)</label><input class="field" type="number" name="rate" min="1" max="10000000" value="{r["rate"]}" required></div>'
           f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="{r["months"]}" required></div>'
           f'<div><label>حداقل حجم</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="{r["min_gb"]}" required></div>'
           f'<div><label>حداکثر حجم</label><input class="field" type="number" name="max_gb" min="1" max="1000" value="{r["max_gb"]}" required></div>'
+          f'<div><label>انتقال</label><select class="field" name="transport"><option value="udp" {"selected" if r["transport"]=="udp" else ""}>UDP</option><option value="tcp" {"selected" if r["transport"]=="tcp" else ""}>TCP</option></select></div>'
           f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
-          f'<div><button class="btn">ذخیره سرویس</button></div></form></article>')
+          f'<div><button class="btn">ذخیره تغییرات</button></div></form>'
+          f'<form method="post" action="/services/{code}/delete" onsubmit="return confirm(\'سرویس غیرفعال شود؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف / غیرفعال‌سازی</button></form></article>')
     if not rows: body+='<div class="empty">سرویس حجمی تعریف نشده است.</div>'
     return page("مدیریت سرویس‌های حجمی",body+'</section>')
+
+@bp.post("/services/add")
+@auth
+def dynamic_service_add():
+    check()
+    import re
+    try:
+        code=request.form.get("code","").strip()
+        inbound_id=int(request.form.get("inbound_id",""))
+        rate=int(request.form.get("rate","")); months=int(request.form.get("months",""))
+        minimum=int(request.form.get("min_gb","")); maximum=int(request.form.get("max_gb",""))
+        transport=request.form.get("transport","udp")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}",code): raise ValueError("کد سرویس نامعتبر است.")
+        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=maximum<=1000): raise ValueError("مقادیر قیمت، مدت یا حجم نامعتبر است.")
+        if transport not in ("tcp","udp"): raise ValueError("نوع انتقال نامعتبر است.")
+        from .web import live_plan_inbounds, saleable_inbounds
+        selected=next((x for x in saleable_inbounds(live_plan_inbounds()) if x["id"]==inbound_id),None)
+        if not selected: raise ValueError("Inbound انتخابی در پنل فعال نیست یا موتور فروش فعلی از آن پشتیبانی نمی‌کند.")
+        if selected["protocol"]!="openvpn": transport="udp"
+        with closing(db()) as c:
+            c.execute("INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport) VALUES(?,?,?,?,?,?,?,1,?)",
+                      (code,selected["protocol"],inbound_id,months,rate,minimum,maximum,transport))
+            c.commit()
+        _audit("service.create",f"dynamic service {code} created")
+        flash("سرویس حجمی جدید اضافه شد.")
+    except sqlite3.IntegrityError:
+        flash("کد سرویس تکراری است.")
+    except (ValueError,TypeError) as exc:
+        flash(str(exc) or "اطلاعات سرویس نامعتبر است.")
+    except Exception:
+        app.logger.exception("dynamic service creation failed")
+        flash("ساخت سرویس ناموفق بود؛ اتصال پنل را بررسی کنید.")
+    return redirect("/services")
 
 @bp.post("/services/<code>")
 @auth
@@ -201,18 +289,40 @@ def dynamic_service_update(code):
     try:
         rate=int(request.form["rate"]); months=int(request.form["months"])
         minimum=int(request.form["min_gb"]); maximum=int(request.form["max_gb"])
-        enabled=int(request.form["enabled"])
+        enabled=int(request.form["enabled"]); inbound_id=int(request.form["inbound_id"])
+        transport=request.form.get("transport","udp")
         if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=maximum<=1000 and enabled in (0,1)):
             raise ValueError()
+        if transport not in ("tcp","udp"): raise ValueError()
         with closing(db()) as c:
-            cur=c.execute("UPDATE dynamic_services SET rate=?,months=?,min_gb=?,max_gb=?,enabled=? WHERE code=?",
-                          (rate,months,minimum,maximum,enabled,code))
+            old=c.execute("SELECT protocol FROM dynamic_services WHERE code=?",(code,)).fetchone()
+        if not old: abort(404)
+        from .web import live_plan_inbounds, saleable_inbounds
+        selected=next((x for x in saleable_inbounds(live_plan_inbounds()) if x["id"]==inbound_id),None)
+        if not selected or selected["protocol"]!=old["protocol"]:
+            raise ValueError("Inbound باید فعال و هم‌پروتکل با سرویس باشد.")
+        if old["protocol"]!="openvpn": transport="udp"
+        with closing(db()) as c:
+            cur=c.execute("UPDATE dynamic_services SET inbound_id=?,rate=?,months=?,min_gb=?,max_gb=?,enabled=?,transport=? WHERE code=?",
+                          (inbound_id,rate,months,minimum,maximum,enabled,transport,code))
             c.commit()
         if not cur.rowcount: abort(404)
         _audit("service.update",f"dynamic service {code} updated")
         flash("سرویس حجمی ذخیره شد.")
     except (ValueError,KeyError):
-        flash("مقادیر سرویس نامعتبر است.")
+        flash("مقادیر سرویس یا Inbound انتخابی نامعتبر است.")
+    return redirect("/services")
+
+@bp.post("/services/<code>/delete")
+@auth
+def dynamic_service_delete(code):
+    check()
+    with closing(db()) as c:
+        cur=c.execute("UPDATE dynamic_services SET enabled=0 WHERE code=?",(code,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("service.disable",f"dynamic service {code} disabled; record preserved")
+    flash("سرویس غیرفعال شد؛ سابقه آن حفظ شد.")
     return redirect("/services")
 
 @bp.get("/reports")
