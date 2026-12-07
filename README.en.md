@@ -265,16 +265,30 @@ Version 2 is being delivered in ten independently tested stages. Existing bot, V
 
 All amounts in this representative finance module are integer toman. Settlement approval records an internal payout/debit; the actual bank transfer is performed and reconciled by the administrator outside the application.
 
-### Remaining stages
+### Delivered stages
+1. Representative finance, commission ledger, wallet, and settlement workflow.
 2. Customer CRM and customer history.
 3. Automated renewal reminders and renewal follow-up.
 4. Expanded representative price books, credit policies, quotas, and performance reporting.
 5. Event-based sales automation and retry-safe notifications.
+
+### Remaining stages
 6. Expense tracking, accounting, profit/loss, and reconciliation.
 7. Advanced support workflows and satisfaction feedback.
 8. Session management, security alerts, and expanded audit controls.
 9. White-label branding and message/receipt customization.
 10. System health monitoring and operational alerts.
+
+### Telegram representative portal
+Representatives whose Telegram ID has been linked by the main administrator can use `/rep` or the **Representative portal** bot button. The bot uses the same representative record and permission flags as the web portal and provides:
+- Representative dashboard, paid sales, customers, orders, active subscriptions, commissions, and wallet balances.
+- Representative-scoped order lists and receipt viewing, customer lists, and subscription lists.
+- Wallet ledger, available-to-settle balance, and payout request submission.
+- Performance summaries and the last 30 days of daily sales.
+- Personal price-book display and referral link.
+- Admin-side Telegram account linking, audited in the representative audit log, and settlement approval/rejection from Telegram.
+
+Use `/id` to display a Telegram account ID for administrator linking. Unlinked or inactive representatives cannot open the Telegram portal. Sensitive VPN credentials are never shown in the representative lists. Settlement approval records an internal ledger debit; it does not transfer money through a bank or payment gateway.
 
 See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each stage is merged only after its tests and review pass.
 
