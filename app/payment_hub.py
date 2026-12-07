@@ -220,8 +220,12 @@ def verify_custom_rest_payment(config,verify_url,payment_id,order_id,amount,curr
         response.raise_for_status(); data=response.json()
     data=data.get("data",data)
     paid=str(data.get("status","")).lower() in {"paid","success","succeeded","completed"}
+    try:
+        amount_matches=Decimal(str(data.get("amount")))==Decimal(str(amount))
+    except (InvalidOperation,TypeError):
+        amount_matches=False
     return bool(paid and str(data.get("order_id"))==str(order_id)
-      and str(data.get("amount"))==str(amount) and str(data.get("currency","")).upper()==str(currency).upper()),data
+      and amount_matches and str(data.get("currency","")).upper()==str(currency).upper()),data
 
 def new_hub_token():
     raw=secrets.token_urlsafe(36)
