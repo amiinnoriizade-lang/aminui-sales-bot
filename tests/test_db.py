@@ -171,4 +171,23 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_customer_portal_token_rotation_and_revocation(self):
+  async def go():
+   from app.db import save_customer_portal_token,revoke_customer_portal_tokens,connect
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   await save_customer_portal_token(f,9876,"old-hash","2099-01-01 00:00:00")
+   await save_customer_portal_token(f,9876,"new-hash","2099-01-01 00:00:00")
+   async with connect(f) as db:
+    rows=await (await db.execute("SELECT token_hash,revoked_at FROM customer_portal_tokens ORDER BY token_hash")).fetchall()
+   self.assertIsNotNone(next(x for x in rows if x["token_hash"]=="old-hash")["revoked_at"])
+   self.assertIsNone(next(x for x in rows if x["token_hash"]=="new-hash")["revoked_at"])
+   self.assertEqual(await revoke_customer_portal_tokens(f,9876),1)
+   async with connect(f) as db:
+    row=await (await db.execute("SELECT revoked_at FROM customer_portal_tokens WHERE token_hash='new-hash'")).fetchone()
+   self.assertIsNotNone(row["revoked_at"])
+   os.unlink(f)
+  asyncio.run(go())
+
 if __name__=='__main__': unittest.main()
