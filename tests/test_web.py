@@ -275,6 +275,9 @@ class TestWebAdmin(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["Location"].endswith("/payments"), response.headers.get("Location"))
+        with self.client.session_transaction() as current_session:
+            flashes = current_session.get("_flashes", [])
+        self.assertTrue(any("ذخیره شد" in str(message) for _, message in flashes), flashes)
         with sqlite3.connect(self.db_path) as db:
             value = db.execute(
                 "SELECT value FROM settings WHERE key='card_number'"
