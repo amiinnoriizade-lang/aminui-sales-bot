@@ -31,6 +31,8 @@ STAFF_PERMISSION_PREFIXES = {
  "/api/inbound-health": "monitoring.view"
 }
 def _staff_permission(path,method='GET'):
+ if method == 'POST' and path.startswith('/customers/'):
+  return 'customers.manage'
  if method == 'POST' and path.startswith('/orders/'):
   return 'orders.manage'
  if method == 'POST' and path.startswith('/accounts/'):
@@ -300,8 +302,8 @@ def orders():
 @app.get("/customers")
 @auth
 def customers():
- with db() as c: rows=c.execute("select u.telegram_id,u.username,u.first_seen,count(a.id) account_count from users u left join accounts a on a.telegram_id=u.telegram_id group by u.telegram_id order by u.first_seen desc limit 300").fetchall()
- return page("مشتریان",'<section class="glass panel">'+table(rows,['telegram_id','username','account_count','first_seen'])+'</section>')
+ from .web_crm import render_customers
+ return render_customers()
 @app.get("/accounts")
 @auth
 def accounts():
@@ -494,3 +496,4 @@ from . import web_extra  # noqa: E402,F401
 
 from . import host_monitor  # noqa: E402,F401
 from . import web_representatives  # noqa: E402,F401
+from . import web_crm  # noqa: E402,F401
