@@ -99,6 +99,7 @@ def representatives_admin():
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
             f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
+            + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '
             + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">بازنشانی رمز</button></form></td></tr>'
@@ -639,10 +640,23 @@ def representative_settlement_process(settlement_id, action):
                 str(session.get("user", "admin")),
                 request.form.get("admin_note", ""),
             )
+            settled = conn.execute(
+                "SELECT representative_id,amount,status FROM representative_settlements WHERE id=?",
+                (settlement_id,),
+            ).fetchone()
+            if settled:
+                conn.execute(
+                    """INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,
+                    entity_type,entity_id,detail) VALUES(?, 'admin', ?, 'settlement.' || ?,
+                    'settlement', ?, ?)""",
+                    (settled["representative_id"], str(session.get("user", "admin")),
+                     settled["status"], str(settlement_id), str(settled["amount"])),
+                )
+                conn.commit()
         flash("درخواست تسویه بررسی شد.")
     except ValueError as exc:
         flash(str(exc)[:250])
-    return redirect(request.referrer or "/representatives")
+    return redirect("/representatives")
 
 
 @app.get("/rep/finance")
