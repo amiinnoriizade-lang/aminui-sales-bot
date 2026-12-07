@@ -758,7 +758,7 @@ def customer_portal(token_value):
         except Exception:
             app.logger.exception("customer portal traffic query failed")
     body='<section class="grid">'
-    body+=f'<article class="glass stat"><small>شناسه مشتری</small><strong>{uid}</strong></article>'
+    body+='<article class="glass stat"><small>حساب مشتری</small><strong>فعال</strong></article>'
     body+=f'<article class="glass stat"><small>تعداد اشتراک‌ها</small><strong>{len(accounts)}</strong></article>'
     body+=f'<article class="glass stat"><small>سفارش‌های اخیر</small><strong>{len(orders)}</strong></article>'
     body+='</section><section class="glass panel"><h3>اشتراک‌های من</h3>'
@@ -786,7 +786,12 @@ def customer_portal(token_value):
                    f'<td>{escape(str(o["created_at"]))}</td></tr>')
         body+='</table>'
     body+='</section><section class="glass panel"><p class="muted">برای خرید یا تمدید سرویس، از ربات تلگرام فروشگاه اقدام کنید. لینک این صفحه محرمانه است و پس از ۷ روز منقضی می‌شود.</p></section>'
-    return page("پنل اختصاصی مشتری",body,nav=False)
+    response=page("پنل اختصاصی مشتری",body,nav=False)
+    response.headers["Cache-Control"]="no-store, private"
+    response.headers["Pragma"]="no-cache"
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Robots-Tag"]="noindex, nofollow"
+    return response
 
 
 @bp.get("/support")
