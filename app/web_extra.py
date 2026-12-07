@@ -37,6 +37,14 @@ def _ensure_tables(c):
         c.execute("ALTER TABLE support_messages ADD COLUMN admin_reply TEXT")
     if "replied_at" not in cols:
         c.execute("ALTER TABLE support_messages ADD COLUMN replied_at TEXT")
+    if "status" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN status TEXT NOT NULL DEFAULT 'open'")
+    if "priority" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'")
+    if "category" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
+    if "assigned_to" not in cols:
+        c.execute("ALTER TABLE support_messages ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''")
 
 def _audit(action, detail=""):
     with closing(db()) as c:
@@ -784,22 +792,63 @@ def customer_portal(token_value):
 @bp.get("/support")
 @auth
 def support_inbox():
+    status=request.args.get("status","all")
+    if status not in ("all","open","in_progress","answered","closed"): abort(400)
     with closing(db()) as c:
         _ensure_tables(c)
-        rows=c.execute("SELECT * FROM support_messages ORDER BY id DESC LIMIT 200").fetchall()
-    body='<section class="glass panel"><h3>پیام‌های پشتیبانی</h3>'
-    if not rows: body+='<div class="empty">پیام پشتیبانی ثبت نشده است.</div>'
+        if status=="all":
+            rows=c.execute("SELECT * FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300").fetchall()
+        else:
+            rows=c.execute("SELECT * FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300",(status,)).fetchall()
+    labels={"open":"باز","in_progress":"در حال پیگیری","answered":"پاسخ داده‌شده","closed":"بسته"}
+    body='<section class="glass panel"><h3>تیکت‌ها و پیام‌های پشتیبانی</h3><div style="display:flex;gap:8px;flex-wrap:wrap">'
+    for value,label in (("all","همه"),("open","باز"),("in_progress","در حال پیگیری"),("answered","پاسخ داده‌شده"),("closed","بسته")):
+        body+=f'<a class="btn" href="/support?status={value}">{label}</a>'
+    body+='</div>'
+    if not rows: body+='<div class="empty">تیکتی در این وضعیت ثبت نشده است.</div>'
     for r in rows:
-        body+=('<article class="glass panel"><p><b>کاربر:</b> '+str(r["telegram_id"])+' · '+escape(str(r["created_at"]))+'</p>'
-               '<p>'+escape(str(r["message"]))+'</p>')
+        body+=(f'<article class="glass panel"><p><b>تیکت #{r["id"]}</b> · کاربر {r["telegram_id"]} · {escape(str(r["created_at"]))}</p>'
+               f'<p>{escape(str(r["message"]))}</p>'
+               f'<p class="muted">وضعیت: {labels.get(r["status"],"باز")} · اولویت: {escape(str(r["priority"]))} · دسته: {escape(str(r["category"]))} · مسئول: {escape(str(r["assigned_to"] or "تعیین‌نشده"))}</p>')
         if r["admin_reply"]:
-            body+='<p class="pill">پاسخ داده شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+            body+='<p class="pill">آخرین پاسخ ارسال‌شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
         else:
             body+=(f'<form method="post" action="/support/{int(r["id"])}/reply"><input type="hidden" name="_csrf" value="{token()}">'
                    '<textarea class="field" name="reply" rows="3" maxlength="3000" required style="width:100%;max-width:none" placeholder="پاسخ به مشتری"></textarea>'
                    '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
-        body+='</article>'
-    return page("مرکز پشتیبانی",body+'</section>')
+        body+=(f'<form method="post" action="/support/{int(r["id"])}/update" class="form-grid"><input type="hidden" name="_csrf" value="{token()}">'
+               '<div><label>وضعیت</label><select class="field" name="status">'
+               +''.join(f'<option value="{v}" {"selected" if r["status"]==v else ""}>{label}</option>' for v,label in labels.items())+
+               '</select></div><div><label>اولویت</label><select class="field" name="priority">'
+               +''.join(f'<option value="{v}" {"selected" if r["priority"]==v else ""}>{label}</option>' for v,label in (("low","کم"),("normal","عادی"),("high","زیاد"),("urgent","فوری")))+
+               '</select></div><div><label>دسته‌بندی</label><select class="field" name="category">'
+               +''.join(f'<option value="{v}" {"selected" if r["category"]==v else ""}>{label}</option>' for v,label in (("general","عمومی"),("payment","پرداخت"),("technical","فنی"),("account","حساب کاربری")))+
+               '</select></div><div><label>مسئول پیگیری</label><input class="field" name="assigned_to" maxlength="80" value="{escape(str(r["assigned_to"] or ""),quote=True)}"></div>'
+               '<div><button class="btn">ذخیره وضعیت تیکت</button></div></form></article>')
+    return page("مرکز تیکت و پشتیبانی",body+'</section>')
+
+
+@bp.post("/support/<int:message_id>/update")
+@auth
+def support_ticket_update(message_id):
+    check()
+    status=request.form.get("status","")
+    priority=request.form.get("priority","")
+    category=request.form.get("category","")
+    assigned=request.form.get("assigned_to","").strip()[:80]
+    if status not in ("open","in_progress","answered","closed") or priority not in ("low","normal","high","urgent") or category not in ("general","payment","technical","account"):
+        flash("وضعیت، اولویت یا دسته‌بندی تیکت معتبر نیست.")
+        return redirect("/support")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        cur=c.execute("UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=? WHERE id=?",
+                      (status,priority,category,assigned,message_id))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("support.ticket.update",f"ticket {message_id} status={status} priority={priority}")
+    flash("اطلاعات تیکت ذخیره شد.")
+    return redirect("/support")
+
 
 @bp.post("/support/<int:message_id>/reply")
 @auth
@@ -825,11 +874,12 @@ def support_reply(message_id):
         flash("ارسال پاسخ در تلگرام ناموفق بود؛ پاسخ ذخیره نشد.")
         return redirect("/support")
     with closing(db()) as c:
-        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP WHERE id=?",(reply,message_id))
+        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP,status='answered' WHERE id=?",(reply,message_id))
         c.commit()
     _audit("support.reply",f"support message {message_id} replied")
     flash("پاسخ برای مشتری در تلگرام ارسال شد.")
     return redirect("/support")
+
 
 def _panel_client():
     from .config import load_config
