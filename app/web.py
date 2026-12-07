@@ -118,11 +118,13 @@ def _security_session_guard():
  with closing(db()) as conn:
   _ensure_security_tables(conn)
   row=conn.execute("SELECT * FROM web_sessions WHERE id=?",(int(sid),)).fetchone()
+  expected_type,expected_id,expected_username=_security_identity()
   if (not row or row["revoked_at"] or row["expires_at"]<=__import__("datetime").datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-      or not hmac.compare_digest(str(row["token_hash"]),token_hash)):
+      or not hmac.compare_digest(str(row["token_hash"]),token_hash)
+      or row["user_type"]!=expected_type or row["user_id"]!=expected_id):
    conn.commit()
    session.clear()
-   flash("نشست شما پایان یافته یا توسط مدیر لغو شده است؛ دوباره وارد شوید.")
+   flash("نشست شما پایان یافته یا اعتبار آن تغییر کرده است؛ دوباره وارد شوید.")
    return redirect("/login")
   if row["ip_address"]!=ip:
    conn.execute("""INSERT INTO security_events
