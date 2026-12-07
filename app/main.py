@@ -1015,7 +1015,7 @@ async def main():
   if 'finance.manage' in perms: rows.append([('💰 حسابداری','tgfinance:home')])
   if 'system.view' in perms: rows.append([('🖥 وضعیت سیستم','tgops:health')])
   if 'settings.manage' in perms: rows.append([('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')])
-  rows.append([('⬅️ بازگشت به پنل اپراتور','tgstaff:home')])
+  rows.append([('🔄 بروزرسانی دسترسی‌ها','tgstaff:home')])
   if len(rows)==1: return await c.message.answer('برای حساب شما هیچ مجوز تلگرامی فعالی تعریف نشده است.')
   return await c.message.answer(f"👨‍💻 اپراتور: <b>{escape(staff['username'])}</b>\nدسترسی‌ها از حساب وب‌پنل خوانده می‌شوند.",reply_markup=kb(rows))
 
