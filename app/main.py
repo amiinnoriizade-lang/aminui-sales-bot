@@ -31,8 +31,9 @@ async def main():
   parts=(m.text or '').split(maxsplit=1)
   payload=parts[1].strip() if len(parts)>1 else ''
   referral_code=payload[4:] if payload.startswith('ref_') else None
-  await save_user(cfg.database_path,m.from_user,referral_code=referral_code)
-  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
+  friend_code=payload[7:] if payload.startswith('friend_') else None
+  await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)
+  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🎁 دعوت دوستان و پاداش','referral')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
   if admin(m.from_user.id): rows.append([('⚙️ مدیریت ربات','admin:home')])
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   await m.answer(escape(welcome),reply_markup=kb(rows))
@@ -242,6 +243,27 @@ async def main():
   except Exception as e:
    logging.exception('trial provisioning failed for telegram user %s',c.from_user.id)
    await c.message.answer('سهمیه تست رزرو شد اما ساخت یا ثبت حساب کامل نشد. مدیر باید پنل و وضعیت حساب را بررسی کند: '+escape(str(e)[:250]))
+ @dp.callback_query(F.data=='referral')
+ async def referral_center(c:CallbackQuery):
+  await c.answer()
+  try:
+   code=await customer_referral_code(cfg.database_path,c.from_user.id)
+   stats=await customer_referral_stats(cfg.database_path,c.from_user.id)
+   me=await bot.get_me()
+   link=f"https://t.me/{me.username}?start=friend_{code}"
+   reward=await get_setting(cfg.database_path,'referral_reward_amount','10000')
+   await c.message.answer(
+    f"🎁 <b>دعوت دوستان و دریافت اعتبار</b>\\n\\n"
+    f"لینک اختصاصی شما:\\n<code>{escape(link)}</code>\\n\\n"
+    f"دعوت‌شده‌ها: {stats['total']} نفر\\n"
+    f"خرید موفق از طریق لینک: {stats['rewarded']} نفر\\n"
+    f"اعتبار کیف پول: {stats['balance']:,} تومان\\n"
+    f"کل پاداش کسب‌شده: {stats['earned']:,} تومان\\n\\n"
+    f"با اولین خرید موفق دوستتان، {int(reward):,} تومان اعتبار به کیف پول شما اضافه می‌شود."
+   )
+  except Exception:
+   logging.exception("customer referral page failed")
+   await c.message.answer("نمایش بخش معرفی دوستان موقتاً ممکن نیست؛ دوباره تلاش کنید.")
  @dp.callback_query(F.data=='customerportal')
  async def customer_portal_link(c:CallbackQuery):
   await c.answer()
