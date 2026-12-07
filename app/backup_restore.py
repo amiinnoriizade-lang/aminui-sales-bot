@@ -16,8 +16,8 @@ from io import BytesIO
 FORMAT = "amin-sales-full-backup"
 FORMAT_VERSION = 1
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
-MAX_DATABASE_BYTES = 2 * 1024 * 1024 * 1024
-MAX_INBOUNDS_BYTES = 128 * 1024 * 1024
+MAX_DATABASE_BYTES = 512 * 1024 * 1024
+MAX_INBOUNDS_BYTES = 64 * 1024 * 1024
 
 
 class BackupError(ValueError):
@@ -249,9 +249,10 @@ def atomic_install(database_path: str | Path, database_data: bytes,
     safety = Path(safety_dir) / datetime.now().strftime("pre-restore-%Y%m%d-%H%M%S")
     safety.mkdir(parents=True, exist_ok=False)
     safety.chmod(0o700)
-    if db_target.exists():
+    had_db, had_env = db_target.exists(), env_target.exists()
+    if had_db:
         shutil.copy2(db_target, safety / "database-before-restore.sqlite3")
-    if env_target.exists():
+    if had_env:
         shutil.copy2(env_target, safety / ".env-before-restore")
     (safety / "README.txt").write_text(
         "Automatic safety copy created before AMIN SALES restore. Contains secrets; keep private.\n",
@@ -273,10 +274,16 @@ def atomic_install(database_path: str | Path, database_data: bytes,
         os.replace(tmp_db, db_target)
         os.replace(tmp_env, env_target)
     except Exception:
-        if (safety / "database-before-restore.sqlite3").exists():
+        if had_db and (safety / "database-before-restore.sqlite3").exists():
             shutil.copy2(safety / "database-before-restore.sqlite3", db_target)
-        if (safety / ".env-before-restore").exists():
+        elif not had_db:
+            try: db_target.unlink()
+            except FileNotFoundError: pass
+        if had_env and (safety / ".env-before-restore").exists():
             shutil.copy2(safety / ".env-before-restore", env_target)
+        elif not had_env:
+            try: env_target.unlink()
+            except FileNotFoundError: pass
         raise
     finally:
         for item in (tmp_db, tmp_env):
