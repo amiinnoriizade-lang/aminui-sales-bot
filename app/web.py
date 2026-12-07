@@ -20,10 +20,29 @@ def token():
  return session["_csrf"]
 def check():
  if not hmac.compare_digest(str(request.form.get("_csrf","")),str(session.get("_csrf","!"))): abort(400)
+STAFF_PERMISSION_PREFIXES = {
+ "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view",
+ "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
+ "/welcome": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
+ "/promotions": "promotions.manage", "/support": "support.manage",
+ "/representatives": "representatives.manage", "/backup": "system.backup",
+ "/restore": "system.restore", "/activity": "audit.view", "/system": "system.view",
+ "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view",
+ "/api/inbound-health": "monitoring.view"
+}
+def _staff_permission(path):
+ for prefix,permission in STAFF_PERMISSION_PREFIXES.items():
+  if path == prefix or (prefix != "/" and path.startswith(prefix+"/")):
+   return permission
+ return "admin.manage"
+
 def auth(fn):
  @wraps(fn)
  def inner(*a,**kw):
   if not session.get("ok"): return redirect(url_for("login"))
+  if session.get("role") == "staff":
+   if _staff_permission(request.path) not in session.get("permissions",[]):
+    abort(403)
   return fn(*a,**kw)
  return inner
 
@@ -152,7 +171,7 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
  return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 @app.get("/login")
@@ -164,6 +183,16 @@ def login_post():
  if hmac.compare_digest(request.form.get("username",""),USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
   session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();return redirect("/")
  try:
+  from werkzeug.security import check_password_hash
+  with closing(db()) as c:
+   c.execute("CREATE TABLE IF NOT EXISTS admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+   staff=c.execute("SELECT * FROM admin_users WHERE username=? COLLATE NOCASE AND active=1",(request.form.get("username","").strip(),)).fetchone()
+  if staff and check_password_hash(staff["password_hash"],request.form.get("password","")):
+   session.clear();session["ok"]=True;session["role"]="staff"
+   session["staff_id"]=int(staff["id"]);session["staff_username"]=staff["username"]
+   try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
+   except (TypeError,ValueError): session["permissions"]=[]
+   session.permanent=True;token();return redirect("/")
   from .resellers import ensure_schema, authenticate_representative
   with closing(db()) as c:
    ensure_schema(c)
