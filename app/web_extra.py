@@ -466,22 +466,22 @@ def customer_portal(token_value):
         ).fetchall()
     usage_by_account={}
     if accounts:
-        client=_panel_client()
-        async def read_usage():
-            result={}
-            try:
-                for account in accounts[:100]:
-                    try:
-                        traffic=await client.get_client_traffic(account["panel_identity"])
-                        up=max(0,int(traffic.get("up") or 0))
-                        down=max(0,int(traffic.get("down") or 0))
-                        result[int(account["id"])]=up+down
-                    except Exception:
-                        app.logger.warning("customer portal traffic unavailable for account %s",account["id"])
-                return result
-            finally:
-                await client.close()
         try:
+            client=_panel_client()
+            async def read_usage():
+                result={}
+                try:
+                    for account in accounts[:100]:
+                        try:
+                            traffic=await client.get_client_traffic(account["panel_identity"])
+                            up=max(0,int(traffic.get("up") or 0))
+                            down=max(0,int(traffic.get("down") or 0))
+                            result[int(account["id"])]=up+down
+                        except Exception:
+                            app.logger.warning("customer portal traffic unavailable for account %s",account["id"])
+                    return result
+                finally:
+                    await client.close()
             usage_by_account=asyncio.run(read_usage())
         except Exception:
             app.logger.exception("customer portal traffic query failed")
