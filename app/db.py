@@ -420,3 +420,8 @@ async def save_customer_portal_token(path, telegram_id, token_hash, expires_at):
   await db.execute('UPDATE customer_portal_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND revoked_at IS NULL',(telegram_id,))
   await db.execute('INSERT INTO customer_portal_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,?)',(token_hash,telegram_id,expires_at))
   await db.commit()
+async def revoke_customer_portal_tokens(path, telegram_id):
+ async with connect(path) as db:
+  cur=await db.execute("UPDATE customer_portal_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND revoked_at IS NULL",(telegram_id,))
+  await db.commit()
+  return cur.rowcount
