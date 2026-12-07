@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+import sqlite3
+from werkzeug.exceptions import HTTPException
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -486,6 +488,8 @@ def pay_start(raw_token):
               (str(data["id"]),str(data["checkout_url"]),json.dumps(data,ensure_ascii=False)[:12000],int(row["id"])))
             c.commit()
         return redirect(data["checkout_url"],code=303)
+    except HTTPException:
+        raise
     except Exception as exc:
         app.logger.exception("hosted payment creation failed")
         return page("ساخت پرداخت ناموفق",'<section class="glass panel">درگاه نتوانست پرداخت را ایجاد کند. اطلاعات اتصال و وضعیت پذیرنده را بررسی کنید.</section>'),502
@@ -504,6 +508,8 @@ def hosted_return(raw_token):
             c.commit()
         if ok: return page("پرداخت تأیید شد",'<section class="glass panel"><h2>پرداخت با موفقیت تأیید شد</h2><p>سفارش برای بررسی و تحویل سرویس به مدیر ارسال شد.</p></section>')
         return page("در انتظار تأیید",'<section class="glass panel">پرداخت هنوز در وضعیت نهایی نیست. پس از تأیید شبکه، وضعیت سفارش به‌روزرسانی می‌شود.</section>')
+    except HTTPException:
+        raise
     except Exception:
         app.logger.exception("hosted payment return verification failed")
         return page("در انتظار تأیید",'<section class="glass panel">نتیجه پرداخت هنوز از API درگاه تأیید نشده است. سفارش تحویل داده نشده است.</section>'),503
@@ -529,6 +535,8 @@ def hosted_webhook(method_key):
                 _verify_hosted_and_mark(c,row,method)
                 c.commit()
         return ("ok",200)
+    except HTTPException:
+        raise
     except Exception:
         app.logger.exception("payment webhook failed")
         return ("verification failed",503)
