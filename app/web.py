@@ -211,7 +211,7 @@ def plans():
     f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
     f'<div><button class="btn">ذخیره تغییرات</button></div></form></article>')
  html+='</section>'
- return page("مدیریت پلن‌های فروش",html+'</table></section>')
+ return page("مدیریت پلن‌های فروش",html)
 @app.post("/plans/add")
 @auth
 def plan_add():
