@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS promotion_redemptions(
  created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(code,telegram_id));
 CREATE INDEX IF NOT EXISTS idx_promotion_redemptions_code ON promotion_redemptions(code,status);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customer_referral_codes(telegram_id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE COLLATE NOCASE, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS customer_referrals(invited_telegram_id INTEGER PRIMARY KEY, referrer_telegram_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', reward_amount INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, rewarded_at TEXT);
 CREATE TABLE IF NOT EXISTS customer_wallets(telegram_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
