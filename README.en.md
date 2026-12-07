@@ -347,3 +347,13 @@ See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each 
 - Customers can rate a closed ticket from 1–5; only the ticket owner can submit one rating.
 - Telegram and web replies are attached to the same ticket; legacy user-based reply buttons remain supported.
 - Existing tickets are backfilled into the conversation history without duplicating messages.
+
+
+### Stage 8 — Security sessions and event monitoring
+- Server-side sessions for admins, staff, and representatives; only SHA-256 token hashes are stored.
+- Sliding eight-hour session expiry and per-request validation bound to the authenticated account.
+- View active sessions, revoke one session, or sign out all other sessions while keeping the current one.
+- Audit successful/failed logins, rate-limit lockouts, new-IP logins, and IP changes during active sessions.
+- Risk levels and recent security events are shown in the security dashboard.
+- Separate `security.view` and `security.manage` staff permissions.
+- Two-factor authentication (2FA) remains intentionally out of scope, as requested.
