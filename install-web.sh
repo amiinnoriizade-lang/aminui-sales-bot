@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-APP_DIR="\${APP_DIR:-/opt/aminui-sales-bot}"
+APP_DIR="${APP_DIR:-/opt/aminui-sales-bot}"
 if [[ $EUID -ne 0 ]]; then echo "Run as root" >&2; exit 1; fi
 cd "$APP_DIR"; [[ -f .env ]] || { echo ".env missing; install bot first" >&2; exit 1; }
 .venv/bin/python -m pip install -r requirements.txt
@@ -11,7 +11,7 @@ print(dotenv_values(".env").get(sys.argv[1]) or "")
 PY
 }
 u="$(getv WEB_ADMIN_USER)"; p="$(getv WEB_ADMIN_PASSWORD)"; s="$(getv WEB_SESSION_SECRET)"
-if [[ -z "$p" ]]; then read -r -p "Web admin username [admin]: " v; u="\${v:-admin}"; while true; do read -r -s -p "Web admin password (min 14 chars): " p; echo; [[ \${#p} -ge 14 ]] && break; echo "Password too short."; done; fi
+if [[ -z "$p" ]]; then read -r -p "Web admin username [admin]: " v; u="${v:-admin}"; while true; do read -r -s -p "Web admin password (min 14 chars): " p; echo; [[ ${#p} -ge 14 ]] && break; echo "Password too short."; done; fi
 [[ -n "$s" ]] || s="$(.venv/bin/python -c 'import secrets;print(secrets.token_urlsafe(48))')"
 export WEB_ADMIN_USER="$u" WEB_ADMIN_PASSWORD="$p" WEB_SESSION_SECRET="$s"
 .venv/bin/python - <<'PY'
