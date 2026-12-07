@@ -260,13 +260,18 @@ def payment_settings():
         _ensure_tables(c)
         values={k:_setting(c,k,d) for k,d in {
             "card_number":"","cardholder_name":"",
-            "payment_instructions":"تنظیم قدیمی؛ برای سفارش‌های جدید ربات استفاده نمی‌شود."
+            "payment_instructions":"تنظیم قدیمی؛ برای سفارش‌های جدید ربات استفاده نمی‌شود.",
+            "stars_per_1000_toman":"1"
         }.items()}
     body='<section class="grid">'
     body+=('<article class="glass panel"><h3>⭐ پرداخت داخل ربات — Telegram Stars</h3>'
            '<p><strong>وضعیت: پیاده‌سازی شده در ربات</strong></p>'
            '<p>خرید و تمدید داخل تلگرام با ارز XTR انجام می‌شود. فاکتور، بررسی مالک سفارش و مبلغ، ثبت پرداخت موفق، جلوگیری از callback تکراری، دفتر تطبیق مالی و استرداد پیش از تحویل در کد ربات وجود دارد.</p>'
-           '<p class="muted">برای Stars کلید پذیرنده بانکی یا Provider Token وارد نمی‌شود. نرخ Stars را از منوی مدیریت ربات ← تنظیمات پرداخت تغییر دهید. پیش از فروش واقعی، دسترسی حساب مالک ربات به پرداخت Stars و پرداخت آزمایشی را بررسی کنید.</p>'
+           '<p class="muted">برای Stars کلید پذیرنده بانکی یا Provider Token وارد نمی‌شود. نرخ زیر در همان تنظیم مشترک ربات ذخیره می‌شود. پیش از فروش واقعی، دسترسی حساب مالک ربات به پرداخت Stars و پرداخت آزمایشی را بررسی کنید.</p>'
+           '<form method="post" action="/payments/stars" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'">'
+           +'<div><label>نرخ فروش Stars به‌ازای هر ۱٬۰۰۰ تومان</label><input class="field" type="number" name="stars_per_1000_toman" min="1" max="1000" step="1" required value="'+escape(values["stars_per_1000_toman"],quote=True)+'"></div>'
+           +'<div><button class="btn">ذخیره نرخ Stars</button></div></form>'
+           '<p class="muted">فرمول: ceil(مبلغ نهایی تومان × نرخ ÷ ۱٬۰۰۰). نرخ جدید فقط روی فاکتورهای جدید اعمال می‌شود.</p>'
            '<p><a href="https://core.telegram.org/bots/payments-stars" target="_blank" rel="noopener">مستندات رسمی Telegram Stars</a></p></article>')
     body+=('<article class="glass panel"><h3>🏦 کارت‌به‌کارت قدیمی</h3>'
            '<p><strong>وضعیت: غیرفعال برای سفارش‌های جدید</strong></p>'
@@ -293,6 +298,31 @@ def payment_settings():
            '<li>پرداخت تکراری، callback جعلی، مبلغ اشتباه، لغو پرداخت، timeout، استرداد و تحویل تکراری باید تست شوند.</li>'
            '<li>پس از تست sandbox، یک تراکنش کم‌مبلغ واقعی و تطبیق با پنل پذیرنده انجام شود.</li></ol></section>')
     return page("روش‌های پرداخت و وضعیت اتصال",body)
+
+@bp.post("/payments/stars")
+@auth
+def payment_stars_save():
+    check()
+    raw=request.form.get("stars_per_1000_toman","").strip()
+    try:
+        rate=int(raw)
+        if str(rate)!=raw or not 1<=rate<=1000:
+            raise ValueError()
+    except (TypeError,ValueError):
+        flash("نرخ Stars باید عدد صحیحی بین ۱ تا ۱٬۰۰۰ باشد.")
+        return redirect("/payments")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute(
+            "INSERT INTO settings(key,value) VALUES('stars_per_1000_toman',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(rate),),
+        )
+        c.commit()
+    _audit("payments.stars.update",f"Telegram Stars pricing rate updated to {rate}")
+    flash("نرخ قیمت‌گذاری Telegram Stars ذخیره شد؛ فاکتورهای جدید از این نرخ استفاده می‌کنند.")
+    return redirect("/payments")
+
 
 @bp.post("/payments/manual")
 @auth
