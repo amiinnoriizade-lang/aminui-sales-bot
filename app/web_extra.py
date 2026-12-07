@@ -176,6 +176,83 @@ def payment_crypto_save():
     return redirect("/payments")
 
 
+
+@bp.get("/promotions")
+@auth
+def promotions_page():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT p.*,COUNT(CASE WHEN r.status IN ('reserved','used') THEN 1 END) uses FROM promotion_codes p LEFT JOIN promotion_redemptions r ON r.code=p.code GROUP BY p.code ORDER BY p.created_at DESC").fetchall()
+    body=('<section class="glass panel"><h3>ساخت کد تخفیف</h3><form method="post" action="/promotions/add" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          '<div><label>کد تخفیف</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{3,40}" maxlength="40" required></div>'
+          '<div><label>نوع تخفیف</label><select class="field" name="discount_type"><option value="percent">درصدی</option><option value="fixed">مبلغ ثابت (تومان)</option></select></div>'
+          '<div><label>مقدار تخفیف</label><input class="field" type="number" name="discount_value" min="1" max="1000000000" required></div>'
+          '<div><label>حداکثر استفاده</label><input class="field" type="number" name="max_uses" min="1" max="1000000"></div>'
+          '<div><label>شروع کمپین</label><input class="field" type="datetime-local" name="starts_at"></div>'
+          '<div><label>پایان کمپین</label><input class="field" type="datetime-local" name="ends_at"></div>'
+          '<div><button class="btn">ایجاد کد تخفیف</button></div></form>'
+          '<p class="muted">کدها هنگام ثبت سفارش رزرو می‌شوند و پس از پرداخت موفق قطعی خواهند شد.</p></section>')
+    body+='<section class="glass panel"><h3>کمپین‌ها و کدها</h3>'
+    if not rows: body+='<div class="empty">هنوز کد تخفیفی ایجاد نشده است.</div>'
+    else:
+        body+='<table><tr><th>کد</th><th>تخفیف</th><th>استفاده</th><th>محدودیت</th><th>وضعیت</th><th>عملیات</th></tr>'
+        for r in rows:
+            amount=(f'{r["discount_value"]}٪' if r["discount_type"]=="percent" else f'{int(r["discount_value"]):,} تومان')
+            limit=str(r["max_uses"]) if r["max_uses"] is not None else "نامحدود"
+            body+=(f'<tr><td><b>{escape(r["code"])}</b></td><td>{amount}</td><td>{r["uses"]}</td><td>{limit}</td>'
+                   f'<td>{"فعال" if r["enabled"] else "غیرفعال"}</td><td>'
+                   f'<form method="post" action="/promotions/{escape(r["code"],quote=True)}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
+                   f'<button class="btn">{"غیرفعال‌سازی" if r["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
+        body+='</table>'
+    return page("تخفیف‌ها و کمپین‌ها",body)
+
+
+@bp.post("/promotions/add")
+@auth
+def promotion_add():
+    check()
+    import re
+    code=request.form.get("code","").strip().upper()
+    kind=request.form.get("discount_type","")
+    try:
+        value=int(request.form.get("discount_value",""))
+        limit_raw=request.form.get("max_uses","").strip()
+        limit=int(limit_raw) if limit_raw else None
+        start=request.form.get("starts_at","").strip().replace("T"," ") or None
+        end=request.form.get("ends_at","").strip().replace("T"," ") or None
+        if not re.fullmatch(r"[A-Z0-9_-]{3,40}",code): raise ValueError()
+        if kind not in ("percent","fixed") or value<1 or value>1000000000: raise ValueError()
+        if kind=="percent" and value>90: raise ValueError()
+        if limit is not None and not 1<=limit<=1000000: raise ValueError()
+        if start and end and start>=end: raise ValueError()
+        with closing(db()) as c:
+            _ensure_tables(c)
+            c.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses,starts_at,ends_at) VALUES(?,?,?,?,?,?)",(code,kind,value,limit,start,end))
+            c.commit()
+        _audit("promotion.create",f"promotion {code} created")
+        flash("کد تخفیف ایجاد شد.")
+    except sqlite3.IntegrityError:
+        flash("این کد قبلاً ثبت شده است.")
+    except (ValueError,TypeError):
+        flash("اطلاعات کمپین نامعتبر است.")
+    return redirect("/promotions")
+
+
+@bp.post("/promotions/<code>/toggle")
+@auth
+def promotion_toggle(code):
+    check()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        cur=c.execute("UPDATE promotion_codes SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE code=?",(code,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("promotion.toggle",f"promotion {code} toggled")
+    flash("وضعیت کد تخفیف تغییر کرد.")
+    return redirect("/promotions")
+
+
 @bp.get("/services")
 @auth
 def dynamic_service_admin():
