@@ -90,7 +90,7 @@ def payment_manual_save():
     if len(vals["card_number"])>64 or len(vals["cardholder_name"])>120 or len(vals["payment_instructions"])>2000:
         flash("یکی از مقادیر بیش از حد مجاز طولانی است.")
         return redirect("/payments")
-    if enabled and (len(re.sub(r"\D","",vals["card_number"]))<16 or not vals["cardholder_name"]):
+    if enabled == "1" and (len(re.sub(r"\D","",vals["card_number"]))<16 or not vals["cardholder_name"]):
         flash("برای فعال‌سازی، شماره کارت معتبر و نام صاحب کارت را وارد کنید.")
         return redirect("/payments")
     with closing(db()) as c:
