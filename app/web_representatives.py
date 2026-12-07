@@ -322,3 +322,129 @@ def representative_password_change():
         conn.commit()
     flash("رمز عبور تغییر کرد.")
     return redirect("/rep")
+
+
+@app.get("/representatives/<int:rep_id>/settings")
+@auth
+def representative_settings(rep_id):
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        row = conn.execute("SELECT * FROM representatives WHERE id=?", (rep_id,)).fetchone()
+    if not row:
+        abort(404)
+    import json
+    try:
+        protocols = ", ".join(json.loads(row["allowed_protocols_json"] or "[]"))
+    except (TypeError, ValueError):
+        protocols = ""
+    try:
+        inbounds = ", ".join(str(x) for x in json.loads(row["allowed_inbounds_json"] or "[]"))
+    except (TypeError, ValueError):
+        inbounds = ""
+    try:
+        permissions = json.loads(row["permissions_json"] or "{}")
+    except (TypeError, ValueError):
+        permissions = {}
+    def checked(key):
+        return "checked" if permissions.get(key, True) else ""
+    fields = [
+        ("حداکثر مشتری", "max_customers", row["max_customers"]),
+        ("حداکثر اشتراک فعال", "max_active_accounts", row["max_active_accounts"]),
+        ("سقف فروش روزانه (تعداد)", "daily_sales_limit", row["daily_sales_limit"]),
+        ("سقف فروش ماهانه (تعداد)", "monthly_sales_limit", row["monthly_sales_limit"]),
+        ("اعتبار مجاز (تومان)", "credit_limit", row["credit_limit"]),
+        ("موجودی کیف پول (تومان)", "wallet_balance", row["wallet_balance"]),
+    ]
+    body = '<section class="glass panel"><form method="post" class="form-grid">'
+    body += f'<input type="hidden" name="_csrf" value="{token()}">'
+    body += f'<div><label>پروتکل‌های مجاز (خالی = همه)</label><input class="field" name="protocols" value="{escape(protocols, quote=True)}"></div>'
+    body += f'<div><label>شناسه Inboundهای مجاز (خالی = همه)</label><input class="field" name="inbounds" value="{escape(inbounds, quote=True)}"></div>'
+    for label, key, value in fields:
+        body += f'<div><label>{label}</label><input class="field" type="number" name="{key}" min="0" value="{"" if value is None else value}"></div>'
+    body += '<div class="wide"><label>دسترسی‌ها</label>'
+    for key, label in (
+        ("sales", "ثبت فروش"), ("orders.view", "مشاهده سفارش‌ها"),
+        ("customers.view", "مشاهده مشتریان"), ("accounts.view", "مشاهده اشتراک‌ها"),
+        ("accounts.manage", "مدیریت اشتراک‌های خود"),
+    ):
+        body += f'<label style="display:inline-flex;gap:8px;margin:8px 18px 8px 0"><input type="checkbox" name="perm_{key}" value="1" {checked(key)}>{label}</label>'
+    body += '</div><div><button class="btn">ذخیره محدودیت‌ها و دسترسی‌ها</button></div></form></section>'
+    return page("تنظیمات نماینده · " + escape(row["display_name"]), body)
+
+
+@app.post("/representatives/<int:rep_id>/settings")
+@auth
+def representative_settings_save(rep_id):
+    check()
+    import json
+    def optional_int(key, maximum=10**12):
+        raw = request.form.get(key, "").strip()
+        if not raw:
+            return None
+        value = int(raw)
+        if value < 0 or value > maximum:
+            raise ValueError("مقدار محدودیت خارج از محدوده است.")
+        return value
+    try:
+        protocols = [x.strip().lower() for x in request.form.get("protocols", "").split(",") if x.strip()]
+        inbounds = [int(x.strip()) for x in request.form.get("inbounds", "").split(",") if x.strip()]
+        if any(x <= 0 for x in inbounds):
+            raise ValueError("شناسه Inbound باید عدد مثبت باشد.")
+        permissions = {key: request.form.get("perm_" + key) == "1" for key in (
+            "sales", "orders.view", "customers.view", "accounts.view", "accounts.manage"
+        )}
+        values = (
+            json.dumps(permissions, ensure_ascii=False),
+            json.dumps(protocols),
+            json.dumps(inbounds),
+            optional_int("max_customers", 10**9),
+            optional_int("max_active_accounts", 10**9),
+            optional_int("daily_sales_limit", 10**9),
+            optional_int("monthly_sales_limit", 10**9),
+            optional_int("wallet_balance"),
+            optional_int("credit_limit"),
+            rep_id,
+        )
+        with closing(db()) as conn:
+            cur = conn.execute(
+                """UPDATE representatives SET permissions_json=?,allowed_protocols_json=?,
+                allowed_inbounds_json=?,max_customers=?,max_active_accounts=?,daily_sales_limit=?,
+                monthly_sales_limit=?,wallet_balance=COALESCE(?,wallet_balance),
+                credit_limit=COALESCE(?,credit_limit),updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                values,
+            )
+            conn.commit()
+            if cur.rowcount != 1:
+                abort(404)
+        flash("محدودیت‌ها و دسترسی‌های نماینده ذخیره شد.")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc)[:250] or "مقادیر نامعتبر است.")
+    return redirect(f"/representatives/{rep_id}/settings")
+
+
+@app.post("/representatives/transfer")
+@auth
+def representative_transfer():
+    check()
+    try:
+        telegram_id = int(request.form.get("telegram_id", ""))
+        raw_rep = request.form.get("representative_id", "").strip()
+        rep_id = int(raw_rep) if raw_rep else None
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            exists = conn.execute("SELECT 1 FROM users WHERE telegram_id=?", (telegram_id,)).fetchone()
+            if not exists:
+                raise ValueError("مشتری پیدا نشد.")
+            transfer_customer(conn, telegram_id, rep_id)
+            conn.execute(
+                """INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,
+                entity_type,entity_id,detail) VALUES(?, 'admin', ?, 'customer.transfer',
+                'customer', ?, ?)""",
+                (rep_id, str(session.get("user", "admin")), str(telegram_id),
+                 "ownership transferred by main admin"),
+            )
+            conn.commit()
+        flash("مالکیت مشتری، سفارش‌ها و اشتراک‌های او منتقل شد.")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc)[:250] or "اطلاعات انتقال نامعتبر است.")
+    return redirect("/representatives")
