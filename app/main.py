@@ -16,8 +16,9 @@ from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list)
+from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
@@ -456,7 +457,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -1070,6 +1071,166 @@ async def main():
    await state.clear(); await m.answer('شناسه تلگرام به نماینده متصل شد.',reply_markup=kb([[('مدیریت نمایندگان','admin:representatives')],[('مدیریت ربات','admin:home')]]))
   except Exception as e:
    await state.clear(); await m.answer('اتصال ناموفق بود: '+escape(str(e)[:250]))
+
+ @dp.callback_query(F.data.startswith('tgadmin:'))
+ async def telegram_admin_tools(c:CallbackQuery,state):
+  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
+  await c.answer()
+  action=c.data.split(':',1)[1]
+  if action=='crm':
+   await state.set_state(Flow.crm_search)
+   return await c.message.answer('شناسه تلگرام یا بخشی از نام کاربری مشتری را ارسال کنید. لغو: /cancel')
+  if action.startswith('customer:'):
+   try: uid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه مشتری نامعتبر است.')
+   x=await asyncio.to_thread(customer_profile,cfg.database_path,uid)
+   if not x: return await c.message.answer('مشتری پیدا نشد.')
+   u=x['user']; tags=', '.join(v['name'] for v in x['tags']) or 'بدون برچسب'
+   orders='\n'.join(f"#{v['id']} | {v['amount']:,} | {escape(v['status'])}" for v in x['orders']) or 'بدون سفارش'
+   notes='\n'.join(f"{escape(v['created_at'])} | {escape(v['note'])}" for v in x['notes']) or 'بدون یادداشت'
+   buttons=[[('➕ یادداشت داخلی','tgadmin:note:'+str(uid)),('🏷 افزودن برچسب','tgadmin:tags:'+str(uid))]]
+   for tag in x['tags']: buttons.append([(f"حذف برچسب: {tag['name']}",f"tgadmin:tagremove:{uid}:{tag['id']}")])
+   buttons.append([('⬅️ جست‌وجوی مشتری','tgadmin:crm')])
+   return await c.message.answer(f"👤 <b>پرونده مشتری</b>\nشناسه: <code>{uid}</code>\nنام کاربری: @{escape(u['username'] or '-')}\nسفارش: {len(x['orders'])} | اشتراک: {len(x['accounts'])}\nبرچسب‌ها: {escape(tags)}\n\n<b>سفارش‌های اخیر</b>\n{orders}\n\n<b>یادداشت‌های داخلی</b>\n{notes}",reply_markup=kb(buttons))
+  if action.startswith('note:') or action.startswith('tags:'):
+   try: uid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه مشتری نامعتبر است.')
+   if not await asyncio.to_thread(customer_profile,cfg.database_path,uid): return await c.message.answer('مشتری پیدا نشد.')
+   await state.update_data(crm_customer_id=uid)
+   await state.set_state(Flow.crm_note if action.startswith('note:') else Flow.crm_tags)
+   return await c.message.answer('متن یادداشت داخلی را ارسال کنید.' if action.startswith('note:') else 'برچسب‌ها را با کاما جدا کنید؛ مثال: VIP, تمدید نزدیک. لغو: /cancel')
+  if action.startswith('tagremove:'):
+   try: _,uid,tag_id=action.split(':',2); uid=int(uid); tag_id=int(tag_id)
+   except ValueError: return await c.message.answer('شناسه برچسب نامعتبر است.')
+   ok=await asyncio.to_thread(customer_remove_tag,cfg.database_path,uid,tag_id)
+   return await c.message.answer('برچسب حذف شد.' if ok else 'این برچسب در پرونده مشتری نبود.',reply_markup=kb([[('بازگشت به پرونده','tgadmin:customer:'+str(uid))]]))
+  if action=='promotions':
+   items=await asyncio.to_thread(promotions_list,cfg.database_path); buttons=[]
+   for x in items:
+    val=f"{x['discount_value']}٪" if x['discount_type']=='percent' else f"{x['discount_value']:,} تومان"
+    buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {x['code']} | {val} | {x['uses']} استفاده",f"tgadmin:promotoggle:{x['code']}")])
+   buttons.append([('➕ ساخت کد تخفیف','tgadmin:promoadd'),('🎁 تنظیم پاداش معرفی','tgadmin:reward')])
+   buttons.append([('⬅️ مدیریت ربات','admin:home')])
+   return await c.message.answer('مدیریت کدهای تخفیف:',reply_markup=kb(buttons))
+  if action.startswith('promotoggle:'):
+   code=action.split(':',1)[1]
+   try:
+    enabled=await asyncio.to_thread(promotion_toggle,cfg.database_path,code)
+    return await c.message.answer(f"وضعیت کد {escape(code)}: {'فعال' if enabled else 'غیرفعال'}",reply_markup=kb([[('بازگشت به تخفیف‌ها','tgadmin:promotions')]]))
+   except Exception as e: return await c.message.answer('تغییر وضعیت ناموفق بود: '+escape(str(e)[:200]))
+  if action=='promoadd':
+   await state.set_state(Flow.promotion_create)
+   return await c.message.answer('کد را با این قالب ارسال کنید:\nCODE percent|fixed VALUE MAX_USES\nمثال: SPRING25 percent 25 100\nبرای استفاده نامحدود به‌جای MAX_USES عدد 0 بگذارید.')
+  if action=='reward':
+   await state.set_state(Flow.referral_reward)
+   return await c.message.answer('مبلغ پاداش معرفی دوستان را به تومان وارد کنید (۰ تا ۱۰۰٬۰۰۰٬۰۰۰).')
+  if action.startswith('support:'):
+   status=action.split(':',1)[1]
+   try: items=await asyncio.to_thread(support_list,cfg.database_path,status,20)
+   except Exception as e: return await c.message.answer('دریافت تیکت‌ها ناموفق بود: '+escape(str(e)[:200]))
+   buttons=[]
+   for x in items: buttons.append([(f"#{x['id']} | {x['telegram_id']} | {x['priority']} | {x['message'][:24]}",f"tgadmin:ticket:{x['id']}")])
+   buttons.append([('باز','tgadmin:support:open'),('در حال پیگیری','tgadmin:support:in_progress')])
+   buttons.append([('پاسخ‌داده‌شده','tgadmin:support:answered'),('بسته','tgadmin:support:closed')])
+   buttons.append([('همه','tgadmin:support:all'),('مدیریت ربات','admin:home')])
+   return await c.message.answer(f"تیکت‌های پشتیبانی ({status}):",reply_markup=kb(buttons))
+  if action.startswith('ticket:'):
+   try: mid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه تیکت نامعتبر است.')
+   x=await asyncio.to_thread(support_detail,cfg.database_path,mid)
+   if not x: return await c.message.answer('تیکت پیدا نشد.')
+   buttons=[[('✉️ پاسخ به مشتری',f'tgadmin:ticketreply:{mid}')],[('⏳ در حال پیگیری',f'tgadmin:ticketstatus:{mid}:in_progress'),('✅ پاسخ‌داده‌شده',f'tgadmin:ticketstatus:{mid}:answered')],[('🔒 بستن تیکت',f'tgadmin:ticketstatus:{mid}:closed'),('بازگشایی',f'tgadmin:ticketstatus:{mid}:open')],[('⬅️ فهرست تیکت‌ها','tgadmin:support:open')]]
+   return await c.message.answer(f"🎧 <b>تیکت #{mid}</b>\nکاربر: <code>{x['telegram_id']}</code>\nوضعیت: {escape(x.get('status') or 'open')} | اولویت: {escape(x.get('priority') or 'normal')}\nدسته: {escape(x.get('category') or 'general')}\n\n{escape(x['message'])}\n\nپاسخ قبلی: {escape(x.get('admin_reply') or 'ندارد')}",reply_markup=kb(buttons))
+  if action.startswith('ticketstatus:'):
+   try: _,mid,status=action.split(':',2); mid=int(mid)
+   except ValueError: return await c.message.answer('اطلاعات تیکت نامعتبر است.')
+   x=await asyncio.to_thread(support_detail,cfg.database_path,mid)
+   if not x: return await c.message.answer('تیکت پیدا نشد.')
+   try:
+    await asyncio.to_thread(support_update,cfg.database_path,mid,status,x.get('priority') or 'normal',x.get('category') or 'general',x.get('assigned_to') or '')
+    return await c.message.answer('وضعیت تیکت ذخیره شد.',reply_markup=kb([[('مشاهده تیکت','tgadmin:ticket:'+str(mid))],[('فهرست تیکت‌ها','tgadmin:support:open')]]))
+   except Exception as e: return await c.message.answer('ذخیره وضعیت ناموفق بود: '+escape(str(e)[:200]))
+  if action.startswith('ticketreply:'):
+   try: mid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه تیکت نامعتبر است.')
+   x=await asyncio.to_thread(support_detail,cfg.database_path,mid)
+   if not x: return await c.message.answer('تیکت پیدا نشد.')
+   await state.update_data(support_message_id=mid,support_target=int(x['telegram_id']))
+   await state.set_state(Flow.support_reply_admin)
+   return await c.message.answer(f"پاسخ برای تیکت #{mid} را ارسال کنید. لغو: /cancel")
+
+ @dp.message(Flow.crm_search)
+ async def telegram_crm_search(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  query=(m.text or '').strip()
+  if query=='/cancel': await state.clear(); return await m.answer('جست‌وجو لغو شد.')
+  items=await asyncio.to_thread(customer_search,cfg.database_path,query,10)
+  await state.clear()
+  buttons=[]
+  for x in items: buttons.append([(f"{x['telegram_id']} | @{x['username'] or '-'} | {x['order_count']} سفارش",f"tgadmin:customer:{x['telegram_id']}")])
+  buttons.append([('جست‌وجوی دوباره','tgadmin:crm')])
+  return await m.answer('مشتری‌های پیدا‌شده:' if items else 'مشتری‌ای پیدا نشد.',reply_markup=kb(buttons))
+
+ @dp.message(Flow.crm_note)
+ async def telegram_crm_note(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip(); data=await state.get_data()
+  if raw=='/cancel': await state.clear(); return await m.answer('ثبت یادداشت لغو شد.')
+  try:
+   await asyncio.to_thread(customer_add_note,cfg.database_path,int(data.get('crm_customer_id',0)),raw,str(m.from_user.id))
+   uid=int(data['crm_customer_id']); await state.clear()
+   return await m.answer('یادداشت داخلی ثبت شد.',reply_markup=kb([[('بازگشت به پرونده','tgadmin:customer:'+str(uid))]]))
+  except Exception as e: await state.clear(); return await m.answer('ثبت یادداشت ناموفق بود: '+escape(str(e)[:200]))
+
+ @dp.message(Flow.crm_tags)
+ async def telegram_crm_tags(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip(); data=await state.get_data()
+  if raw=='/cancel': await state.clear(); return await m.answer('افزودن برچسب لغو شد.')
+  try:
+   uid=int(data.get('crm_customer_id',0)); await asyncio.to_thread(customer_add_tags,cfg.database_path,uid,raw,str(m.from_user.id))
+   await state.clear(); return await m.answer('برچسب‌ها ذخیره شدند.',reply_markup=kb([[('بازگشت به پرونده','tgadmin:customer:'+str(uid))]]))
+  except Exception as e: await state.clear(); return await m.answer('ذخیره برچسب ناموفق بود: '+escape(str(e)[:200]))
+
+ @dp.message(Flow.promotion_create)
+ async def telegram_promotion_create(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('ساخت کد تخفیف لغو شد.')
+  parts=raw.split()
+  if len(parts)!=4 or not parts[3].isdigit():
+   return await m.answer('قالب صحیح: CODE percent|fixed VALUE MAX_USES')
+  try:
+   max_uses=None if parts[3]=='0' else int(parts[3])
+   code=await asyncio.to_thread(promotion_create,cfg.database_path,parts[0],parts[1].lower(),int(parts[2]),max_uses)
+   await state.clear()
+   return await m.answer(f'کد تخفیف {code} ساخته شد.',reply_markup=kb([[('مدیریت تخفیف‌ها','tgadmin:promotions')]]))
+  except Exception as e: return await m.answer('ساخت کد ناموفق بود: '+escape(str(e)[:250]))
+
+ @dp.message(Flow.referral_reward)
+ async def telegram_referral_reward(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر پاداش لغو شد.')
+  if not raw.isdigit() or not 0<=int(raw)<=100000000: return await m.answer('مبلغ باید بین صفر تا ۱۰۰ میلیون تومان باشد.')
+  await set_setting(cfg.database_path,'referral_reward_amount',str(int(raw)))
+  await state.clear(); return await m.answer('مبلغ پاداش معرفی دوستان ذخیره شد.')
+
+ @dp.message(Flow.support_reply_admin)
+ async def telegram_admin_support_reply(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip(); data=await state.get_data()
+  if raw=='/cancel': await state.clear(); return await m.answer('پاسخ لغو شد.')
+  mid=int(data.get('support_message_id',0)); target=int(data.get('support_target',0))
+  if not mid or not target: await state.clear(); return await m.answer('تیکت مقصد مشخص نیست.')
+  try:
+   await bot.send_message(target,'پاسخ پشتیبانی:\n'+escape(raw))
+   await asyncio.to_thread(support_save_reply,cfg.database_path,mid,raw)
+   await state.clear()
+   return await m.answer('پاسخ برای مشتری ارسال و در تیکت ثبت شد.',reply_markup=kb([[('مشاهده تیکت','tgadmin:ticket:'+str(mid))],[('فهرست تیکت‌ها','tgadmin:support:open')]]))
+  except Exception as e:
+   await state.clear(); return await m.answer('ارسال یا ثبت پاسخ ناموفق بود: '+escape(str(e)[:250]))
+
 
  # Admin tools
  @dp.message(Command('orders'))
