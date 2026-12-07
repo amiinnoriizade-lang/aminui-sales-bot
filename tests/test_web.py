@@ -716,5 +716,108 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(hours, "2,24")
 
+
+    def test_accounting_expenses_adjustments_and_payment_reconciliation(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "UPDATE orders SET status='paid',updated_at='2026-12-07 10:00:00' WHERE id=7"
+            )
+        dashboard = self.client.get("/finance")
+        self.assertEqual(dashboard.status_code, 200)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT status,amount FROM payment_reconciliations WHERE order_id=7"
+            ).fetchone()
+        self.assertEqual(row, ("matched", 100000))
+        expense = self.client.post(
+            "/finance/expenses",
+            data={
+                "_csrf": self.csrf, "category": "server", "amount": "2000",
+                "expense_date": "2026-12-07", "vendor": "VPS provider",
+                "description": "monthly host cost",
+            },
+        )
+        self.assertEqual(expense.status_code, 302)
+        adjustment = self.client.post(
+            "/finance/adjustments",
+            data={
+                "_csrf": self.csrf, "entry_type": "other_income",
+                "category": "service", "amount": "500",
+                "reference": "extra-1", "description": "other income",
+            },
+        )
+        self.assertEqual(adjustment.status_code, 302)
+        refund = self.client.post(
+            "/finance/adjustments",
+            data={
+                "_csrf": self.csrf, "entry_type": "refund",
+                "category": "refund", "amount": "1000",
+                "reference": "refund-1", "description": "customer refund",
+            },
+        )
+        self.assertEqual(refund.status_code, 302)
+        dashboard = self.client.get("/finance")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"100,000", dashboard.data)
+        self.assertIn(b"2,000", dashboard.data)
+        self.assertIn(b"97,500", dashboard.data)
+        csv_export = self.client.get("/finance/export.csv")
+        self.assertEqual(csv_export.status_code, 200)
+        self.assertIn(b"sale", csv_export.data)
+        self.assertIn(b"expense", csv_export.data)
+        matched = self.client.post(
+            "/finance/reconciliations/1",
+            data={
+                "_csrf": self.csrf, "status": "disputed",
+                "reference": "bank-ref-99", "note": "amount differs",
+            },
+        )
+        self.assertEqual(matched.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT status,reference,note FROM payment_reconciliations WHERE order_id=7"
+            ).fetchone()
+        self.assertEqual(row, ("disputed", "bank-ref-99", "amount differs"))
+
+    def test_staff_finance_permissions_separate_view_and_manage(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("""
+                CREATE TABLE admin_users(
+                    id INTEGER PRIMARY KEY, active INTEGER, permissions_json TEXT
+                )
+            """)
+            db.execute(
+                "INSERT INTO admin_users(id,active,permissions_json) VALUES(1,1,'[\"finance.view\"]')"
+            )
+            db.execute(
+                "INSERT INTO admin_users(id,active,permissions_json) VALUES(2,1,'[\"finance.manage\"]')"
+            )
+        with self.client.session_transaction() as current_session:
+            current_session.clear()
+            current_session["ok"] = True
+            current_session["role"] = "staff"
+            current_session["staff_id"] = 1
+            current_session["_csrf"] = self.csrf
+        self.assertEqual(self.client.get("/finance").status_code, 200)
+        denied = self.client.post(
+            "/finance/expenses",
+            data={
+                "_csrf": self.csrf, "category": "x", "amount": "100",
+                "expense_date": "2026-12-07",
+            },
+        )
+        self.assertEqual(denied.status_code, 403)
+        with self.client.session_transaction() as current_session:
+            current_session["staff_id"] = 2
+        self.assertEqual(self.client.get("/finance").status_code, 200)
+        allowed = self.client.post(
+            "/finance/expenses",
+            data={
+                "_csrf": self.csrf, "category": "x", "amount": "100",
+                "expense_date": "2026-12-07",
+            },
+        )
+        self.assertEqual(allowed.status_code, 302)
+
 if __name__ == "__main__":
     unittest.main()
