@@ -89,7 +89,7 @@ def payment_manual_save():
     if len(vals["card_number"])>64 or len(vals["cardholder_name"])>120 or len(vals["payment_instructions"])>2000:
         flash("یکی از مقادیر بیش از حد مجاز طولانی است.")
         return redirect("/payments")
-    if enabled and (len(re.sub(r"\\D","",vals["card_number"]))<16 or not vals["cardholder_name"]):
+    if enabled and (len(re.sub(r"\D","",vals["card_number"]))<16 or not vals["cardholder_name"]):
         flash("برای فعال‌سازی، شماره کارت معتبر و نام صاحب کارت را وارد کنید.")
         return redirect("/payments")
     with closing(db()) as c:
@@ -130,12 +130,9 @@ def payment_gateway_save(provider):
 @auth
 def payment_crypto_save():
     check()
-    with closing(db()) as c:
-        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-        c.execute("INSERT INTO settings(key,value) VALUES('gateway_crypto_enabled','0') ON CONFLICT(key) DO UPDATE SET value='0'")
-        c.commit()
-    flash("پرداخت رمزارزی تا زمان پیاده‌سازی تأیید on-chain غیرفعال می‌ماند.")
-    return redirect("/payments")
+    # Crypto methods are managed independently in the payment hub. Never force-disable
+    # wallet or hosted crypto providers from this legacy endpoint.
+    return redirect("/payments/hub")
 
 @bp.post("/payments/order/link")
 @auth
