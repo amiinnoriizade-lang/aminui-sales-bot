@@ -38,6 +38,12 @@ def _unseal(value):
     return data
 
 def ensure_hub_tables(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS payment_checkout_sessions(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,
+      token_hash TEXT NOT NULL UNIQUE,amount_toman INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','used','expired')),
+      expires_at TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS payment_methods(
       method_key TEXT PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,
       config_enc TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
