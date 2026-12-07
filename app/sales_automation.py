@@ -21,6 +21,13 @@ async def claim_due_payment_reminder(path):
                 SELECT id FROM orders WHERE status!='awaiting_receipt'
             )
         """)
+        await db.execute("""
+            UPDATE sales_automation_jobs SET status='failed',
+                last_error='delivery worker stopped before completion',
+                updated_at=CURRENT_TIMESTAMP
+            WHERE status='sending' AND attempts>=5
+              AND updated_at<datetime('now','-15 minutes')
+        """)
         row = await (await db.execute("""
             SELECT j.id,j.order_id,j.telegram_id,j.event_key,j.attempts,
                    o.username,o.amount
@@ -29,6 +36,7 @@ async def claim_due_payment_reminder(path):
             WHERE o.status='awaiting_receipt'
               AND j.due_at<=datetime('now')
               AND j.due_at>=datetime('now','-7 days')
+              AND j.attempts<5
               AND (j.status='pending' OR
                    (j.status='sending' AND j.updated_at<datetime('now','-15 minutes')))
             ORDER BY j.due_at,j.id LIMIT 1
