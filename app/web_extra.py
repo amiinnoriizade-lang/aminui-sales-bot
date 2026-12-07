@@ -22,6 +22,9 @@ bp = Blueprint("web_extra", __name__)
 
 def _ensure_tables(c):
     c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS promotion_codes(code TEXT PRIMARY KEY COLLATE NOCASE, discount_type TEXT NOT NULL CHECK(discount_type IN ('percent','fixed')), discount_value INTEGER NOT NULL CHECK(discount_value>0), max_uses INTEGER, starts_at TEXT, ends_at TEXT, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("CREATE TABLE IF NOT EXISTS promotion_redemptions(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL COLLATE NOCASE, telegram_id INTEGER NOT NULL, order_id INTEGER NOT NULL UNIQUE, discount_amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'reserved', created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(code,telegram_id))")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_promotion_redemptions_code ON promotion_redemptions(code,status)")
     c.execute("CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id)")
     c.execute("CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id INTEGER NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
