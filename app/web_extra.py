@@ -186,14 +186,13 @@ def promotions_page():
     with closing(db()) as c:
         _ensure_tables(c)
         rows=c.execute("SELECT p.*,COUNT(CASE WHEN r.status IN ('reserved','used') THEN 1 END) uses FROM promotion_codes p LEFT JOIN promotion_redemptions r ON r.code=p.code GROUP BY p.code ORDER BY p.created_at DESC").fetchall()
-    with closing(db()) as c:
         reward_amount=_setting(c,"referral_reward_amount","10000")
     body=(f'<section class="glass panel"><h3>تنظیم پاداش معرفی دوستان</h3><form method="post" action="/promotions/referral-reward" class="form-grid">'
           f'<input type="hidden" name="_csrf" value="{token()}">'
           f'<div><label>اعتبار کیف پول به ازای اولین خرید موفق دوست (تومان)</label><input class="field" type="number" name="reward_amount" min="0" max="100000000" value="{escape(str(reward_amount),quote=True)}" required></div>'
           '<div><button class="btn">ذخیره مبلغ پاداش</button></div></form>'
-          '<p class="muted">پاداش فقط یک‌بار و پس از پرداخت و ساخت موفق اولین سفارش مشتری معرفی‌شده ثبت می‌شود.</p></section>'
-              body+=('<section class="glass panel"><h3>ساخت کد تخفیف</h3><form method="post" action="/promotions/add" class="form-grid">'
+          '<p class="muted">پاداش فقط یک‌بار و پس از پرداخت و ساخت موفق اولین سفارش مشتری معرفی‌شده ثبت می‌شود.</p></section>')
+    body+=('<section class="glass panel"><h3>ساخت کد تخفیف</h3><form method="post" action="/promotions/add" class="form-grid">'
           f'<input type="hidden" name="_csrf" value="{token()}">'
           '<div><label>کد تخفیف</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{3,40}" maxlength="40" required></div>'
           '<div><label>نوع تخفیف</label><select class="field" name="discount_type"><option value="percent">درصدی</option><option value="fixed">مبلغ ثابت (تومان)</option></select></div>'
