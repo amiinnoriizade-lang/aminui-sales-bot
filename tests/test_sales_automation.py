@@ -72,7 +72,9 @@ class TestSalesAutomation(unittest.IsolatedAsyncioTestCase):
                 "SELECT status FROM sales_automation_jobs WHERE order_id=?",
                 (order_id,),
             )).fetchall()
-        self.assertTrue(all(row["status"] == "cancelled" for row in statuses))
+        values = [row["status"] for row in statuses]
+        self.assertEqual(values.count("sent"), 1)
+        self.assertEqual(values.count("cancelled"), 1)
 
     async def test_failed_delivery_can_retry_and_success_is_final(self):
         order_id = await self.make_order()
