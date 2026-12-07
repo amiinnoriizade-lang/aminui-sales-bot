@@ -96,11 +96,46 @@ async def save_user(path,user,referral_code=None):
   await db.commit()
 async def plans(path):
  async with connect(path) as db: return await (await db.execute('SELECT * FROM plans WHERE enabled=1 ORDER BY protocol,months,volume_gb')).fetchall()
+async def _validate_representative_sale(db,uid,protocol,inbound_id):
+ row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
+ rid=row['representative_id'] if row else None
+ if rid is None: return
+ rep=await (await db.execute('SELECT * FROM representatives WHERE id=?',(rid,))).fetchone()
+ if not rep or not rep['active']: raise ValueError('دسترسی نمایندگی غیرفعال است.')
+ try: permissions=json.loads(rep['permissions_json'] or '{}')
+ except (TypeError,ValueError): permissions={}
+ if permissions.get('sales') is False: raise ValueError('اجازه ثبت فروش برای این نماینده فعال نیست.')
+ try: protocols=json.loads(rep['allowed_protocols_json'] or '[]')
+ except (TypeError,ValueError): protocols=[]
+ try: inbounds=json.loads(rep['allowed_inbounds_json'] or '[]')
+ except (TypeError,ValueError): inbounds=[]
+ if protocols and str(protocol).lower() not in {str(x).lower() for x in protocols}:
+  raise ValueError('این پروتکل در دسترسی نماینده مجاز نیست.')
+ if inbounds and int(inbound_id) not in {int(x) for x in inbounds}:
+  raise ValueError('این Inbound در دسترسی نماینده مجاز نیست.')
+ if rep['max_customers'] is not None:
+  n=(await (await db.execute('SELECT COUNT(*) n FROM users WHERE representative_id=?',(rid,))).fetchone())['n']
+  if n>int(rep['max_customers']): raise ValueError('سقف مشتریان نماینده تکمیل شده است.')
+ if rep['max_active_accounts'] is not None:
+  n=(await (await db.execute("SELECT COUNT(*) n FROM accounts WHERE representative_id=? AND status='active'",(rid,))).fetchone())['n']
+  if n>=int(rep['max_active_accounts']): raise ValueError('سقف اشتراک‌های فعال نماینده تکمیل شده است.')
+ if rep['daily_sales_limit'] is not None:
+  n=(await (await db.execute("""SELECT COUNT(*) n FROM orders WHERE representative_id=?
+   AND date(created_at)=date('now') AND status IN ('awaiting_receipt','review','processing','paid')""",(rid,))).fetchone())['n']
+  if n>=int(rep['daily_sales_limit']): raise ValueError('سقف فروش روزانه نماینده تکمیل شده است.')
+ if rep['monthly_sales_limit'] is not None:
+  n=(await (await db.execute("""SELECT COUNT(*) n FROM orders WHERE representative_id=?
+   AND strftime('%Y-%m',created_at)=strftime('%Y-%m','now')
+   AND status IN ('awaiting_receipt','review','processing','paid')""",(rid,))).fetchone())['n']
+  if n>=int(rep['monthly_sales_limit']): raise ValueError('سقف فروش ماهانه نماینده تکمیل شده است.')
+
+
 async def add_order(path,uid,plan,username,inbound):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')
   cur=await db.execute('SELECT * FROM plans WHERE code=? AND enabled=1',(plan,)); p=await cur.fetchone()
   if not p: raise ValueError('پلن در دسترس نیست.')
+  await _validate_representative_sale(db,uid,p['protocol'],p['inbound_id'] or inbound)
   if p['inbound_id'] and int(p['inbound_id']) != int(inbound): raise ValueError('Inbound پلن تغییر کرده؛ دوباره خرید را شروع کنید')
   inbound=int(p['inbound_id'] or inbound)
   cur=await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))
@@ -209,6 +244,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound):
   await db.execute('BEGIN IMMEDIATE')
   row=await (await db.execute('SELECT * FROM dynamic_services WHERE code=? AND enabled=1',(service_code,))).fetchone()
   if not row: raise ValueError('سرویس در دسترس نیست')
+  await _validate_representative_sale(db,uid,row['protocol'],row['inbound_id'] or inbound)
   if row['inbound_id'] and int(row['inbound_id']) != inbound: raise ValueError('Inbound این سرویس تغییر کرده؛ دوباره خرید را شروع کنید')
   if row['protocol'] not in ('vless','l2tp','openvpn'): raise ValueError('ساخت خودکار حساب فقط برای VLESS، L2TP و OpenVPN پیاده‌سازی شده است')
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
@@ -231,6 +267,7 @@ async def add_renewal_order(path,uid,account_id,plan_code):
   a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(account_id,uid))).fetchone()
   p=await (await db.execute('SELECT * FROM plans WHERE code=? AND enabled=1',(plan_code,))).fetchone()
   if not a or not p: raise ValueError('حساب یا پلن معتبر نیست.')
+  await _validate_representative_sale(db,uid,a['protocol'],a['inbound_id'])
   if a['protocol'] != p['protocol']: raise ValueError('پروتکل پلن با حساب یکسان نیست.')
   if p['inbound_id'] and int(a['inbound_id']) != int(p['inbound_id']): raise ValueError('Inbound پلن با حساب یکسان نیست؛ پلن همان Inbound را انتخاب کنید.')
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,renewal_account_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(uid,plan_code,a['username'],a['protocol'],a['inbound_id'],p['volume_gb'],p['months'],p['price'],account_id,a['transport'],a['representative_id']))
