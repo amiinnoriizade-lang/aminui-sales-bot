@@ -32,7 +32,7 @@ async def init_db(path,plans,inbounds=None):
   # Representative tables are local to this installation; no fixed server IDs.
   await db.execute("""CREATE TABLE IF NOT EXISTS representatives(
    id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-   password_hash TEXT NOT NULL, display_name TEXT NOT NULL, referral_code TEXT NOT NULL UNIQUE,
+   password_hash TEXT NOT NULL, display_name TEXT NOT NULL, brand_name TEXT NOT NULL DEFAULT '', support_contact TEXT NOT NULL DEFAULT '', welcome_message TEXT NOT NULL DEFAULT '', telegram_id INTEGER, referral_code TEXT NOT NULL UNIQUE,
    active INTEGER NOT NULL DEFAULT 1, permissions_json TEXT NOT NULL DEFAULT '{}',
    allowed_protocols_json TEXT NOT NULL DEFAULT '[]', allowed_inbounds_json TEXT NOT NULL DEFAULT '[]',
    price_rules_json TEXT NOT NULL DEFAULT '{}', max_customers INTEGER, max_active_accounts INTEGER,
@@ -43,6 +43,9 @@ async def init_db(path,plans,inbounds=None):
    id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER, actor_type TEXT NOT NULL,
    actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
    detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+  repcols={r['name'] for r in await (await db.execute('PRAGMA table_info(representatives)')).fetchall()}
+  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER')):
+   if col not in repcols: await db.execute('ALTER TABLE representatives ADD COLUMN '+col+' '+definition)
   await db.execute("""CREATE TABLE IF NOT EXISTS representative_ledger(
    id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
    order_id INTEGER NOT NULL UNIQUE, base_amount INTEGER NOT NULL DEFAULT 0,
@@ -171,6 +174,14 @@ async def add_order(path,uid,plan,username,inbound):
   if await cur.fetchone(): raise ValueError('این نام کاربری در یک سفارش دیگر رزرو شده است.')
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan,username,p['protocol'],inbound,p['volume_gb'],p['months'],amount,base_amount,p['transport'],uid))
   await db.commit(); plan_data=dict(p); plan_data['price']=amount; return cur.lastrowid,plan_data
+async def get_user_representative(path,uid):
+ async with connect(path) as db:
+  return await (await db.execute("""SELECT r.id,r.display_name,r.brand_name,r.support_contact,
+   r.welcome_message,r.telegram_id,r.referral_code
+   FROM users u JOIN representatives r ON r.id=u.representative_id
+   WHERE u.telegram_id=? AND r.active=1""",(uid,))).fetchone()
+
+
 async def attach_receipt(path,oid,uid,fileid):
  async with connect(path) as db:
   cur=await db.execute("UPDATE orders SET receipt_file_id=?,status='review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='awaiting_receipt'",(fileid,oid,uid)); await db.commit(); return cur.rowcount==1
