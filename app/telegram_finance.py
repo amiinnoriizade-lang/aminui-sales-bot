@@ -228,3 +228,14 @@ def reconciliation_update(path: str, reconciliation_id: int, status: str,
         conn.commit()
         if cur.rowcount != 1:
             raise ValueError("رکورد تطبیق پیدا نشد.")
+
+
+def reconciliation_receipt(path: str, reconciliation_id: int):
+    with closing(_db(path)) as conn:
+        row = conn.execute(
+            """SELECT r.receipt_file_id,r.order_id,r.amount,o.username
+            FROM payment_reconciliations r JOIN orders o ON o.id=r.order_id
+            WHERE r.id=?""",
+            (int(reconciliation_id),),
+        ).fetchone()
+        return dict(row) if row else None
