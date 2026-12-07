@@ -380,3 +380,10 @@ The main administrator can inspect the bot host's CPU, RAM, disk, uptime, public
 - Risk levels and recent security events are shown in the security dashboard.
 - Separate `security.view` and `security.manage` staff permissions.
 - Two-factor authentication (2FA) remains intentionally out of scope, as requested.
+ `
+
+## Telegram staff access and RBAC
+
+The main administrator can link existing web-panel operator accounts to Telegram IDs or revoke that link. Staff use `/staff` to open a permission-specific menu. Current web-panel permissions and account active state are checked on each request, so disabling the account or removing a permission revokes Telegram access as well.
+
+CRM, promotions, support, finance reports, finance mutations, host monitoring, and automation settings are gated separately. Sensitive payment credentials, backup restoration, and direct VPN service administration remain web-only. See the [Telegram staff access guide](docs/TELEGRAM_STAFF.md).
