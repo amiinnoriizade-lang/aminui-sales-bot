@@ -402,6 +402,45 @@ class TestWebAdmin(unittest.TestCase):
         page = self.client.get("/monitoring")
         self.assertIn("نامشخص".encode(), page.data)
 
+
+    def test_staff_admin_login_enforces_granular_permissions_and_revocation(self):
+        from werkzeug.security import generate_password_hash
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+            db.execute(
+                "INSERT INTO admin_users(username,password_hash,permissions_json) VALUES(?,?,?)",
+                ("reporter", generate_password_hash("strong-test-password"), '["reports.view"]')
+            )
+        staff_client = self.app.test_client()
+        login_page = staff_client.get("/login")
+        csrf = re.search(rb'name="_csrf" value="([^"]+)"', login_page.data).group(1).decode()
+        response = staff_client.post("/login", data={
+            "_csrf": csrf, "username": "reporter", "password": "strong-test-password"
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(staff_client.get("/reports").status_code, 200)
+        self.assertEqual(staff_client.get("/payments").status_code, 403)
+        self.assertEqual(staff_client.get("/admins").status_code, 403)
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE admin_users SET active=0 WHERE username='reporter'")
+        response = staff_client.get("/reports")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.location)
+
+    def test_superadmin_can_create_staff_with_selected_permissions(self):
+        response = self.client.post("/admins/add", data={
+            "_csrf": self.csrf, "username": "operator1",
+            "password": "operator-strong-password",
+            "permissions": ["orders.view", "support.manage"]
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT permissions_json,active FROM admin_users WHERE username='operator1'"
+            ).fetchone()
+        self.assertEqual(row[1], 1)
+        self.assertEqual(set(__import__("json").loads(row[0])), {"orders.view", "support.manage"})
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
