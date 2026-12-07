@@ -100,6 +100,8 @@ def representatives_admin():
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
             f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
             + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '
+            + f'<a class="pill" href="/representatives/{rid}/price-book">قیمت‌نامه اختصاصی</a> '
+            + f'<a class="pill" href="/representatives/{rid}/performance">عملکرد فروش</a> '
             + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">بازنشانی رمز</button></form></td></tr>'
@@ -435,7 +437,11 @@ def representative_settings(rep_id):
         ("حداکثر اشتراک فعال", "max_active_accounts", row["max_active_accounts"]),
         ("سقف فروش روزانه (تعداد)", "daily_sales_limit", row["daily_sales_limit"]),
         ("سقف فروش ماهانه (تعداد)", "monthly_sales_limit", row["monthly_sales_limit"]),
-        ("اعتبار مجاز (تومان)", "credit_limit", row["credit_limit"]),
+        ("سقف مبلغ فروش روزانه (تومان)", "daily_sales_amount_limit", row["daily_sales_amount_limit"]),
+        ("سقف مبلغ فروش ماهانه (تومان)", "monthly_sales_amount_limit", row["monthly_sales_amount_limit"]),
+        ("حداکثر سفارش‌های در انتظار", "max_pending_orders", row["max_pending_orders"]),
+        ("حداکثر مبلغ هر سفارش (تومان)", "max_order_amount", row["max_order_amount"]),
+        ("سقف اعتبار باز (تومان؛ صفر = نامحدود)", "credit_limit", row["credit_limit"]),
         ("درصد کمیسیون نماینده (۰ تا ۵۰)", "commission_percent", row["commission_percent"]),
     ]
     body = '<section class="glass panel"><form method="post" class="form-grid">'
@@ -523,6 +529,10 @@ def representative_settings_save(rep_id):
             optional_int("max_active_accounts", 10**9),
             optional_int("daily_sales_limit", 10**9),
             optional_int("monthly_sales_limit", 10**9),
+            optional_int("daily_sales_amount_limit"),
+            optional_int("monthly_sales_amount_limit"),
+            optional_int("max_pending_orders", 10**9),
+            optional_int("max_order_amount"),
             optional_int("credit_limit"),
             float(request.form.get("commission_percent", "0") or 0),
             rep_id,
@@ -531,7 +541,8 @@ def representative_settings_save(rep_id):
             cur = conn.execute(
                 """UPDATE representatives SET permissions_json=?,price_rules_json=?,allowed_protocols_json=?,
                 allowed_inbounds_json=?,max_customers=?,max_active_accounts=?,daily_sales_limit=?,
-                monthly_sales_limit=?,credit_limit=COALESCE(?,credit_limit),
+                monthly_sales_limit=?,daily_sales_amount_limit=?,monthly_sales_amount_limit=?,
+                max_pending_orders=?,max_order_amount=?,credit_limit=COALESCE(?,credit_limit),
                 commission_percent=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                 values,
             )
