@@ -74,6 +74,18 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            representative_id INTEGER NOT NULL,
+            order_id INTEGER NOT NULL UNIQUE,
+            base_amount INTEGER NOT NULL DEFAULT 0,
+            sale_amount INTEGER NOT NULL DEFAULT 0,
+            profit INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'paid',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     for table in ("users", "orders", "accounts"):
         columns = {row[1] for row in conn.execute(
             "PRAGMA table_info(%s)" % table
@@ -179,6 +191,11 @@ def transfer_customer(
     )
     conn.execute(
         "UPDATE accounts SET representative_id=? WHERE telegram_id=?",
+        (representative_id, int(telegram_id)),
+    )
+    conn.execute(
+        "UPDATE representative_ledger SET representative_id=? WHERE order_id IN "
+        "(SELECT id FROM orders WHERE telegram_id=?)",
         (representative_id, int(telegram_id)),
     )
     conn.commit()
