@@ -269,9 +269,9 @@ class TestWebAdmin(unittest.TestCase):
         manual_rule = next(rule for rule in self.app.url_map.iter_rules() if str(rule) == "/payments/manual")
         self.assertEqual(self.app.view_functions[manual_rule.endpoint].__module__, "app.web_payments")
         response = self.client.post("/payments/manual", data={
-            "_csrf": self.csrf, "card_number": "1234",
+            "_csrf": self.csrf, "card_number": "6037991234567890",
             "cardholder_name": "Test Owner",
-            "payment_instructions": "رسید را ارسال کنید"
+            "payment_instructions": "رسید را ارسال کنید", "enabled": "1"
         })
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["Location"].endswith("/payments"), response.headers.get("Location"))
@@ -282,7 +282,9 @@ class TestWebAdmin(unittest.TestCase):
             value = db.execute(
                 "SELECT value FROM settings WHERE key='card_number'"
             ).fetchone()[0]
-        self.assertEqual(value, "1234")
+            enabled = db.execute("SELECT value FROM settings WHERE key='manual_payment_enabled'").fetchone()[0]
+        self.assertEqual(value, "6037991234567890")
+        self.assertEqual(enabled, "1")
 
     def test_manual_card_payment_is_available_in_checkout_and_admin_review(self):
         import hashlib
