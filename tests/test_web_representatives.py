@@ -31,6 +31,11 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                     volume_gb INTEGER, expiry_ms INTEGER, status TEXT, order_id INTEGER,
                     transport TEXT, created_at TEXT
                 );
+                CREATE TABLE plans(
+                    code TEXT PRIMARY KEY, protocol TEXT, inbound_id INTEGER, volume_gb INTEGER,
+                    months INTEGER, price INTEGER, enabled INTEGER, transport TEXT
+                );
+                INSERT INTO plans VALUES('basic','vless',1,10,1,10000,1,'udp');
             """)
         from app.resellers import create_representative, ensure_schema
         with sqlite3.connect(self.path) as conn:
@@ -220,6 +225,60 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 (self.rep_a,),
             ).fetchone()[0]
         self.assertEqual(count, 0)
+
+
+
+    def test_admin_can_manage_price_book_and_view_scoped_performance(self):
+        self._login_as_admin()
+        page = self.client.get(f"/representatives/{self.rep_a}/price-book")
+        self.assertEqual(page.status_code, 200)
+        saved = self.client.post(
+            f"/representatives/{self.rep_a}/price-book",
+            data={
+                "_csrf": "test-csrf",
+                "scope_type": "plan",
+                "scope_key": "basic",
+                "price": "5500",
+            },
+        )
+        self.assertEqual(saved.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT scope_type,scope_key,price FROM representative_price_rules WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row, ("plan", "basic", 5500))
+        report = self.client.get(f"/representatives/{self.rep_a}/performance")
+        self.assertEqual(report.status_code, 200)
+        self.assertIn("Rep A".encode(), report.data)
+        self.assertNotIn("Rep B".encode(), report.data)
+        self.assertIn(b"1,000", report.data)
+
+    def test_admin_can_save_advanced_representative_sales_quotas(self):
+        from unittest.mock import patch
+        self._login_as_admin()
+        form = {
+            "_csrf": "test-csrf", "protocols": "", "inbounds": [],
+            "markup_percent": "0", "discount_percent": "0",
+            "commission_percent": "5", "daily_sales_limit": "",
+            "monthly_sales_limit": "", "max_customers": "",
+            "max_active_accounts": "", "credit_limit": "50000",
+            "daily_sales_amount_limit": "100000",
+            "monthly_sales_amount_limit": "500000",
+            "max_pending_orders": "4", "max_order_amount": "75000",
+        }
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[]):
+            response = self.client.post(
+                f"/representatives/{self.rep_a}/settings", data=form
+            )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute("""
+                SELECT credit_limit,daily_sales_amount_limit,monthly_sales_amount_limit,
+                       max_pending_orders,max_order_amount,commission_percent
+                FROM representatives WHERE id=?
+            """, (self.rep_a,)).fetchone()
+        self.assertEqual(row, (50000, 100000, 500000, 4, 75000, 5.0))
 
 
 if __name__ == "__main__":
