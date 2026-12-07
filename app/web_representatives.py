@@ -6,7 +6,7 @@ from html import escape
 
 from flask import abort, flash, redirect, request, session
 
-from .web import app, auth, check, db, page, token, run_receipt_download
+from .web import app, auth, check, db, page, token, run_receipt_download, fetch_live_inbounds
 from .resellers import (
     authenticate_representative, create_representative, ensure_schema,
     hash_password, verify_password,
@@ -370,9 +370,46 @@ def representative_settings(rep_id):
     except (TypeError, ValueError):
         protocols = ""
     try:
-        inbounds = ", ".join(str(x) for x in json.loads(row["allowed_inbounds_json"] or "[]"))
+        selected_inbounds = {int(x) for x in json.loads(row["allowed_inbounds_json"] or "[]")}
     except (TypeError, ValueError):
-        inbounds = ""
+        selected_inbounds = set()
+    inbound_error = None
+    try:
+        live_inbounds = fetch_live_inbounds() or []
+    except Exception:
+        app.logger.exception("could not load live Inbounds for representative settings")
+        live_inbounds = []
+        inbound_error = "دریافت فهرست Inboundها از VPN-UI ناموفق بود؛ اتصال پنل را بررسی کنید."
+    inbound_choices = []
+    seen_inbound_ids = set()
+    for inbound in live_inbounds:
+        try:
+            inbound_id = int(inbound.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if inbound_id <= 0 or inbound_id in seen_inbound_ids:
+            continue
+        seen_inbound_ids.add(inbound_id)
+        protocol = str(inbound.get("protocol") or "unknown").upper()
+        remark = str(inbound.get("remark") or inbound.get("tag") or "").strip()
+        port = inbound.get("port")
+        details = " · ".join(x for x in (protocol, str(port) if port else "", remark) if x)
+        checked_attr = "checked" if inbound_id in selected_inbounds else ""
+        inbound_choices.append(
+            f'<label style="display:flex;align-items:center;gap:9px;padding:8px 10px;'
+            f'border:1px solid #ffffff22;border-radius:10px;margin:5px 0">'
+            f'<input type="checkbox" name="inbounds" value="{inbound_id}" {checked_attr}>'
+            f'<span>#{inbound_id} · {escape(details or "Inbound")}</span></label>'
+        )
+    stale_ids = sorted(selected_inbounds - seen_inbound_ids)
+    for inbound_id in stale_ids:
+        inbound_choices.append(
+            f'<label style="display:flex;align-items:center;gap:9px;padding:8px 10px;'
+            f'border:1px solid #d9770622;border-radius:10px;margin:5px 0">'
+            f'<input type="checkbox" name="inbounds" value="{inbound_id}" checked>'
+            f'<span>#{inbound_id} · در VPN-UI فعلی پیدا نشد؛ برای حذف، تیک را بردارید</span></label>'
+        )
+    inbound_picker = "".join(inbound_choices) or '<p class="muted">هیچ Inboundی از VPN-UI دریافت نشد.</p>'
     try:
         permissions = json.loads(row["permissions_json"] or "{}")
     except (TypeError, ValueError):
@@ -394,7 +431,13 @@ def representative_settings(rep_id):
     body = '<section class="glass panel"><form method="post" class="form-grid">'
     body += f'<input type="hidden" name="_csrf" value="{token()}">'
     body += f'<div><label>پروتکل‌های مجاز (خالی = همه)</label><input class="field" name="protocols" value="{escape(protocols, quote=True)}"></div>'
-    body += f'<div><label>شناسه Inboundهای مجاز (خالی = همه)</label><input class="field" name="inbounds" value="{escape(inbounds, quote=True)}"></div>'
+    body += '<div class="wide"><label>Inboundهای مجاز (خالی = همه Inboundها)</label>'
+    body += '<p class="muted">از فهرست واقعی VPN-UI انتخاب کن؛ امکان انتخاب چند Inbound وجود دارد.</p>'
+    if inbound_error:
+        body += f'<p class="flash">{escape(inbound_error)}</p>'
+    body += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px">'
+    body += inbound_picker
+    body += '</div></div>'
     body += f'<div><label>درصد افزایش قیمت (۰ تا ۵۰۰)</label><input class="field" type="number" min="0" max="500" step="0.1" name="markup_percent" value="{price_rules.get("markup_percent", 0)}"></div>'
     body += f'<div><label>درصد تخفیف (۰ تا ۱۰۰)</label><input class="field" type="number" min="0" max="100" step="0.1" name="discount_percent" value="{price_rules.get("discount_percent", 0)}"></div>'
     for label, key, value in fields:
@@ -425,9 +468,26 @@ def representative_settings_save(rep_id):
         return value
     try:
         protocols = [x.strip().lower() for x in request.form.get("protocols", "").split(",") if x.strip()]
-        inbounds = [int(x.strip()) for x in request.form.get("inbounds", "").split(",") if x.strip()]
+        raw_inbounds = request.form.getlist("inbounds")
+        inbounds = sorted({int(x) for x in raw_inbounds if str(x).strip()})
         if any(x <= 0 for x in inbounds):
             raise ValueError("شناسه Inbound باید عدد مثبت باشد.")
+        if inbounds:
+            live_rows = fetch_live_inbounds() or []
+            live_ids = set()
+            for item in live_rows:
+                try:
+                    live_id = int(item.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                if live_id > 0:
+                    live_ids.add(live_id)
+            missing_ids = sorted(set(inbounds) - live_ids)
+            if missing_ids:
+                raise ValueError(
+                    "این Inboundها دیگر در VPN-UI وجود ندارند؛ تیک آن‌ها را بردارید: "
+                    + ", ".join(str(x) for x in missing_ids)
+                )
         permissions = {key: request.form.get("perm_" + key) == "1" for key in (
             "sales", "orders.view", "customers.view", "accounts.view", "accounts.manage"
         )}
