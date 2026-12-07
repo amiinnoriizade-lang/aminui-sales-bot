@@ -181,6 +181,21 @@ def _ensure_tables(c):
         if column not in cols:
             c.execute(f"ALTER TABLE support_messages ADD COLUMN {column} {definition}")
 
+    c.execute("""
+        INSERT INTO support_replies(ticket_id,actor_type,actor_id,message,created_at)
+        SELECT s.id,'customer',CAST(s.telegram_id AS TEXT),s.message,s.created_at
+        FROM support_messages s
+        WHERE NOT EXISTS(SELECT 1 FROM support_replies r WHERE r.ticket_id=s.id)
+    """)
+    c.execute("""
+        INSERT INTO support_replies(ticket_id,actor_type,actor_id,message,created_at)
+        SELECT s.id,'admin','legacy',s.admin_reply,COALESCE(s.replied_at,s.updated_at,s.created_at)
+        FROM support_messages s
+        WHERE s.admin_reply IS NOT NULL AND trim(s.admin_reply)<>''
+          AND NOT EXISTS(SELECT 1 FROM support_replies r
+                         WHERE r.ticket_id=s.id AND r.actor_type='admin')
+    """)
+
 def _audit(action, detail=""):
     with closing(db()) as c:
         _ensure_tables(c)
