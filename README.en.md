@@ -249,3 +249,31 @@ Never put API keys in URLs or source control. HTTP 401 means the key is invalid 
 
 Two-factor authentication (2FA) is intentionally not included. API v1 cannot modify orders, approve payments, create/delete accounts, or change Inbounds. The application still connects to one VPN-UI instance.
 
+
+
+## AMIN SALES v2 roadmap
+
+Version 2 is being delivered in ten independently tested stages. Existing bot, VPN-UI provisioning, customer portal, promotions, reports, support, API, backup/restore, and representative tenant isolation must remain compatible.
+
+### Stage 1 — Representative finance
+- Per-representative commission rate (0–50%), accrued only after successful account provisioning or renewal.
+- Idempotent commission entries linked to their source order.
+- Auditable wallet ledger with one-time migration of legacy wallet balances.
+- Representative payout requests, reserved available balance, and admin approval/rejection.
+- Admin wallet credits/debits with required descriptions; reserved payout funds cannot be debited.
+- Separate representative/admin finance views and granular finance permissions.
+
+All amounts in this representative finance module are integer toman. Settlement approval records an internal payout/debit; the actual bank transfer is performed and reconciled by the administrator outside the application.
+
+### Remaining stages
+2. Customer CRM and customer history.
+3. Automated renewal reminders and renewal follow-up.
+4. Expanded representative price books, credit policies, quotas, and performance reporting.
+5. Event-based sales automation and retry-safe notifications.
+6. Expense tracking, accounting, profit/loss, and reconciliation.
+7. Advanced support workflows and satisfaction feedback.
+8. Session management, security alerts, and expanded audit controls.
+9. White-label branding and message/receipt customization.
+10. System health monitoring and operational alerts.
+
+See the Persian detailed plan in [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md). Each stage is merged only after its tests and review pass.
