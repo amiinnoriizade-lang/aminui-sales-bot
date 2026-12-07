@@ -180,6 +180,99 @@ def payment_crypto_save():
 
 
 
+@bp.get("/admins")
+@auth
+def admin_users_page():
+    if session.get("role")!="admin": abort(403)
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("CREATE TABLE IF NOT EXISTS admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        rows=c.execute("SELECT id,username,permissions_json,active,created_at FROM admin_users ORDER BY id DESC").fetchall()
+    permission_html=(
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="dashboard.view"> مشاهده داشبورد</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="orders.view"> مشاهده سفارش‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="orders.manage"> مدیریت سفارش‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="customers.view"> مشاهده مشتریان</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="accounts.view"> مشاهده اشتراک‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="accounts.manage"> مدیریت اشتراک‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="catalog.manage"> مدیریت پلن‌ها و سرویس‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="finance.manage"> مدیریت پرداخت‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="reports.view"> مشاهده گزارش‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="promotions.manage"> مدیریت تخفیف‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="support.manage"> مدیریت پشتیبانی</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="representatives.manage"> مدیریت نمایندگان</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="settings.manage"> تنظیمات پیام و ربات</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="monitoring.view"> پایش Inboundها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="audit.view"> مشاهده رخدادها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="system.view"> مشاهده وضعیت سیستم</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="system.backup"> دریافت بکاپ</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="system.restore"> بازیابی بکاپ</label>'
+    )
+    body=('<section class="glass panel"><h3>افزودن مدیر یا اپراتور جدید</h3>'
+          '<form method="post" action="/admins/add"><input type="hidden" name="_csrf" value="'+token()+'">'
+          '<div class="form-grid"><div><label>نام کاربری</label><input class="field" name="username" pattern="[A-Za-z0-9_.-]{3,40}" maxlength="40" required></div>'
+          '<div><label>رمز عبور اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" maxlength="256" required></div></div>'
+          '<h4>دسترسی‌های این حساب</h4><div class="glass panel">'+permission_html+'</div>'
+          '<button class="btn">ایجاد حساب با دسترسی انتخاب‌شده</button></form>'
+          '<p class="muted">این حساب مدیر کل نیست. فقط دسترسی‌های انتخاب‌شده را خواهد داشت. ورود دومرحله‌ای اضافه نشده است.</p></section>')
+    body+='<section class="glass panel"><h3>مدیران و اپراتورها</h3>'
+    if not rows: body+='<div class="empty">حساب مدیریتی جداگانه‌ای ساخته نشده است.</div>'
+    else:
+        body+='<table><tr><th>نام کاربری</th><th>دسترسی‌ها</th><th>وضعیت</th><th>ایجاد</th><th>عملیات</th></tr>'
+        for row in rows:
+            try: perms=json.loads(row["permissions_json"] or "[]")
+            except (TypeError,ValueError): perms=[]
+            body+=(f'<tr><td>{escape(row["username"])}</td><td>{len(perms)} دسترسی</td>'
+                   f'<td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{escape(str(row["created_at"]))}</td>'
+                   f'<td><form method="post" action="/admins/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
+                   f'<button class="btn">{"غیرفعال‌سازی" if row["active"] else "فعال‌سازی"}</button></form></td></tr>')
+        body+='</table>'
+    return page("مدیریت مدیران و دسترسی‌ها",body)
+
+
+@bp.post("/admins/add")
+@auth
+def admin_user_add():
+    if session.get("role")!="admin": abort(403)
+    check()
+    import re
+    from werkzeug.security import generate_password_hash
+    username=request.form.get("username","").strip()
+    password=request.form.get("password","")
+    allowed={"dashboard.view","orders.view","orders.manage","customers.view","accounts.view","accounts.manage","catalog.manage","finance.manage","reports.view","promotions.manage","support.manage","representatives.manage","settings.manage","monitoring.view","audit.view","system.view","system.backup","system.restore"}
+    permissions=sorted(set(request.form.getlist("permissions")) & allowed)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}",username) or len(password)<12 or len(password)>256 or not permissions:
+        flash("نام کاربری، رمز عبور یا دسترسی‌های انتخاب‌شده معتبر نیست.")
+        return redirect("/admins")
+    with closing(db()) as c:
+        _ensure_tables(c)
+        c.execute("CREATE TABLE IF NOT EXISTS admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,permissions_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        try:
+            c.execute("INSERT INTO admin_users(username,password_hash,permissions_json) VALUES(?,?,?)",
+                      (username,generate_password_hash(password),json.dumps(permissions)))
+            c.commit()
+        except sqlite3.IntegrityError:
+            flash("این نام کاربری قبلاً استفاده شده است.")
+            return redirect("/admins")
+    _audit("admin.create",f"staff account {username} created with {len(permissions)} permissions")
+    flash("حساب مدیریتی جدید ایجاد شد.")
+    return redirect("/admins")
+
+
+@bp.post("/admins/<int:admin_id>/toggle")
+@auth
+def admin_user_toggle(admin_id):
+    if session.get("role")!="admin": abort(403)
+    check()
+    with closing(db()) as c:
+        cur=c.execute("UPDATE admin_users SET active=CASE active WHEN 1 THEN 0 ELSE 1 END WHERE id=?",(admin_id,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("admin.toggle",f"staff account {admin_id} toggled")
+    flash("وضعیت حساب مدیریتی تغییر کرد؛ نشست‌های قبلی آن نیز در ورود بعدی بررسی می‌شوند.")
+    return redirect("/admins")
+
+
 @bp.get("/promotions")
 @auth
 def promotions_page():
