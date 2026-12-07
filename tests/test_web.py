@@ -290,6 +290,26 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(response.json["cpu_percent"], 12.5)
         metrics.assert_called_once()
 
+
+    def test_reports_date_and_status_filters_and_xlsx_export(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE orders SET status='paid',updated_at='2026-12-03 12:00:00' WHERE id=7")
+            db.execute(
+                "INSERT INTO orders VALUES(8,12345,'basic','buyer3','vless',4,10,1,50000,'review',NULL,NULL,NULL,NULL,'udp','2026-12-04','2026-12-04')"
+            )
+        response = self.client.get("/reports?from=2026-12-03&to=2026-12-03&status=paid")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"50,000", response.data)
+        self.assertIn(b"دریافت فایل Excel", response.data)
+        export = self.client.get("/reports/export.xlsx?from=2026-12-03&to=2026-12-03&status=paid")
+        self.assertEqual(export.status_code, 200)
+        self.assertIn("spreadsheetml", export.mimetype)
+        self.assertTrue(export.data.startswith(b"PK"))
+        invalid = self.client.get("/reports?from=2026-13-50")
+        self.assertEqual(invalid.status_code, 400)
+        reversed_range = self.client.get("/reports?from=2026-12-05&to=2026-12-01")
+        self.assertEqual(reversed_range.status_code, 400)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
