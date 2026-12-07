@@ -808,10 +808,14 @@ class TestWebAdmin(unittest.TestCase):
             },
         )
         self.assertEqual(denied.status_code, 403)
-        with self.client.session_transaction() as current_session:
+        staff2 = self.app.test_client()
+        with staff2.session_transaction() as current_session:
+            current_session["ok"] = True
+            current_session["role"] = "staff"
             current_session["staff_id"] = 2
-        self.assertEqual(self.client.get("/finance").status_code, 200)
-        allowed = self.client.post(
+            current_session["_csrf"] = self.csrf
+        self.assertEqual(staff2.get("/finance").status_code, 200)
+        allowed = staff2.post(
             "/finance/expenses",
             data={
                 "_csrf": self.csrf, "category": "x", "amount": "100",
