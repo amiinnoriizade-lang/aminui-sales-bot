@@ -19,6 +19,7 @@ from .telegram_representatives import (representative_for_telegram, permission_e
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 from .host_metrics import get_host_metrics
+from .system_health import collect_system_health, create_automatic_backup
 from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
 from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
 from .telegram_payments import stars_amount_for_toman, register_stars_invoice, validate_stars_precheckout, record_stars_payment, stars_refund_details, mark_stars_refunded
@@ -334,8 +335,8 @@ async def main():
   await c.answer()
   from datetime import datetime, timedelta, timezone
   import hashlib, secrets
-  base=os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
-  if not base.startswith(('https://','http://')):
+  base=(await get_setting(cfg.database_path,'brand_public_url','')).strip().rstrip('/') or os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
+  if not base.startswith('https://'):
    return await c.message.answer('لینک پنل مشتری هنوز توسط مدیر تنظیم نشده است. لطفاً از پشتیبانی پیگیری کنید.')
   raw=secrets.token_urlsafe(32)
   digest=hashlib.sha256(raw.encode()).hexdigest()
@@ -1514,12 +1515,19 @@ async def main():
      panel_state='خطا: '+str(e)[:100]
     ram=x['ram']; disk=x['disk']; uptime=int(x['uptime_seconds']); days,rem=divmod(uptime,86400); hours,rem=divmod(rem,3600); minutes=rem//60
     cpu='نامشخص' if x['cpu_percent'] is None else f"{x['cpu_percent']}٪"
+    report=await asyncio.to_thread(collect_system_health,cfg.database_path,panel_ok=(panel_state=='متصل'),inbound_count=inbound_count)
+    service_text=' | '.join(f"{name}: {status}" for name,status in report['services'].items())
+    backup_age='ثبت نشده' if report['latest_backup']['age_hours'] is None else f"{report['latest_backup']['age_hours']} ساعت قبل"
+    issue_text='؛ '.join(report['issues'][:4]) if report['issues'] else 'موردی شناسایی نشد'
     return await c.message.answer(
      f"🖥 <b>وضعیت میزبان ربات</b>\nنام میزبان: <code>{escape(x['hostname'])}</code>\nIP عمومی: <code>{escape(x['public_ip'])}</code>\n"
      f"CPU: {cpu} ({x['cpu_cores']} هسته)\nRAM: {ram['used']//1024**2:,}/{ram['total']//1024**2:,} MB ({ram['percent']}٪)\n"
      f"دیسک: {disk['used']//1024**3:,}/{disk['total']//1024**3:,} GB ({disk['percent']}٪)\n"
      f"فضای آزاد: {disk['free']//1024**3:,} GB\nآپ‌تایم میزبان: {days} روز و {hours} ساعت و {minutes} دقیقه\n"
-     f"اتصال API پنل VPN-UI: {escape(panel_state)}\nتعداد Inbound قابل‌خواندن: {inbound_count}",
+     f"اتصال API پنل VPN-UI: {escape(panel_state)}\nتعداد Inbound قابل‌خواندن: {inbound_count}\n"
+     f"وضعیت سرویس‌ها: {escape(service_text)}\nسلامت دیتابیس: {escape(report['database_integrity'])}\n"
+     f"آخرین بکاپ: {escape(backup_age)}\nوضعیت کلی: {'سالم' if report['ok'] else 'نیازمند بررسی'}\n"
+     f"هشدارها: {escape(issue_text)}",
      reply_markup=kb([[('🔄 بروزرسانی','tgops:health')],[('مدیریت ربات','admin:home')]]))
    except Exception as e: return await c.message.answer('خواندن وضعیت میزبان ناموفق بود: '+escape(str(e)[:200]))
   if action=='renewals':
