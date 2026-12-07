@@ -247,7 +247,7 @@ def plan_add():
   if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}",code): raise ValueError("کد پلن باید ۲ تا ۴۰ نویسه انگلیسی، عدد، خط تیره یا زیرخط باشد.")
   if protocol not in SUPPORTED_PLAN_PROTOCOLS: raise ValueError("پروتکل پشتیبانی نمی‌شود.")
   if inbound_id<1 or not 0<=volume<=10000 or not 1<=months<=36 or not 0<=price<=10**12: raise ValueError("مقادیر پلن خارج از محدوده مجاز است.")
-  try: live_inbounds=live_plan_inbounds()
+  try: live_inbounds=saleable_inbounds(live_plan_inbounds())
   except Exception as exc:
    app.logger.exception("could not validate submitted VPN-UI Inbound")
    raise ValueError("ارتباط با پنل VPN-UI برقرار نشد؛ پلن ثبت نشد.") from exc
