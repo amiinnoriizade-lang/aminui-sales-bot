@@ -32,16 +32,17 @@ def security_dashboard():
             SELECT COUNT(*) FROM security_events
             WHERE risk_level='high' AND created_at>=datetime('now','-24 hours')
         """).fetchone()[0]
+    can_manage=session.get("role")!="staff" or "security.manage" in session.get("permissions",[])
     body=(
         '<section class="grid">'
         f'<article class="glass stat"><small>نشست‌های فعال</small><strong>{len(active)}</strong></article>'
         f'<article class="glass stat"><small>ورود ناموفق در ۲۴ ساعت</small><strong>{int(failed)}</strong></article>'
         f'<article class="glass stat"><small>رخدادهای پرریسک در ۲۴ ساعت</small><strong>{int(high)}</strong></article>'
         '</section><section class="glass panel"><h3>مدیریت نشست‌ها</h3>'
-        '<form method="post" action="/security/sessions/revoke-others">'
-        f'<input type="hidden" name="_csrf" value="{token()}">'
-        '<button class="btn">خروج از تمام نشست‌های دیگر</button></form>'
-        '<table><tr><th>کاربر</th><th>نوع</th><th>IP</th><th>مرورگر/دستگاه</th><th>ایجاد</th><th>آخرین فعالیت</th><th>انقضا</th><th>عملیات</th></tr>'
+        + (('<form method="post" action="/security/sessions/revoke-others">'
+           f'<input type="hidden" name="_csrf" value="{token()}">'
+           '<button class="btn">خروج از تمام نشست‌های دیگر</button></form>') if can_manage else '')
+        + '<table><tr><th>کاربر</th><th>نوع</th><th>IP</th><th>مرورگر/دستگاه</th><th>ایجاد</th><th>آخرین فعالیت</th><th>انقضا</th><th>عملیات</th></tr>'
     )
     for row in active:
         is_current=int(row["id"])==int(current_id or 0)
@@ -51,11 +52,13 @@ def security_dashboard():
             f'<td>{escape(row["user_agent"][:100])}</td><td>{escape(row["created_at"])}</td>'
             f'<td>{escape(row["last_seen_at"])}</td><td>{escape(row["expires_at"])}</td><td>'
         )
-        if not is_current:
+        if not is_current and can_manage:
             body+=(f'<form method="post" action="/security/sessions/{int(row["id"])}/revoke">'
                    f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">لغو نشست</button></form>')
-        else:
+        elif is_current:
             body+="نشست فعلی"
+        else:
+            body+="فقط مشاهده"
         body+="</td></tr>"
     body+='</table></section><section class="glass panel"><h3>رخدادهای امنیتی اخیر</h3><table><tr><th>زمان</th><th>رخداد</th><th>کاربر</th><th>IP</th><th>ریسک</th><th>جزئیات</th></tr>'
     for row in events:
