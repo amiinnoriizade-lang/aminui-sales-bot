@@ -40,24 +40,23 @@ def fetch_live_inbounds():
   finally: await client.close()
  return asyncio.run(fetch())
 
-def usable_plan_inbounds(rows):
- """Keep only enabled Inbounds whose protocol is provisioned by AMIN SALES."""
+def live_plan_inbounds():
+ """Return every real Inbound from the configured VPN-UI panel, including disabled/unsupported ones."""
  result=[]
- for row in rows or []:
+ for row in fetch_live_inbounds() or []:
   if not isinstance(row,dict): continue
-  protocol=str(row.get("protocol") or "").strip().lower()
-  if protocol not in SUPPORTED_PLAN_PROTOCOLS: continue
-  if row.get("enable") not in (True,1,"1"): continue
   try: inbound_id=int(row.get("id"))
   except (TypeError,ValueError): continue
   try: port=int(row.get("port") or 0)
   except (TypeError,ValueError): port=0
-  result.append({"id":inbound_id,"protocol":protocol,"port":port,
-                 "remark":str(row.get("remark") or "")[:100]})
+  result.append({"id":inbound_id,"protocol":str(row.get("protocol") or "unknown").strip().lower(),
+                 "port":port,"remark":str(row.get("remark") or "")[:100],
+                 "enable":row.get("enable") in (True,1,"1")})
  return result
 
-def live_plan_inbounds():
- return usable_plan_inbounds(fetch_live_inbounds())
+def saleable_inbounds(rows):
+ """Only currently implemented provisioning protocols may be offered for sale."""
+ return [x for x in (rows or []) if x.get("enable") and x.get("protocol") in SUPPORTED_PLAN_PROTOCOLS]
 STYLE="""@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap');
 :root{color-scheme:dark;--bg:#080b16;--panel:#11182a;--line:#28344e;--cyan:#37e8ef;--blue:#5797ff;--violet:#a879ff;--pink:#ff63b7;--gold:#f2c86c;--green:#4be0a1;--muted:#9eabc4}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;color:#f4f7ff;font-family:Vazirmatn,sans-serif;background:radial-gradient(ellipse at 12% 4%,#176a8830,transparent 34%),radial-gradient(ellipse at 88% 12%,#7735a52a,transparent 32%),radial-gradient(ellipse at 60% 100%,#1d4c8030,transparent 40%),var(--bg);background-attachment:fixed}
@@ -184,16 +183,36 @@ def accounts():
 def plans():
  with closing(db()) as c: rows=c.execute("select * from plans order by protocol,months,volume_gb").fetchall()
  inbound_error=None
- try: inbounds=live_plan_inbounds()
+ try:
+  all_inbounds=live_plan_inbounds()
  except Exception:
   app.logger.exception("could not load live VPN-UI Inbounds for plans page")
-  inbounds=[]; inbound_error="دریافت Inboundها از پنل VPN-UI ناموفق بود؛ اتصال و تنظیمات پنل را بررسی کن."
- options=''.join(f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}">#{x["id"]} · {escape(x["protocol"].upper())} · Port {x["port"]} · {escape(x["remark"] or "بدون توضیح")}</option>' for x in inbounds)
- protocol_options=''.join(f'<option value="{p}">{p.upper()}</option>' for p in ("vless","l2tp","openvpn"))
- state_message=('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else ('<p class="muted">فقط Inboundهای فعال و دارای پشتیبانی فروش نمایش داده می‌شوند.</p>' if inbounds else '<p class="flash">هیچ Inbound فعال و پشتیبانی‌شده‌ای پیدا نشد.</p>'))
- html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inbound فعال</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">ابتدا پروتکل را انتخاب کن</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'<p class="muted">Inbound هنگام ذخیره نیز از پنل VPN-UI دوباره بررسی می‌شود.</p></section>'
- inbound_json=json.dumps(inbounds,separators=(",",":")).replace("<","\\u003c")
- html+='<script>(function(){const all='+inbound_json+';const protocol=document.getElementById("plan-protocol");const inbound=document.getElementById("plan-inbound");function filter(){const wanted=protocol.value;const matches=all.filter(x=>x.protocol===wanted);inbound.innerHTML="";const first=document.createElement("option");first.value="";first.textContent=matches.length?"انتخاب Inbound":"برای این پروتکل Inbound فعالی وجود ندارد";inbound.appendChild(first);matches.forEach(x=>{const o=document.createElement("option");o.value=String(x.id);o.textContent="#"+x.id+" · "+x.protocol.toUpperCase()+" · Port "+x.port+" · "+(x.remark||"بدون توضیح");inbound.appendChild(o)});inbound.disabled=matches.length===0;}protocol.addEventListener("change",filter);filter();})();</script>'
+  all_inbounds=[]; inbound_error="دریافت Inboundها از پنل VPN-UI ناموفق بود؛ اتصال و تنظیمات پنل را بررسی کن."
+ inbounds=saleable_inbounds(all_inbounds)
+ options=''.join(
+  f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}" '
+  f'{" " if x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS else "disabled "}>'
+  f'#{x["id"]} · {escape(x["protocol"].upper())} · Port {x["port"]} · '
+  f'{escape(x["remark"] or "بدون توضیح")}'
+  f'{" · غیرفعال" if not x["enable"] else ""}'
+  f'{" · هنوز قابل فروش نیست" if x["protocol"] not in SUPPORTED_PLAN_PROTOCOLS else ""}</option>'
+  for x in all_inbounds)
+ protocol_options=''.join(f'<option value="{p}">{p.upper()}</option>' for p in sorted({x["protocol"] for x in inbounds}))
+ state_message=('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else
+  ('<p class="muted">تمام Inboundهای واقعی پنل در فهرست زیر نمایش داده شده‌اند. فقط Inboundهای فعال با موتور فروش فعلی قابل انتخاب‌اند.</p>' if all_inbounds else
+   '<p class="flash">پنل هیچ Inboundی برنگرداند.</p>'))
+ html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل قابل فروش</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inboundهای پنل (همه نمایش داده می‌شوند)</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">انتخاب Inbound</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'</section>'
+ html+='<section class="glass panel"><h3>تمام Inboundهای دریافت‌شده از VPN-UI</h3>'
+ if all_inbounds:
+  html+='<table><tr><th>ID</th><th>پروتکل واقعی</th><th>پورت</th><th>نام/توضیح</th><th>وضعیت</th><th>فروش</th></tr>'
+  for x in all_inbounds:
+   can_sell=x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS
+   html+=(f'<tr><td>#{x["id"]}</td><td>{escape(x["protocol"].upper())}</td><td>{x["port"]}</td>'
+    f'<td>{escape(x["remark"] or "—")}</td><td>{"فعال" if x["enable"] else "غیرفعال"}</td>'
+    f'<td>{"قابل انتخاب" if can_sell else "فقط نمایش"}</td></tr>')
+  html+='</table>'
+ else: html+='<div class="empty">Inboundی از پنل دریافت نشد.</div>'
+ html+='</section>'
  html+='<section class="grid plan-cards">'
  for r in rows:
   code=escape(str(r["code"]),quote=True)
