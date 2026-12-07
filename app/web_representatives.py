@@ -34,6 +34,21 @@ def rep_auth(fn):
 def _rep_id():
     return int(session["representative_id"])
 
+def _can(permission):
+    import json
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT permissions_json FROM representatives WHERE id=?", (_rep_id(),)
+        ).fetchone()
+    if not row:
+        return False
+    try:
+        values = json.loads(row["permissions_json"] or "{}")
+    except (TypeError, ValueError):
+        return False
+    return values.get(permission, True) is True
+
+
 
 def _rep_page(title, body):
     nav = (
@@ -184,6 +199,8 @@ def representative_dashboard():
 @app.get("/rep/orders")
 @rep_auth
 def representative_orders():
+    if not _can("orders.view"):
+        abort(403)
     with closing(db()) as conn:
         rows = conn.execute(
             "SELECT * FROM orders WHERE representative_id=? ORDER BY id DESC LIMIT 300",
@@ -220,6 +237,8 @@ def representative_receipt(order_id):
 @app.get("/rep/customers")
 @rep_auth
 def representative_customers():
+    if not _can("customers.view"):
+        abort(403)
     with closing(db()) as conn:
         rows = conn.execute(
             """SELECT u.telegram_id,u.username,u.first_seen,COUNT(a.id) account_count
@@ -239,6 +258,8 @@ def representative_customers():
 @app.get("/rep/accounts")
 @rep_auth
 def representative_accounts():
+    if not _can("accounts.view"):
+        abort(403)
     with closing(db()) as conn:
         rows = conn.execute(
             "SELECT * FROM accounts WHERE representative_id=? ORDER BY id DESC LIMIT 300",
@@ -268,6 +289,8 @@ def representative_accounts():
 @rep_auth
 def representative_account_action(account_id, action):
     check()
+    if not _can("accounts.manage"):
+        abort(403)
     if action not in ("enable", "disable", "delete"):
         abort(404)
     with closing(db()) as conn:
