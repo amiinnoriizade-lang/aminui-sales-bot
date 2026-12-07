@@ -26,6 +26,15 @@ CREATE TABLE IF NOT EXISTS payment_reconciliations(
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_payment_reconciliation_status ON payment_reconciliations(status,reconciled_at);
+CREATE TABLE IF NOT EXISTS telegram_star_payments(
+ order_id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL,
+ payload TEXT NOT NULL UNIQUE, currency TEXT NOT NULL DEFAULT 'XTR' CHECK(currency='XTR'),
+ amount_stars INTEGER NOT NULL CHECK(amount_stars>0),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','refunded','failed')),
+ telegram_charge_id TEXT UNIQUE, provider_charge_id TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, paid_at TEXT,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+
 CREATE TABLE IF NOT EXISTS finance_expenses(
  id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL,
  amount INTEGER NOT NULL CHECK(amount>0), expense_date TEXT NOT NULL,
