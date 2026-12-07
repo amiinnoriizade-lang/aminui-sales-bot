@@ -1,4 +1,4 @@
-import os, hmac, secrets, sqlite3, asyncio, json, hashlib
+import os, hmac, secrets, sqlite3, asyncio, json, hashlib, re
 from pathlib import Path
 from contextlib import closing
 from html import escape
@@ -142,11 +142,11 @@ def _security_session_guard():
 STAFF_PERMISSION_PREFIXES = {
  "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view",
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
- "/welcome": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
+ "/welcome": "settings.manage", "/branding": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
  "/promotions": "promotions.manage", "/support": "support.manage",
  "/representatives": "representatives.manage", "/backup": "system.backup",
  "/restore": "system.restore", "/activity": "audit.view", "/system": "system.view",
- "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view",
+ "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view", "/api/system-health": "system.view",
  "/api/inbound-health": "monitoring.view"
 }
 def _staff_permission(path,method='GET'):
@@ -316,10 +316,43 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 @media(prefers-reduced-motion:reduce){.host-orb,.host-live i,.host-scan{animation:none!important}.host-card,.host-meter span{transition:none!important}}
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
+def _brand_settings():
+ with closing(db()) as c:
+  c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+  rows=c.execute("SELECT key,value FROM settings WHERE key LIKE 'brand_%'").fetchall()
+  values={r["key"]:r["value"] for r in rows}
+ name=values.get("brand_name","AMIN SALES")
+ tagline=values.get("brand_tagline","مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل")
+ primary=values.get("brand_primary","#37E8EF")
+ secondary=values.get("brand_secondary","#A879FF")
+ if not re.fullmatch(r"#[0-9A-Fa-f]{6}",primary): primary="#37E8EF"
+ if not re.fullmatch(r"#[0-9A-Fa-f]{6}",secondary): secondary="#A879FF"
+ logo=values.get("brand_logo_data","")
+ mime=values.get("brand_logo_mime","image/png")
+ if mime not in ("image/png","image/jpeg","image/webp") or not re.fullmatch(r"[A-Za-z0-9+/=]*",logo): logo=""
+ return {"name":name[:40],"tagline":tagline[:120],"primary":primary,"secondary":secondary,"logo":logo,"mime":mime}
+
+
 def page(title,body,nav=True):
- menu='<aside class="side"><div class="logo">AMIN <b>SALES</b> ◈</div><nav><a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a><a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a><a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a><a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a><a href="/welcome">💬 پیام خوش‌آمد</a><a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a><a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a><a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a><a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a><a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>' if nav and session.get("ok") else ""
+ brand=_brand_settings()
+ brand_name=escape(brand["name"])
+ logo=(f'<img src="data:{brand["mime"]};base64,{brand["logo"]}" alt="logo" style="width:42px;height:42px;object-fit:contain;background:#fff;border-radius:12px;padding:4px">' if brand["logo"] else '<span class="logo-mark">◈</span>')
+ menu=(f'<aside class="side"><div class="logo">{logo}<span>{brand_name}</span></div><nav>'
+ '<a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a>'
+ '<a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a>'
+ '<a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a>'
+ '<a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a>'
+ '<a href="/services">▤ سرویس‌های حجمی</a><a href="/monitoring">🩺 پایش Inboundها</a>'
+ '<a href="/welcome">💬 پیام خوش‌آمد</a><a href="/branding">🎨 شخصی‌سازی برند</a>'
+ '<a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a>'
+ '<a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a>'
+ '<a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a>'
+ '<a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a>'
+ '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>'
+ if nav and session.get("ok") else "")
+ style=STYLE.replace("--cyan:#37e8ef",f"--cyan:{brand['primary']}").replace("--violet:#a879ff",f"--violet:{brand['secondary']}")
  flashes="".join('<div class="flash">'+escape(str(x))+'</div>' for x in __import__("flask").get_flashed_messages())
- return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+STYLE+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
+ return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+brand_name+' | '+title+'</title><style>'+style+'</style><body>'+('<div class="layout">'+menu+'<main>' if menu else '<main>')+'<h1>'+title+'</h1><p class="muted">'+escape(brand["tagline"])+'</p>'+flashes+body+'</main>'+('</div>' if menu else '')+'</body></html>',csrf=token())
 def _login_fingerprint(username):
  import hashlib
  return hashlib.sha256(str(username or "").strip().casefold().encode("utf-8")).hexdigest()
@@ -643,3 +676,4 @@ from . import web_representatives  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
 from . import web_security  # noqa: E402,F401
+from . import web_branding  # noqa: E402,F401

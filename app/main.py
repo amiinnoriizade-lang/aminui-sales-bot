@@ -19,11 +19,13 @@ from .telegram_representatives import (representative_for_telegram, permission_e
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 from .host_metrics import get_host_metrics
+from .system_health import collect_system_health, create_automatic_backup
+from .branding import validate_brand_name, validate_brand_tagline, validate_hex_color, validate_public_url, encode_brand_logo
 from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
 from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
 from .telegram_payments import stars_amount_for_toman, register_stars_invoice, validate_stars_precheckout, record_stars_payment, stars_refund_details, mark_stars_refunded
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); stars_rate=State()
+class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); stars_rate=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
@@ -42,7 +44,9 @@ async def main():
   stars=stars_amount_for_toman(int(order['amount']),int(rate_raw))
   payload=await asyncio.to_thread(register_stars_invoice,cfg.database_path,int(order_id),int(telegram_id),stars)
   description=f"{order['protocol'].upper()} | {order['volume_gb']} GB | {order['months']} ماه | سفارش #{order_id}"
-  await bot.send_invoice(chat_id=int(chat_id),title='خرید اشتراک AMIN SALES',
+  brand=await get_setting(cfg.database_path,'brand_name','AMIN SALES')
+  invoice_title=('خرید '+brand)[:32]
+  await bot.send_invoice(chat_id=int(chat_id),title=invoice_title,
    description=description[:255],payload=payload,provider_token='',currency='XTR',
    prices=[LabeledPrice(label=f'سفارش #{order_id}',amount=stars)],start_parameter=f'amin-order-{order_id}')
   return stars
@@ -334,8 +338,8 @@ async def main():
   await c.answer()
   from datetime import datetime, timedelta, timezone
   import hashlib, secrets
-  base=os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
-  if not base.startswith(('https://','http://')):
+  base=(await get_setting(cfg.database_path,'brand_public_url','')).strip().rstrip('/') or os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
+  if not base.startswith('https://'):
    return await c.message.answer('لینک پنل مشتری هنوز توسط مدیر تنظیم نشده است. لطفاً از پشتیبانی پیگیری کنید.')
   raw=secrets.token_urlsafe(32)
   digest=hashlib.sha256(raw.encode()).hexdigest()
@@ -552,7 +556,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements'),('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements'),('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -870,6 +874,32 @@ async def main():
    async with connect(cfg.database_path) as db:
     cur=await db.execute('UPDATE plans SET transport=? WHERE code=?',(transport,code)); await db.commit()
    return await c.message.answer('نوع اتصال پلن ذخیره شد.' if cur.rowcount else 'پلن پیدا نشد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
+  if action=='branding':
+   name=await get_setting(cfg.database_path,'brand_name','AMIN SALES')
+   tagline=await get_setting(cfg.database_path,'brand_tagline','مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل')
+   primary=await get_setting(cfg.database_path,'brand_primary','#37E8EF')
+   secondary=await get_setting(cfg.database_path,'brand_secondary','#A879FF')
+   public_url=(await get_setting(cfg.database_path,'brand_public_url','')).strip() or os.getenv('WEB_PUBLIC_URL','')
+   logo=await get_setting(cfg.database_path,'brand_logo_data','')
+   return await c.message.answer(
+    f"🎨 <b>شخصی‌سازی برند</b>\\nنام: {escape(name)}\\nشعار: {escape(tagline)}\\nرنگ اصلی: <code>{escape(primary)}</code>\\nرنگ دوم: <code>{escape(secondary)}</code>\\nدامنه عمومی: <code>{escape(public_url or 'تنظیم نشده')}</code>\\nلوگو: {'ثبت شده' if logo else 'ثبت نشده'}",
+    reply_markup=kb([[('✏️ نام برند','admin:brandname'),('✏️ شعار','admin:brandtagline')],[('🎨 رنگ اصلی','admin:brandprimary'),('🎨 رنگ دوم','admin:brandsecondary')],[('🌐 دامنه عمومی','admin:brandurl')],[('🖼 ارسال لوگو','admin:brandlogo'),('🗑 حذف لوگو','admin:brandclearlogo')],[('⬅️ بازگشت','admin:home')]])
+   )
+  if action=='brandname':
+   await state.set_state(Flow.brand_name); return await c.message.answer('نام برند را وارد کنید (۲ تا ۴۰ نویسه). لغو: /cancel')
+  if action=='brandtagline':
+   await state.set_state(Flow.brand_tagline); return await c.message.answer('شعار کوتاه برند را وارد کنید (حداکثر ۱۲۰ نویسه). لغو: /cancel')
+  if action=='brandprimary':
+   await state.set_state(Flow.brand_primary); return await c.message.answer('رنگ اصلی را با HEX وارد کنید؛ مثال #37E8EF. لغو: /cancel')
+  if action=='brandsecondary':
+   await state.set_state(Flow.brand_secondary); return await c.message.answer('رنگ دوم را با HEX وارد کنید؛ مثال #A879FF. لغو: /cancel')
+  if action=='brandurl':
+   await state.set_state(Flow.brand_public_url); return await c.message.answer('دامنه عمومی HTTPS پنل مشتری را وارد کنید یا برای استفاده از WEB_PUBLIC_URL مقدار /clear را بفرستید. لغو: /cancel')
+  if action=='brandlogo':
+   await state.set_state(Flow.brand_logo); return await c.message.answer('لوگوی PNG، JPEG یا WebP حداکثر ۲۵۰ کیلوبایت را به‌صورت عکس ارسال کنید. لغو: /cancel')
+  if action=='brandclearlogo':
+   await set_setting(cfg.database_path,'brand_logo_data',''); await set_setting(cfg.database_path,'brand_logo_mime','')
+   return await c.message.answer('لوگوی برند حذف شد.',reply_markup=kb([[('بازگشت به شخصی‌سازی برند','admin:branding')]]))
   if action=='payment':
    rate=await get_setting(cfg.database_path,'stars_per_1000_toman','1')
    return await c.message.answer(
@@ -1064,6 +1094,78 @@ async def main():
   await set_setting(cfg.database_path,'welcome_message',value)
   await state.clear()
   return await m.answer('متن خوش‌آمدگویی ذخیره شد. از این پس در /start نمایش داده می‌شود.',reply_markup=kb([[('⚙️ منوی مدیریت','admin:home')]]))
+
+ @dp.message(Flow.brand_name)
+ async def save_brand_name(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر نام برند لغو شد.')
+  try: value=validate_brand_name(raw)
+  except ValueError as e: return await m.answer(str(e))
+  await set_setting(cfg.database_path,'brand_name',value); await state.clear()
+  await m.answer('نام برند ذخیره شد.',reply_markup=kb([[('شخصی‌سازی برند','admin:branding')]]))
+
+ @dp.message(Flow.brand_tagline)
+ async def save_brand_tagline(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر شعار لغو شد.')
+  try: value=validate_brand_tagline(raw)
+  except ValueError as e: return await m.answer(str(e))
+  await set_setting(cfg.database_path,'brand_tagline',value); await state.clear()
+  await m.answer('شعار برند ذخیره شد.',reply_markup=kb([[('شخصی‌سازی برند','admin:branding')]]))
+
+ @dp.message(Flow.brand_primary)
+ async def save_brand_primary(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر رنگ اصلی لغو شد.')
+  try: value=validate_hex_color(raw)
+  except ValueError as e: return await m.answer(str(e))
+  await set_setting(cfg.database_path,'brand_primary',value); await state.clear()
+  await m.answer('رنگ اصلی ذخیره شد.',reply_markup=kb([[('شخصی‌سازی برند','admin:branding')]]))
+
+ @dp.message(Flow.brand_secondary)
+ async def save_brand_secondary(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر رنگ دوم لغو شد.')
+  try: value=validate_hex_color(raw)
+  except ValueError as e: return await m.answer(str(e))
+  await set_setting(cfg.database_path,'brand_secondary',value); await state.clear()
+  await m.answer('رنگ دوم ذخیره شد.',reply_markup=kb([[('شخصی‌سازی برند','admin:branding')]]))
+
+ @dp.message(Flow.brand_public_url)
+ async def save_brand_public_url(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('تغییر دامنه لغو شد.')
+  if raw=='/clear': value=''
+  else:
+   try: value=validate_public_url(raw)
+   except ValueError as e: return await m.answer(str(e))
+  await set_setting(cfg.database_path,'brand_public_url',value); await state.clear()
+  await m.answer('دامنه عمومی ذخیره شد. برای کارکرد لینک مشتری، DNS و HTTPS سرور باید از قبل آماده باشند.',reply_markup=kb([[('شخصی‌سازی برند','admin:branding')]]))
+
+ @dp.message(Flow.brand_logo,F.photo)
+ async def save_brand_logo(m:Message,state):
+  if not admin(m.from_user.id): await state.clear(); return
+  try:
+   info=await bot.get_file(m.photo[-1].file_id)
+   stream=await bot.download_file(info.file_path)
+   stream.seek(0); mime,encoded=encode_brand_logo(stream.read(250*1024+1))
+   await set_setting(cfg.database_path,'brand_logo_mime',mime)
+   await set_setting(cfg.database_path,'brand_logo_data',encoded)
+   await state.clear()
+   await m.answer('لوگوی برند ذخیره شد.',reply_markup=kb([[('شخصی‌سازی برند','admin:branding')]]))
+  except Exception as e:
+   await m.answer('ذخیره لوگو ناموفق بود: '+escape(str(e)[:200]))
+
+ @dp.message(Flow.brand_logo)
+ async def save_brand_logo_other(m:Message,state):
+  if (m.text or '').strip()=='/cancel':
+   await state.clear(); return await m.answer('بارگذاری لوگو لغو شد.')
+  await m.answer('لطفاً فایل لوگو را به‌صورت عکس PNG، JPEG یا WebP ارسال کنید.')
 
  @dp.message(Flow.stars_rate)
  async def save_stars_rate(m:Message,state):
@@ -1514,12 +1616,19 @@ async def main():
      panel_state='خطا: '+str(e)[:100]
     ram=x['ram']; disk=x['disk']; uptime=int(x['uptime_seconds']); days,rem=divmod(uptime,86400); hours,rem=divmod(rem,3600); minutes=rem//60
     cpu='نامشخص' if x['cpu_percent'] is None else f"{x['cpu_percent']}٪"
+    report=await asyncio.to_thread(collect_system_health,cfg.database_path,panel_ok=(panel_state=='متصل'),inbound_count=inbound_count)
+    service_text=' | '.join(f"{name}: {status}" for name,status in report['services'].items())
+    backup_age='ثبت نشده' if report['latest_backup']['age_hours'] is None else f"{report['latest_backup']['age_hours']} ساعت قبل"
+    issue_text='؛ '.join(report['issues'][:4]) if report['issues'] else 'موردی شناسایی نشد'
     return await c.message.answer(
      f"🖥 <b>وضعیت میزبان ربات</b>\nنام میزبان: <code>{escape(x['hostname'])}</code>\nIP عمومی: <code>{escape(x['public_ip'])}</code>\n"
      f"CPU: {cpu} ({x['cpu_cores']} هسته)\nRAM: {ram['used']//1024**2:,}/{ram['total']//1024**2:,} MB ({ram['percent']}٪)\n"
      f"دیسک: {disk['used']//1024**3:,}/{disk['total']//1024**3:,} GB ({disk['percent']}٪)\n"
      f"فضای آزاد: {disk['free']//1024**3:,} GB\nآپ‌تایم میزبان: {days} روز و {hours} ساعت و {minutes} دقیقه\n"
-     f"اتصال API پنل VPN-UI: {escape(panel_state)}\nتعداد Inbound قابل‌خواندن: {inbound_count}",
+     f"اتصال API پنل VPN-UI: {escape(panel_state)}\nتعداد Inbound قابل‌خواندن: {inbound_count}\n"
+     f"وضعیت سرویس‌ها: {escape(service_text)}\nسلامت دیتابیس: {escape(report['database_integrity'])}\n"
+     f"آخرین بکاپ: {escape(backup_age)}\nوضعیت کلی: {'سالم' if report['ok'] else 'نیازمند بررسی'}\n"
+     f"هشدارها: {escape(issue_text)}",
      reply_markup=kb([[('🔄 بروزرسانی','tgops:health')],[('مدیریت ربات','admin:home')]]))
    except Exception as e: return await c.message.answer('خواندن وضعیت میزبان ناموفق بود: '+escape(str(e)[:200]))
   if action=='renewals':
@@ -1677,7 +1786,7 @@ async def main():
     async def send_payment_reminder(uid,message,order_id):
      await bot.send_message(
       uid,escape(message),
-      reply_markup=kb([[('📎 ارسال رسید سفارش',f'remindorder:{order_id}')]])
+      reply_markup=kb([[('⭐ پرداخت سفارش با Stars',f'paystars:{order_id}')]])
      )
     result=await run_sales_reminder_cycle(
      cfg.database_path,send_payment_reminder
@@ -1690,15 +1799,65 @@ async def main():
     logging.exception('sales automation reminder cycle failed')
    await asyncio.sleep(15*60)
 
+ async def system_health_worker():
+  while True:
+   try:
+    await asyncio.to_thread(create_automatic_backup,cfg.database_path)
+    panel_ok=None; inbound_count=None
+    try:
+     inbounds=await panel.list_inbounds()
+     panel_ok=inbounds is not None
+     inbound_count=len(inbounds or [])
+    except Exception:
+     panel_ok=False
+    report=await asyncio.to_thread(collect_system_health,cfg.database_path,panel_ok,inbound_count)
+    codes=[]
+    for service,status in report['services'].items():
+     if status not in ('active','unknown'): codes.append('service:'+service)
+    if report['database_integrity']!='ok': codes.append('database')
+    metrics=report['metrics']
+    if metrics['disk']['percent']>=90: codes.append('disk')
+    if metrics['ram']['percent']>=90: codes.append('ram')
+    if metrics['cpu_percent'] is not None and metrics['cpu_percent']>=95: codes.append('cpu')
+    backup_age=report['latest_backup']['age_hours']
+    if backup_age is None or backup_age>=48: codes.append('backup')
+    if panel_ok is False: codes.append('vpnui')
+    signature='|'.join(sorted(codes))
+    previous=await get_setting(cfg.database_path,'health_alert_signature','')
+    if signature!=previous:
+     if signature:
+      message='🚨 هشدار سلامت AMIN SALES\\n'+'\\n'.join('• '+escape(issue) for issue in report['issues'][:8])
+     elif previous:
+      message='✅ وضعیت سلامت AMIN SALES به حالت عادی بازگشت.'
+     else:
+      message=''
+     if message:
+      delivered=False
+      for aid in cfg.admin_ids:
+       try:
+        await bot.send_message(aid,message)
+        delivered=True
+       except Exception:
+        logging.exception('system health alert delivery failed for admin %s',aid)
+      if delivered:
+       await set_setting(cfg.database_path,'health_alert_signature',signature)
+   except asyncio.CancelledError:
+    raise
+   except Exception:
+    logging.exception('system health monitor cycle failed')
+   await asyncio.sleep(5*60)
+
  reminder_task=asyncio.create_task(renewal_reminder_worker())
  sales_task=asyncio.create_task(sales_automation_worker())
+ health_task=asyncio.create_task(system_health_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
   await dp.start_polling(bot)
  finally:
   reminder_task.cancel()
   sales_task.cancel()
-  for task in (reminder_task,sales_task):
+  health_task.cancel()
+  for task in (reminder_task,sales_task,health_task):
    try:
     await task
    except asyncio.CancelledError:
