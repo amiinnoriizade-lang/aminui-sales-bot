@@ -395,16 +395,17 @@ async def attach_receipt(path,oid,uid,fileid):
   cur=await db.execute("UPDATE orders SET receipt_file_id=?,status='review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='awaiting_receipt'",(fileid,oid,uid))
   if cur.rowcount:
    await _cancel_payment_reminders(db,oid)
+  await db.commit(); return cur.rowcount==1
+async def claim_order(path,oid):
+ async with connect(path) as db:
+  await db.execute('BEGIN IMMEDIATE'); cur=await db.execute("UPDATE orders SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
+  if cur.rowcount:
+   await _cancel_payment_reminders(db,oid)
    await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
     (order_id,telegram_id,amount,method,receipt_file_id,status,reconciled_by)
     SELECT id,telegram_id,amount,'manual_receipt',receipt_file_id,
      CASE WHEN receipt_file_id IS NULL THEN 'needs_review' ELSE 'matched' END,'receipt_approved'
     FROM orders WHERE id=? AND status='processing' AND amount>0""",(oid,))
-  await db.commit(); return cur.rowcount==1
-async def claim_order(path,oid):
- async with connect(path) as db:
-  await db.execute('BEGIN IMMEDIATE'); cur=await db.execute("UPDATE orders SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
-  if cur.rowcount: await _cancel_payment_reminders(db,oid)
   await db.commit(); return cur.rowcount==1
 async def finish_order(path,oid,identity,account_values):
  async with connect(path) as db:
