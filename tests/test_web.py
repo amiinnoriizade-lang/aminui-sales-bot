@@ -275,6 +275,49 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(value, "1234")
 
+    def test_manual_card_payment_is_available_in_checkout_and_admin_review(self):
+        import hashlib
+        from app.payment_hub import ensure_hub_tables, new_hub_token
+        from app.payment_gateways import ensure_payment_tables
+        with sqlite3.connect(self.db_path) as db:
+            db.row_factory = sqlite3.Row
+            ensure_hub_tables(db)
+            ensure_payment_tables(db)
+            db.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+            db.executemany("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [
+                ("manual_payment_enabled","1"),("card_number","6037991234567890"),
+                ("cardholder_name","Test Owner"),("payment_instructions","رسید را ثبت کنید")
+            ])
+            db.execute("UPDATE orders SET status='awaiting_receipt' WHERE id=7")
+            raw,digest=new_hub_token()
+            from datetime import datetime,timedelta,timezone
+            expires=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
+            db.execute("INSERT INTO payment_checkout_sessions(order_id,token_hash,amount_toman,status,expires_at) VALUES(7,?,100000,'pending',?)",(digest,expires))
+            db.commit()
+        response=self.client.get("/pay/select/"+raw)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("manual_card".encode(),response.data)
+        response=self.client.post("/pay/select/"+raw,data={"method_key":"manual_card"})
+        self.assertEqual(response.status_code,303)
+        pay_url=response.headers["Location"]
+        response=self.client.get(pay_url)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("6037991234567890".encode(),response.data)
+        response=self.client.post(pay_url,data={"reference":"123456789"})
+        self.assertEqual(response.status_code,200)
+        response=self.client.get("/payments/hub")
+        self.assertEqual(response.status_code,200)
+        self.assertIn("123456789".encode(),response.data)
+        with sqlite3.connect(self.db_path) as db:
+            payment_id=db.execute("SELECT id FROM manual_card_payments WHERE order_id=7").fetchone()[0]
+        response=self.client.post(f"/payments/hub/manual/{payment_id}/review",data={"_csrf":self.csrf,"decision":"approve"})
+        self.assertEqual(response.status_code,302)
+        with sqlite3.connect(self.db_path) as db:
+            status=db.execute("SELECT status FROM manual_card_payments WHERE id=?",(payment_id,)).fetchone()[0]
+            order_status=db.execute("SELECT status FROM orders WHERE id=7").fetchone()[0]
+        self.assertEqual(status,"paid")
+        self.assertEqual(order_status,"review")
+
     def test_plan_cards_show_editable_fields(self):
         response = self.client.get("/plans")
         self.assertEqual(response.status_code, 200)
