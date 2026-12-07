@@ -9,7 +9,7 @@ AMIN SALES combines a Telegram sales bot and a web administration panel, connect
 - Persian customer menu and graphical Telegram admin menu.
 - Fixed plans and volume-priced services (volume × price per GB per month × months).
 - Customer-selected usernames with duplicate checks in the bot and panel.
-- Card-to-card payments with receipt submission and manual administrator approval or rejection.
+- Web-only card-to-card payment with bank reference submission and manual administrator approval or rejection.
 - VLESS and L2TP account provisioning. The L2TP/IPsec PSK is read from the selected inbound settings.
 - OpenVPN TCP/UDP profile delivery when the connected panel build provides the supported endpoint.
 - One-time 1 GB / 24-hour VLESS trial, configured by an administrator.
@@ -17,6 +17,19 @@ AMIN SALES combines a Telegram sales bot and a web administration panel, connect
 - Fernet encryption for stored account credentials.
 
 The bot manages compatible inbounds on one connected VPN-UI instance; it is not a multi-panel manager. WireGuard and OpenConnect provisioning are not implemented in this release.
+
+### Payment methods and operational limits
+
+| Method | Current behavior | Requirements |
+|---|---|---|
+| Telegram Stars (`XTR`) | In-bot digital-service checkout with transaction validation | Bot owner must have Stars payments available |
+| ZarinPal / Zibal | Hosted web checkout and server-side verification | Merchant credentials, public HTTPS URL, provider-side testing |
+| Coino Live | Hosted crypto checkout, signed webhook and server-side status verification | API key, webhook secret and configured webhook URL |
+| Direct crypto wallet | Invoice amount and TXID submission; administrator manually verifies on-chain details | Wallet address and administrator-maintained exchange rate; no automatic blockchain monitoring |
+| Card-to-card | Web invoice and manual review of bank reference/receipt | Destination card details and administrator review; no automatic bank inquiry |
+| Custom REST gateway | Server-side create-payment and status-query contract | Compatible HTTPS API and provider credentials; otherwise a dedicated adapter is required |
+
+Bank gateways and hosted crypto checkout are for web payments, not substitutes for Telegram Stars in the in-bot digital-service purchase flow. A configured gateway is not production-ready until valid merchant credentials, callbacks/webhooks and a real test transaction have been verified. See [docs/PAYMENTS.md](docs/PAYMENTS.md) for the full setup and security details.
 
 ## Requirements
 
