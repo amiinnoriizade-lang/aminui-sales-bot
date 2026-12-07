@@ -220,7 +220,8 @@ def admin_users_page():
           '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="accounts.view"> مشاهده اشتراک‌ها</label>'+
           '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="accounts.manage"> مدیریت اشتراک‌ها</label>'+
           '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="catalog.manage"> مدیریت پلن‌ها و سرویس‌ها</label>'+
-          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="finance.manage"> مدیریت پرداخت‌ها</label>'+
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="finance.view"> مشاهده حسابداری و گزارش مالی</label>'+ 
+          '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="finance.manage"> مدیریت پرداخت‌ها و ثبت هزینه</label>'+
           '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="reports.view"> مشاهده گزارش‌ها</label>'+
           '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="promotions.manage"> مدیریت تخفیف‌ها</label>'+
           '<label style="display:inline-flex;gap:8px;align-items:center;margin:7px 12px 7px 0"><input type="checkbox" name="permissions" value="support.manage"> مدیریت پشتیبانی</label>'+
@@ -263,7 +264,7 @@ def admin_user_add():
     from werkzeug.security import generate_password_hash
     username=request.form.get("username","").strip()
     password=request.form.get("password","")
-    allowed={"dashboard.view","orders.view","orders.manage","customers.view","customers.manage","accounts.view","accounts.manage","catalog.manage","finance.manage","reports.view","promotions.manage","support.manage","representatives.manage","settings.manage","monitoring.view","audit.view","system.view","system.backup","system.restore"}
+    allowed={"dashboard.view","orders.view","orders.manage","customers.view","customers.manage","accounts.view","accounts.manage","catalog.manage","finance.view","finance.manage","reports.view","promotions.manage","support.manage","representatives.manage","settings.manage","monitoring.view","audit.view","system.view","system.backup","system.restore"}
     permissions=sorted(set(request.form.getlist("permissions")) & allowed)
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}",username) or len(password)<12 or len(password)>256 or not permissions:
         flash("نام کاربری، رمز عبور یا دسترسی‌های انتخاب‌شده معتبر نیست.")
