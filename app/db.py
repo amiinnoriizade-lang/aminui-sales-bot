@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegr
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
 CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(telegram_id);
 '''
@@ -335,4 +337,11 @@ async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
    FROM orders WHERE id=? AND representative_id IS NOT NULL
    ON CONFLICT(order_id) DO UPDATE SET representative_id=excluded.representative_id,
    base_amount=excluded.base_amount,sale_amount=excluded.sale_amount,profit=excluded.profit,status='paid'""",(oid,))
+  await db.commit()
+
+
+async def save_customer_portal_token(path, telegram_id, token_hash, expires_at):
+ async with connect(path) as db:
+  await db.execute('UPDATE customer_portal_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND revoked_at IS NULL',(telegram_id,))
+  await db.execute('INSERT INTO customer_portal_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,?)',(token_hash,telegram_id,expires_at))
   await db.commit()
