@@ -41,6 +41,17 @@ def auth(fn):
  def inner(*a,**kw):
   if not session.get("ok"): return redirect(url_for("login"))
   if session.get("role") == "staff":
+   try:
+    with closing(db()) as c:
+     staff=c.execute("SELECT active,permissions_json FROM admin_users WHERE id=?",(session.get("staff_id"),)).fetchone()
+    if not staff or not staff["active"]:
+     session.clear()
+     return redirect(url_for("login"))
+    try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
+    except (TypeError,ValueError): session["permissions"]=[]
+   except sqlite3.Error:
+    app.logger.exception("staff permission lookup failed")
+    abort(503)
    if _staff_permission(request.path) not in session.get("permissions",[]):
     abort(403)
   return fn(*a,**kw)
