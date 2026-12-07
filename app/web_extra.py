@@ -22,6 +22,113 @@ from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds,
 bp = Blueprint("web_extra", __name__)
 
 
+
+
+@bp.get("/support/macros")
+@auth
+def support_macros():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        rows=c.execute("SELECT * FROM support_macros ORDER BY name").fetchall()
+    body=('<section class="glass panel"><h3>ساخت پاسخ آماده</h3>'
+          '<form method="post" action="/support/macros" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          '<div><label>نام پاسخ</label><input class="field" name="name" maxlength="80" required></div>'
+          '<div class="wide"><label>متن پاسخ</label><textarea class="field" name="body" rows="4" maxlength="2500" required></textarea></div>'
+          '<div><button class="btn">ذخیره پاسخ آماده</button></div></form></section>'
+          '<section class="glass panel"><h3>پاسخ‌های آماده</h3><table><tr><th>نام</th><th>متن</th><th>عملیات</th></tr>')
+    for row in rows:
+        body+=(f'<tr><td>{escape(row["name"])}</td><td>{escape(row["body"])}</td><td>'
+               f'<form method="post" action="/support/macros/{int(row["id"])}/delete">'
+               f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">حذف</button></form></td></tr>')
+    body+='</table></section>'
+    return page("پاسخ‌های آماده پشتیبانی",body)
+
+
+@bp.post("/support/macros")
+@auth
+def support_macro_add():
+    check()
+    name=request.form.get("name","").strip()
+    body=request.form.get("body","").strip()
+    if not name or len(name)>80 or not body or len(body)>2500:
+        flash("نام یا متن پاسخ آماده نامعتبر است.")
+        return redirect("/support/macros")
+    try:
+        with closing(db()) as c:
+            _ensure_tables(c)
+            c.execute("INSERT INTO support_macros(name,body,created_by) VALUES(?,?,?)",
+                      (name,body,str(session.get("user","admin"))[:120]))
+            c.commit()
+        _audit("support.macro.add",name)
+        flash("پاسخ آماده ذخیره شد.")
+    except sqlite3.IntegrityError:
+        flash("این نام پاسخ آماده قبلاً ثبت شده است.")
+    return redirect("/support/macros")
+
+
+@bp.post("/support/macros/<int:macro_id>/delete")
+@auth
+def support_macro_delete(macro_id):
+    check()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        cur=c.execute("DELETE FROM support_macros WHERE id=?",(macro_id,))
+        c.commit()
+    if not cur.rowcount: abort(404)
+    _audit("support.macro.delete",str(macro_id))
+    flash("پاسخ آماده حذف شد.")
+    return redirect("/support/macros")
+
+
+@bp.get("/support/settings")
+@auth
+def support_settings():
+    default='{"urgent":4,"high":8,"normal":24,"low":48}'
+    with closing(db()) as c:
+        _ensure_tables(c)
+        try: values=json.loads(_setting(c,"support_sla_hours",default))
+        except (ValueError,TypeError): values=json.loads(default)
+    defaults={"urgent":4,"high":8,"normal":24,"low":48}
+    if not isinstance(values,dict): values=defaults
+    for key,default_value in defaults.items():
+        try: values[key]=min(720,max(1,int(values.get(key,default_value))))
+        except (TypeError,ValueError): values[key]=default_value
+    body=('<section class="glass panel"><h3>زمان هدف پاسخ‌گویی (SLA)</h3>'
+          '<form method="post" action="/support/settings" class="form-grid">'
+          f'<input type="hidden" name="_csrf" value="{token()}">')
+    for key,label in (("urgent","فوری"),("high","زیاد"),("normal","عادی"),("low","کم")):
+        body+=f'<div><label>{label} (ساعت)</label><input class="field" type="number" min="1" max="720" name="{key}" value="{int(values.get(key,24))}" required></div>'
+    body+='<div><button class="btn">ذخیره SLA</button></div></form><p class="muted">مهلت SLA از زمان ثبت تیکت یا آخرین تغییر اولویت محاسبه می‌شود.</p></section>'
+    return page("تنظیم SLA پشتیبانی",body)
+
+
+@bp.post("/support/settings")
+@auth
+def support_settings_save():
+    check()
+    values={}
+    try:
+        for key in ("urgent","high","normal","low"):
+            value=int(request.form.get(key,"0"))
+            if not 1<=value<=720:
+                raise ValueError("زمان SLA هر اولویت باید بین ۱ تا ۷۲۰ ساعت باشد.")
+            values[key]=value
+        with closing(db()) as c:
+            _ensure_tables(c)
+            c.execute("""
+                INSERT INTO settings(key,value) VALUES('support_sla_hours',?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            """,(json.dumps(values,ensure_ascii=False),))
+            c.commit()
+        _audit("support.sla.update",json.dumps(values,ensure_ascii=False))
+        flash("زمان‌های SLA ذخیره شد.")
+    except (ValueError,TypeError) as exc:
+        flash(str(exc))
+    return redirect("/support/settings")
+
+
+
 def _panel_client():
     from .config import load_config
     from .vpnui import VPNUIClient
@@ -37,6 +144,17 @@ def _ensure_tables(c):
     c.execute("CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id)")
     c.execute("CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id INTEGER NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("""CREATE TABLE IF NOT EXISTS support_replies(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,ticket_id INTEGER NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('customer','admin','system')),
+        actor_id TEXT NOT NULL DEFAULT '',message TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_support_replies_ticket ON support_replies(ticket_id,id)")
+    c.execute("""CREATE TABLE IF NOT EXISTS support_macros(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        body TEXT NOT NULL,created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
     c.execute("""CREATE TABLE IF NOT EXISTS api_keys(
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
         key_hash TEXT NOT NULL UNIQUE, scopes_json TEXT NOT NULL DEFAULT '[]',
@@ -60,6 +178,28 @@ def _ensure_tables(c):
         c.execute("ALTER TABLE support_messages ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
     if "assigned_to" not in cols:
         c.execute("ALTER TABLE support_messages ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''")
+    for column,definition in (
+        ("sla_due_at","TEXT"),("first_response_at","TEXT"),("closed_at","TEXT"),
+        ("satisfaction_score","INTEGER"),("satisfaction_comment","TEXT"),
+        ("satisfaction_requested_at","TEXT"),("updated_at","TEXT")
+    ):
+        if column not in cols:
+            c.execute(f"ALTER TABLE support_messages ADD COLUMN {column} {definition}")
+
+    c.execute("""
+        INSERT INTO support_replies(ticket_id,actor_type,actor_id,message,created_at)
+        SELECT s.id,'customer',CAST(s.telegram_id AS TEXT),s.message,s.created_at
+        FROM support_messages s
+        WHERE NOT EXISTS(SELECT 1 FROM support_replies r WHERE r.ticket_id=s.id)
+    """)
+    c.execute("""
+        INSERT INTO support_replies(ticket_id,actor_type,actor_id,message,created_at)
+        SELECT s.id,'admin','legacy',s.admin_reply,COALESCE(s.replied_at,s.updated_at,s.created_at)
+        FROM support_messages s
+        WHERE s.admin_reply IS NOT NULL AND trim(s.admin_reply)<>''
+          AND NOT EXISTS(SELECT 1 FROM support_replies r
+                         WHERE r.ticket_id=s.id AND r.actor_type='admin')
+    """)
 
 def _audit(action, detail=""):
     with closing(db()) as c:
@@ -959,27 +1099,64 @@ def support_inbox():
     if status not in ("all","open","in_progress","answered","closed"): abort(400)
     with closing(db()) as c:
         _ensure_tables(c)
+        macros=c.execute("SELECT id,name FROM support_macros ORDER BY name").fetchall()
         if status=="all":
-            rows=c.execute("SELECT * FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300").fetchall()
+            rows=c.execute("""SELECT *,CASE WHEN sla_due_at IS NOT NULL AND sla_due_at<datetime('now')
+                AND first_response_at IS NULL AND status!='closed' THEN 1 ELSE 0 END sla_overdue
+                FROM support_messages ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
+                WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300""").fetchall()
         else:
-            rows=c.execute("SELECT * FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300",(status,)).fetchall()
+            rows=c.execute("""SELECT *,CASE WHEN sla_due_at IS NOT NULL AND sla_due_at<datetime('now')
+                AND first_response_at IS NULL AND status!='closed' THEN 1 ELSE 0 END sla_overdue
+                FROM support_messages WHERE status=? ORDER BY CASE priority WHEN 'urgent' THEN 0
+                WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id DESC LIMIT 300""",(status,)).fetchall()
+        ids=[int(row["id"]) for row in rows]
+        replies_by_ticket={}
+        if ids:
+            placeholders=",".join("?" for _ in ids)
+            reply_rows=c.execute(
+                f"SELECT * FROM support_replies WHERE ticket_id IN ({placeholders}) ORDER BY id",
+                ids,
+            ).fetchall()
+            for reply in reply_rows:
+                replies_by_ticket.setdefault(int(reply["ticket_id"]),[]).append(reply)
     labels={"open":"باز","in_progress":"در حال پیگیری","answered":"پاسخ داده‌شده","closed":"بسته"}
-    body='<section class="glass panel"><h3>تیکت‌ها و پیام‌های پشتیبانی</h3><div style="display:flex;gap:8px;flex-wrap:wrap">'
+    body=('<section class="glass panel"><h3>تیکت‌ها و پیام‌های پشتیبانی</h3>'
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+          '<a class="pill" href="/support/macros">پاسخ‌های آماده</a> '
+          '<a class="pill" href="/support/settings">تنظیم SLA</a></div><div style="display:flex;gap:8px;flex-wrap:wrap">')
     for value,label in (("all","همه"),("open","باز"),("in_progress","در حال پیگیری"),("answered","پاسخ داده‌شده"),("closed","بسته")):
         body+=f'<a class="btn" href="/support?status={value}">{label}</a>'
     body+='</div>'
     if not rows: body+='<div class="empty">تیکتی در این وضعیت ثبت نشده است.</div>'
     for r in rows:
-        body+=(f'<article class="glass panel"><p><b>تیکت #{r["id"]}</b> · کاربر {r["telegram_id"]} · {escape(str(r["created_at"]))}</p>'
-               f'<p>{escape(str(r["message"]))}</p>'
+        ticket_id=int(r["id"])
+        thread=replies_by_ticket.get(ticket_id,[])
+        body+=(f'<article class="glass panel"><p><b>تیکت #{ticket_id}</b> · کاربر {r["telegram_id"]} · {escape(str(r["created_at"]))}</p>'
                f'<p class="muted">وضعیت: {labels.get(r["status"],"باز")} · اولویت: {escape(str(r["priority"]))} · دسته: {escape(str(r["category"]))} · مسئول: {escape(str(r["assigned_to"] or "تعیین‌نشده"))}</p>')
-        if r["admin_reply"]:
-            body+='<p class="pill">آخرین پاسخ ارسال‌شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+        if r["sla_due_at"]:
+            sla_label="تاخیر در SLA" if r["sla_overdue"] else "مهلت پاسخ"
+            body+=f'<p class="muted">{sla_label}: {escape(str(r["sla_due_at"]))}</p>'
+        if thread:
+            body+='<div class="glass panel"><b>تاریخچه گفتگو</b>'
+            for item in thread:
+                who={"customer":"مشتری","admin":"پشتیبان","system":"سامانه"}.get(item["actor_type"],"")
+                body+=(f'<p><b>{who}</b> · {escape(str(item["created_at"]))}<br>{escape(str(item["message"]))}</p>')
+            body+='</div>'
         else:
-            body+=(f'<form method="post" action="/support/{int(r["id"])}/reply"><input type="hidden" name="_csrf" value="{token()}">'
-                   '<textarea class="field" name="reply" rows="3" maxlength="3000" required style="width:100%;max-width:none" placeholder="پاسخ به مشتری"></textarea>'
-                   '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
-        body+=(f'<form method="post" action="/support/{int(r["id"])}/update" class="form-grid"><input type="hidden" name="_csrf" value="{token()}">'
+            body+=f'<p>{escape(str(r["message"]))}</p>'
+            if r["admin_reply"]:
+                body+='<p class="pill">آخرین پاسخ ارسال‌شده</p><p>'+escape(str(r["admin_reply"]))+'</p>'
+        if r["satisfaction_score"] is not None:
+            body+=f'<p class="pill">امتیاز رضایت مشتری: {int(r["satisfaction_score"])} از ۵</p>'
+            if r["satisfaction_comment"]:
+                body+=f'<p>{escape(str(r["satisfaction_comment"]))}</p>'
+        body+=(f'<form method="post" action="/support/{ticket_id}/reply"><input type="hidden" name="_csrf" value="{token()}">'
+               '<label>پاسخ آماده</label><select class="field" name="macro_id"><option value="">بدون پاسخ آماده</option>'
+               +''.join(f'<option value="{int(m["id"])}">{escape(m["name"])}</option>' for m in macros)+
+               '</select><textarea class="field" name="reply" rows="3" maxlength="3000" style="width:100%;max-width:none" placeholder="متن تکمیلی پاسخ (اختیاری)"></textarea>'
+               '<button class="btn">ارسال پاسخ در تلگرام</button></form>')
+        body+=(f'<form method="post" action="/support/{ticket_id}/update" class="form-grid"><input type="hidden" name="_csrf" value="{token()}">'
                '<div><label>وضعیت</label><select class="field" name="status">'
                +''.join(f'<option value="{v}" {"selected" if r["status"]==v else ""}>{label}</option>' for v,label in labels.items())+
                '</select></div><div><label>اولویت</label><select class="field" name="priority">'
@@ -989,6 +1166,41 @@ def support_inbox():
                '</select></div><div><label>مسئول پیگیری</label><input class="field" name="assigned_to" maxlength="80" value="{escape(str(r["assigned_to"] or ""),quote=True)}"></div>'
                '<div><button class="btn">ذخیره وضعیت تیکت</button></div></form></article>')
     return page("مرکز تیکت و پشتیبانی",body+'</section>')
+
+
+def _send_support_satisfaction_request(telegram_id,ticket_id):
+    from .config import load_config
+    from aiogram import Bot
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    cfg=load_config()
+    async def send():
+        bot=Bot(cfg.bot_token)
+        try:
+            keyboard=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text=str(score),callback_data=f"supportrate:{ticket_id}:{score}")
+                for score in range(1,6)
+            ]])
+            await bot.send_message(
+                int(telegram_id),
+                f"تیکت پشتیبانی #{ticket_id} بسته شد. لطفاً کیفیت پاسخ‌گویی را از ۱ تا ۵ ارزیابی کنید:",
+                reply_markup=keyboard,
+            )
+        finally:
+            await bot.session.close()
+    asyncio.run(send())
+
+
+def _send_support_reply(telegram_id,message):
+    from .config import load_config
+    from aiogram import Bot
+    cfg=load_config()
+    async def send():
+        bot=Bot(cfg.bot_token)
+        try:
+            await bot.send_message(int(telegram_id),"پاسخ پشتیبانی:\n"+escape(message))
+        finally:
+            await bot.session.close()
+    asyncio.run(send())
 
 
 @bp.post("/support/<int:message_id>/update")
@@ -1002,13 +1214,47 @@ def support_ticket_update(message_id):
     if status not in ("open","in_progress","answered","closed") or priority not in ("low","normal","high","urgent") or category not in ("general","payment","technical","account"):
         flash("وضعیت، اولویت یا دسته‌بندی تیکت معتبر نیست.")
         return redirect("/support")
+    should_request=False
+    telegram_id=None
     with closing(db()) as c:
         _ensure_tables(c)
-        cur=c.execute("UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=? WHERE id=?",
-                      (status,priority,category,assigned,message_id))
+        before=c.execute(
+            "SELECT telegram_id,status,priority,satisfaction_requested_at FROM support_messages WHERE id=?",
+            (message_id,),
+        ).fetchone()
+        if not before: abort(404)
+        try:
+            sla=json.loads(_setting(c,"support_sla_hours",'{"urgent":4,"high":8,"normal":24,"low":48}'))
+            sla_hours=int(sla.get(priority,24))
+            if not 1<=sla_hours<=720: sla_hours=24
+        except (ValueError,TypeError,AttributeError,json.JSONDecodeError):
+            sla_hours=24
+        due_modifier=f"+{sla_hours} hours"
+        if status=="closed" and not before["satisfaction_requested_at"]:
+            should_request=True
+            telegram_id=int(before["telegram_id"])
+        c.execute("""
+            UPDATE support_messages SET status=?,priority=?,category=?,assigned_to=?,
+                sla_due_at=CASE WHEN priority<>? OR sla_due_at IS NULL OR (status='closed' AND ?<>'closed')
+                    THEN datetime('now',?) ELSE sla_due_at END,
+                closed_at=CASE WHEN ?='closed' THEN COALESCE(closed_at,CURRENT_TIMESTAMP) ELSE NULL END,
+                satisfaction_requested_at=CASE
+                    WHEN status='closed' AND ?<>'closed' AND satisfaction_score IS NULL THEN NULL
+                    WHEN ?='closed' AND satisfaction_requested_at IS NULL THEN CURRENT_TIMESTAMP
+                    ELSE satisfaction_requested_at END,
+                updated_at=CURRENT_TIMESTAMP
+            WHERE id=?
+        """,(status,priority,category,assigned,priority,status,due_modifier,status,status,status,message_id))
         c.commit()
-    if not cur.rowcount: abort(404)
     _audit("support.ticket.update",f"ticket {message_id} status={status} priority={priority}")
+    if should_request and telegram_id:
+        try:
+            _send_support_satisfaction_request(telegram_id,message_id)
+        except Exception:
+            app.logger.exception("support satisfaction request failed for ticket %s",message_id)
+            with closing(db()) as c:
+                c.execute("UPDATE support_messages SET satisfaction_requested_at=NULL WHERE id=?",(message_id,))
+                c.commit()
     flash("اطلاعات تیکت ذخیره شد.")
     return redirect("/support")
 
@@ -1018,28 +1264,39 @@ def support_ticket_update(message_id):
 def support_reply(message_id):
     check()
     reply=request.form.get("reply","").strip()
-    if not reply or len(reply)>3000:
-        flash("متن پاسخ نامعتبر است."); return redirect("/support")
+    macro_id=request.form.get("macro_id","").strip()
     with closing(db()) as c:
         _ensure_tables(c)
         row=c.execute("SELECT telegram_id FROM support_messages WHERE id=?",(message_id,)).fetchone()
+        macro=None
+        if macro_id:
+            try: macro=c.execute("SELECT body FROM support_macros WHERE id=?",(int(macro_id),)).fetchone()
+            except ValueError: macro=None
     if not row: abort(404)
+    if macro:
+        macro_body=str(macro["body"]).strip()
+        reply=(macro_body+"\n\n"+reply).strip() if reply else macro_body
+    if not reply or len(reply)>3000:
+        flash("متن پاسخ نامعتبر است."); return redirect("/support")
     try:
-        from .config import load_config
-        from aiogram import Bot
-        async def send():
-            cfg=load_config(); bot=Bot(cfg.bot_token)
-            try: await bot.send_message(int(row["telegram_id"]), "پاسخ پشتیبانی:\\n"+reply)
-            finally: await bot.session.close()
-        asyncio.run(send())
+        _send_support_reply(int(row["telegram_id"]),reply)
     except Exception:
-        app.logger.exception("support reply delivery failed for message %s",message_id)
+        app.logger.exception("support reply delivery failed for ticket %s",message_id)
         flash("ارسال پاسخ در تلگرام ناموفق بود؛ پاسخ ذخیره نشد.")
         return redirect("/support")
     with closing(db()) as c:
-        c.execute("UPDATE support_messages SET admin_reply=?,replied_at=CURRENT_TIMESTAMP,status='answered' WHERE id=?",(reply,message_id))
+        c.execute("""
+            INSERT INTO support_replies(ticket_id,actor_type,actor_id,message)
+            VALUES(?,'admin',?,?)
+        """,(message_id,str(session.get("user","admin")),reply))
+        c.execute("""
+            UPDATE support_messages SET admin_reply=?,replied_at=COALESCE(replied_at,CURRENT_TIMESTAMP),
+                first_response_at=COALESCE(first_response_at,CURRENT_TIMESTAMP),
+                status=CASE WHEN status='closed' THEN status ELSE 'answered' END,
+                updated_at=CURRENT_TIMESTAMP WHERE id=?
+        """,(reply,message_id))
         c.commit()
-    _audit("support.reply",f"support message {message_id} replied")
+    _audit("support.reply",f"support ticket {message_id} replied")
     flash("پاسخ برای مشتری در تلگرام ارسال شد.")
     return redirect("/support")
 

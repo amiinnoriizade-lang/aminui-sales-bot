@@ -43,7 +43,24 @@ CREATE INDEX IF NOT EXISTS idx_finance_adjustments_type ON finance_adjustments(e
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
-CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS support_messages(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL,
+ created_at TEXT DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL DEFAULT 'open',
+ priority TEXT NOT NULL DEFAULT 'normal', category TEXT NOT NULL DEFAULT 'general',
+ assigned_to TEXT NOT NULL DEFAULT '', admin_reply TEXT, replied_at TEXT,
+ sla_due_at TEXT, first_response_at TEXT, closed_at TEXT,
+ satisfaction_score INTEGER, satisfaction_comment TEXT,
+ satisfaction_requested_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS support_replies(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL,
+ actor_type TEXT NOT NULL CHECK(actor_type IN ('customer','admin','system')),
+ actor_id TEXT NOT NULL DEFAULT '', message TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_support_replies_ticket ON support_replies(ticket_id,id);
+CREATE TABLE IF NOT EXISTS support_macros(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ body TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS customer_portal_tokens(token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_customer_portal_user ON customer_portal_tokens(telegram_id);
 CREATE TABLE IF NOT EXISTS promotion_codes(
@@ -152,6 +169,15 @@ async def init_db(path,plans,inbounds=None):
    await db.execute('ALTER TABLE plans ADD COLUMN inbound_id INTEGER NOT NULL DEFAULT 0')
   if pcols and 'transport' not in pcols:
    await db.execute("ALTER TABLE plans ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
+  supportcols={r['name'] for r in await (await db.execute('PRAGMA table_info(support_messages)')).fetchall()}
+  for col,definition in (
+   ('status',"TEXT NOT NULL DEFAULT 'open'"),('priority',"TEXT NOT NULL DEFAULT 'normal'"),
+   ('category',"TEXT NOT NULL DEFAULT 'general'"),('assigned_to',"TEXT NOT NULL DEFAULT ''"),
+   ('admin_reply','TEXT'),('replied_at','TEXT'),('sla_due_at','TEXT'),
+   ('first_response_at','TEXT'),('closed_at','TEXT'),('satisfaction_score','INTEGER'),
+   ('satisfaction_comment','TEXT'),('satisfaction_requested_at','TEXT'),('updated_at','TEXT')
+  ):
+   if col not in supportcols: await db.execute(f'ALTER TABLE support_messages ADD COLUMN {col} {definition}')
   ocols={r['name'] for r in await (await db.execute('PRAGMA table_info(orders)')).fetchall()}
   if ocols and 'base_amount' not in ocols:
    await db.execute('ALTER TABLE orders ADD COLUMN base_amount INTEGER NOT NULL DEFAULT 0')
@@ -484,7 +510,53 @@ async def set_price(path,code,price):
 async def add_plan(path,code,protocol,vol,months,price):
  async with connect(path) as db: await db.execute('INSERT INTO plans(code,protocol,volume_gb,months,price) VALUES(?,?,?,?,?)',(code,protocol,vol,months,price)); await db.commit()
 async def save_support(path,uid,msg):
- async with connect(path) as db: await db.execute('INSERT INTO support_messages(telegram_id,message) VALUES(?,?)',(uid,msg)); await db.commit()
+ async with connect(path) as db:
+  settings=await (await db.execute("SELECT value FROM settings WHERE key='support_sla_hours'")).fetchone()
+  try:
+   sla=json.loads(settings['value']) if settings else {}
+   hours=int(sla.get('normal',24))
+   if not 1<=hours<=720: hours=24
+  except (TypeError,ValueError,AttributeError,json.JSONDecodeError):
+   hours=24
+  cur=await db.execute("""INSERT INTO support_messages(telegram_id,message,status,priority,category,sla_due_at,updated_at)
+   VALUES(?,?,'open','normal','general',datetime('now',? ),CURRENT_TIMESTAMP)""",
+   (uid,msg,f'+{hours} hours'))
+  ticket_id=cur.lastrowid
+  await db.execute("""INSERT INTO support_replies(ticket_id,actor_type,actor_id,message)
+   VALUES(?,'customer',?,?)""",(ticket_id,str(uid),str(msg)))
+  await db.commit()
+  return ticket_id
+
+
+async def get_support_ticket(path,ticket_id):
+ async with connect(path) as db:
+  return await (await db.execute('SELECT * FROM support_messages WHERE id=?',(ticket_id,))).fetchone()
+
+
+async def save_support_reply(path,ticket_id,actor_type,actor_id,message):
+ if actor_type not in ('customer','admin','system'):
+  raise ValueError('نوع پاسخ پشتیبانی نامعتبر است.')
+ async with connect(path) as db:
+  cur=await db.execute("""INSERT INTO support_replies(ticket_id,actor_type,actor_id,message)
+   VALUES(?,?,?,?)""",(ticket_id,actor_type,str(actor_id),str(message)))
+  if actor_type=='admin':
+   await db.execute("""UPDATE support_messages SET admin_reply=?,replied_at=COALESCE(replied_at,CURRENT_TIMESTAMP),
+    first_response_at=COALESCE(first_response_at,CURRENT_TIMESTAMP),
+    status=CASE WHEN status='closed' THEN status ELSE 'answered' END,
+    updated_at=CURRENT_TIMESTAMP WHERE id=?""",(str(message),ticket_id))
+  await db.commit()
+  return cur.lastrowid
+
+
+async def record_support_satisfaction(path,ticket_id,telegram_id,score):
+ if int(score) not in range(1,6):
+  return False
+ async with connect(path) as db:
+  cur=await db.execute("""UPDATE support_messages SET satisfaction_score=?,updated_at=CURRENT_TIMESTAMP
+   WHERE id=? AND telegram_id=? AND status='closed' AND satisfaction_score IS NULL""",
+   (int(score),int(ticket_id),int(telegram_id)))
+  await db.commit()
+  return cur.rowcount==1
 async def recent_orders(path,uid):
  async with connect(path) as db: return await (await db.execute('SELECT * FROM orders WHERE telegram_id=? ORDER BY id DESC LIMIT 20',(uid,))).fetchall()
 
