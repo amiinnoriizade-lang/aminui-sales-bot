@@ -441,6 +441,28 @@ class TestWebAdmin(unittest.TestCase):
         self.assertEqual(row[1], 1)
         self.assertEqual(set(__import__("json").loads(row[0])), {"orders.view", "support.manage"})
 
+
+    def test_support_ticket_status_priority_and_assignment_are_saved(self):
+        self.client.get("/support")
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "INSERT INTO support_messages(telegram_id,message) VALUES(?,?)",
+                (12345, "VPN connection help")
+            )
+            db.commit()
+        response = self.client.post("/support/1/update", data={
+            "_csrf": self.csrf, "status": "in_progress", "priority": "urgent",
+            "category": "technical", "assigned_to": "support-agent"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT status,priority,category,assigned_to FROM support_messages WHERE id=1"
+            ).fetchone()
+        self.assertEqual(row, ("in_progress", "urgent", "technical", "support-agent"))
+        page = self.client.get("/support?status=in_progress")
+        self.assertIn(b"VPN connection help", page.data)
+
     def test_post_without_csrf_is_rejected(self):
         response = self.client.post("/orders/7/reject", data={})
         self.assertEqual(response.status_code, 400)
