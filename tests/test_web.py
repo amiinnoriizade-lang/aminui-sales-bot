@@ -263,12 +263,9 @@ class TestWebAdmin(unittest.TestCase):
         "uptime_seconds": 3600, "platform": "x86_64", "updated_at": 1765000000
     })
     def test_host_metrics_api_requires_login_and_returns_live_data(self, metrics):
-        self.client.get("/logout")
-        response = self.client.get("/api/host-stats")
+        anonymous = self.app.test_client()
+        response = anonymous.get("/api/host-stats")
         self.assertEqual(response.status_code, 302)
-        self.client.post("/login", data={
-            "_csrf": self.csrf, "username": "test", "password": "test-only-password"
-        })
         response = self.client.get("/api/host-stats")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["public_ip"], "203.0.113.10")
