@@ -394,3 +394,14 @@ CRM, promotions, support, finance reports, finance mutations, host monitoring, a
 Purchases and renewals of digital services inside the bot use official Telegram Stars invoices (`XTR`). The bot validates invoice ownership and amount, records successful Telegram charge IDs uniquely in the finance ledger, and queues paid orders for administrator provisioning. Payment reminders are cancelled after success. Administrators can refund a paid order before service delivery with a confirmation step. The bot also supports `/paysupport`.
 
 Configure the Stars pricing rule in **Bot Admin → Payment Settings**. The default is 1 Star per 1,000 Toman; this is a merchant pricing rule, not an official exchange rate. Iranian bank gateways such as Zarinpal and Zibal are not enabled as in-bot payment options; digital services sold inside Telegram must use Stars. See [Payment setup and compliance](docs/PAYMENTS.md).
+
+
+## Brand customization and system health
+
+- Configure the store name, tagline, PNG/JPEG/WebP logo (up to 250 KB), primary/secondary colors, and public HTTPS URL from **Brand Customization**.
+- The configured URL is used for customer-portal links. DNS, TLS certificates, and reverse-proxy setup remain server-side tasks.
+- The health center in the web panel and Telegram admin menu reports CPU/RAM/disk, bot/web systemd services, SQLite integrity, VPN-UI connectivity, and latest backup.
+- The bot creates daily SQLite backups in `data/backups`, retains seven days, and alerts administrators when the health state changes.
+- Monitoring is read-only and never automatically restarts services or inbounds.
+
+See [Brand Customization and System Health](docs/BRANDING_HEALTH.md).
