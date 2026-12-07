@@ -395,24 +395,176 @@ def support_reply(message_id):
     flash("پاسخ برای مشتری در تلگرام ارسال شد.")
     return redirect("/support")
 
+def _panel_client():
+    from .config import load_config
+    from .vpnui import VPNUIClient
+    cfg=load_config()
+    return VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)
+
+
+def _schedule_restore_restart():
+    import subprocess
+    import threading
+    def restart():
+        try:
+            subprocess.Popen(
+                ["systemctl","restart","aminui-sales-bot.service","aminui-sales-web.service"],
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except Exception:
+            app.logger.exception("could not schedule AMIN SALES services restart after restore")
+    if Path("/run/systemd/system").exists():
+        threading.Timer(5.0,restart).start()
+
+
 @bp.get("/backup")
 @auth
 def database_backup():
-    path=dbpath()
-    if not path.exists(): abort(404)
-    import tempfile
-    fd,tmp=tempfile.mkstemp(prefix="amin-sales-backup-",suffix=".sqlite3")
-    os.close(fd)
+    from .backup_restore import build_archive
+    _audit("backup.create","full migration backup requested")
+    client=_panel_client()
+    async def fetch():
+        try:
+            return await client.list_inbounds()
+        finally:
+            await client.close()
     try:
-        with closing(sqlite3.connect(path)) as src, closing(sqlite3.connect(tmp)) as dst:
-            src.backup(dst)
-        data=Path(tmp).read_bytes()
-    finally:
-        try: os.unlink(tmp)
-        except OSError: pass
-    _audit("database.backup","database backup downloaded")
-    return send_file(BytesIO(data),mimetype="application/vnd.sqlite3",
-                     as_attachment=True,download_name="amin-sales-backup.sqlite3")
+        inbounds=asyncio.run(fetch())
+        data=build_archive(dbpath(),Path(__file__).resolve().parent.parent/".env",inbounds)
+    except Exception as exc:
+        app.logger.exception("full AMIN SALES backup failed")
+        flash("ساخت بکاپ کامل ناموفق بود: "+str(exc)[:300])
+        return redirect("/")
+    stamp=datetime.now().strftime("%Y%m%d-%H%M%S")
+    return send_file(BytesIO(data),mimetype="application/zip",as_attachment=True,
+                     download_name=f"amin-sales-full-backup-{stamp}.zip")
+
+
+@bp.get("/restore")
+@auth
+def restore_page():
+    body=(
+        '<section class="glass panel"><h3>بازیابی کامل روی سرور جدید</h3>'
+        '<p>فایل ZIP ساخته‌شده از بخش بکاپ را انتخاب کن. دیتابیس فروش، تنظیمات محرمانه و Inboundها و کاربران VPN-UI بازیابی می‌شوند.</p>'
+        '<form method="post" action="/restore" enctype="multipart/form-data">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>فایل بکاپ کامل AMIN SALES</label>'
+        '<input class="field" type="file" name="backup_file" accept=".zip,application/zip" required></div>'
+        '<p class="muted">برای جلوگیری از ساخت Inbound تکراری، پنل VPN-UI مقصد باید تازه نصب شده و فاقد Inbound باشد. آدرس و نام کاربری/رمز پنل VPN-UI سرور جدید حفظ می‌شود.</p>'
+        '<p class="muted">این عملیات اطلاعات فعلی دیتابیس و تنظیمات را جایگزین می‌کند. پیش از اجرا از اطلاعات فعلی بکاپ ایمنی گرفته می‌شود؛ سرویس ربات و وب‌پنل پس از بازیابی خودکار راه‌اندازی مجدد می‌شوند.</p>'
+        '<p class="muted">فایل بکاپ شامل توکن ربات، کلید رمزنگاری، رمز پنل و اطلاعات اتصال مشتریان است؛ آن را مانند رمز root محرمانه نگه دار.</p>'
+        '<button class="btn" type="submit" onclick="return confirm(\\'تمام اطلاعات فعلی با نسخه داخل بکاپ جایگزین شود؟\\')">بازیابی کامل اطلاعات</button>'
+        '</form></section>'
+    )
+    return page("بازیابی اطلاعات",body)
+
+
+@bp.post("/restore")
+@auth
+def restore_upload():
+    check()
+    from .backup_restore import (
+        read_archive,prepare_environment,remap_inbound_ids,atomic_install,BackupError
+    )
+    import tempfile
+    import subprocess
+    uploaded=request.files.get("backup_file")
+    if not uploaded or not uploaded.filename:
+        flash("فایل بکاپ انتخاب نشده است."); return redirect("/restore")
+    data=uploaded.read()
+    try:
+        bundle=read_archive(data)
+        root=Path(__file__).resolve().parent.parent
+        env_path=root/".env"
+        # Keep the new server's VPN-UI endpoint/credentials and database location.
+        current_env={k:os.environ.get(k,"") for k in (
+            "VPNUI_BASE_URL","VPNUI_USERNAME","VPNUI_PASSWORD","VPNUI_VERIFY_TLS",
+            "VPN_PUBLIC_HOST","DATABASE_PATH"
+        )}
+        with tempfile.TemporaryDirectory(prefix="amin-sales-restore-",dir=root) as work:
+            workdir=Path(work)
+            staged_env=workdir/"restored.env"
+            env_data=prepare_environment(bundle["env"],current_env,staged_env)
+            staged_db=workdir/"restored.sqlite3"
+            staged_db.write_bytes(bundle["database"])
+
+            client=_panel_client()
+            imported=[]
+            mapping={}
+            async def import_panel():
+                try:
+                    current=await client.list_inbounds()
+                    if current:
+                        raise BackupError(
+                            "پنل VPN-UI مقصد خالی نیست. برای بازیابی کامل، Inboundهای مقصد را حذف کن یا یک پنل تازه و خالی نصب کن."
+                        )
+                    for source in bundle["inbounds"]:
+                        old_id=int(source["id"])
+                        result=await client.import_inbound(source)
+                        obj=result.get("obj") if isinstance(result,dict) else None
+                        new_id=None
+                        if isinstance(obj,dict):
+                            new_id=obj.get("id")
+                            if new_id is None and isinstance(obj.get("inbound"),dict):
+                                new_id=obj["inbound"].get("id")
+                        rows=await client.list_inbounds()
+                        if new_id is None:
+                            protocol=str(source.get("protocol") or "").lower()
+                            port=int(source.get("port") or 0)
+                            remark=str(source.get("remark") or "")
+                            matches=[x for x in rows if isinstance(x,dict)
+                                     and str(x.get("protocol") or "").lower()==protocol
+                                     and int(x.get("port") or 0)==port
+                                     and str(x.get("remark") or "")==remark]
+                            if len(matches)==1:
+                                new_id=matches[0].get("id")
+                        if new_id is None:
+                            raise BackupError(
+                                f"پنل Inbound شماره {old_id} را وارد کرد اما شناسه جدید آن قابل تشخیص نیست؛ بازیابی متوقف شد."
+                            )
+                        new_id=int(new_id)
+                        imported.append(new_id)
+                        mapping[old_id]=new_id
+                    return True
+                except Exception:
+                    for iid in reversed(imported):
+                        try: await client.delete_inbound(iid)
+                        except Exception: app.logger.exception("VPN-UI rollback failed for inbound %s",iid)
+                    raise
+                finally:
+                    await client.close()
+
+            if bundle["inbounds"]:
+                asyncio.run(import_panel())
+            remap_inbound_ids(staged_db,mapping)
+
+            # Stop only the sales bot while its SQLite file is atomically replaced.
+            if Path("/run/systemd/system").exists():
+                active=subprocess.run(
+                    ["systemctl","is-active","--quiet","aminui-sales-bot.service"],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL
+                ).returncode==0
+                if active:
+                    subprocess.run(["systemctl","stop","aminui-sales-bot.service"],
+                                   check=True,timeout=30)
+            safety=atomic_install(
+                dbpath(),staged_db.read_bytes(),env_path,env_data,root/"data"/"restore-safety"
+            )
+        _audit("backup.restore",f"full restore completed; inbounds={len(bundle['inbounds'])}")
+        _schedule_restore_restart()
+        flash(
+            f"بازیابی انجام شد؛ {len(bundle['inbounds'])} Inbound و اطلاعات فروش برگردانده شد. "
+            "سرویس‌ها در حال راه‌اندازی مجدد هستند؛ پس از چند لحظه با نام کاربری و رمز بکاپ وارد شو."
+        )
+        return redirect("/login")
+    except BackupError as exc:
+        flash("بازیابی انجام نشد: "+str(exc)[:400])
+    except Exception as exc:
+        app.logger.exception("full AMIN SALES restore failed")
+        flash("بازیابی کامل ناموفق بود: "+str(exc)[:350])
+    return redirect("/restore")
+
 
 @bp.get("/activity")
 @auth
