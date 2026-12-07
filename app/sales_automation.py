@@ -45,7 +45,7 @@ async def claim_due_payment_reminder(path):
             await db.execute("""
                 UPDATE sales_automation_jobs SET status='cancelled',
                     updated_at=CURRENT_TIMESTAMP
-                WHERE status='pending' AND due_at<datetime('now','-7 days')
+                WHERE status IN ('pending','sending') AND due_at<datetime('now','-7 days')
             """)
             await db.commit()
             return None
