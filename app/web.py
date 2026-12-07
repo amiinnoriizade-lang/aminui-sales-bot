@@ -327,7 +327,15 @@ def _record_login_failure(ip,username):
  with closing(db()) as c:
   c.execute("CREATE TABLE IF NOT EXISTS web_login_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,ip_address TEXT NOT NULL,username_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
   c.execute("INSERT INTO web_login_attempts(ip_address,username_hash) VALUES(?,?)",(ip,_login_fingerprint(username)))
+  count=c.execute("""SELECT COUNT(*) FROM web_login_attempts
+   WHERE ip_address=? AND username_hash=? AND created_at>=datetime('now','-15 minutes')""",
+   (ip,_login_fingerprint(username))).fetchone()[0]
   c.commit()
+ _record_security_event("login_failure","unknown",_login_fingerprint(username),str(username)[:120],
+  "invalid username/password", "high" if count>=5 else "medium",ip=ip)
+ if count and count%5==0:
+  _record_security_event("login_lockout","unknown",_login_fingerprint(username),str(username)[:120],
+   f"{count} failed attempts in 15 minutes","high",ip=ip)
 
 def _clear_login_failures(ip,username):
  with closing(db()) as c:
@@ -346,11 +354,13 @@ def login_post():
  username=request.form.get("username","")
  ip=(request.remote_addr or "unknown")[:64]
  if _login_attempts_remaining(ip,username)<=0:
+  _record_security_event("login_lockout","unknown",_login_fingerprint(username),str(username)[:120],
+   "login attempted while rate-limited","high",ip=ip)
   flash("به‌دلیل چند تلاش ناموفق، ورود این نام کاربری از این IP برای ۱۵ دقیقه محدود شده است.")
   return redirect("/login")
  if hmac.compare_digest(username,USER) and hmac.compare_digest(request.form.get("password",""),PASSWORD):
   _clear_login_failures(ip,username)
-  session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();return redirect("/")
+  session.clear();session["ok"]=True;session["role"]="admin";session.permanent=True;token();_register_security_session();return redirect("/")
  try:
   from werkzeug.security import check_password_hash
   with closing(db()) as c:
@@ -362,7 +372,7 @@ def login_post():
    try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
    except (TypeError,ValueError): session["permissions"]=[]
    _clear_login_failures(ip,username)
-   session.permanent=True;token();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
+   session.permanent=True;token();_register_security_session();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
   from .resellers import ensure_schema, authenticate_representative
   with closing(db()) as c:
    ensure_schema(c)
@@ -371,13 +381,18 @@ def login_post():
     session.clear();session["representative_ok"]=True;session["role"]="representative"
     session["representative_id"]=int(rep["id"]);session["representative_name"]=rep["display_name"]
     _clear_login_failures(ip,username)
-    session.permanent=True;token();return redirect("/rep")
+    session.permanent=True;token();_register_security_session();return redirect("/rep")
  except sqlite3.Error:
   app.logger.exception("representative login lookup failed")
  _record_login_failure(ip,username)
  flash("نام کاربری یا رمز عبور اشتباه است.");return redirect("/login")
 @app.get("/logout")
-def logout(): session.clear();return redirect("/login")
+def logout():
+ _revoke_current_security_session("logout")
+ if session.get("ok") or session.get("representative_ok"):
+  _record_security_event("logout",*_security_identity(),details="user logged out")
+ session.clear()
+ return redirect("/login")
 @app.get("/")
 @auth
 def dashboard():
