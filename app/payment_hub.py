@@ -75,6 +75,8 @@ def ensure_hub_tables(conn):
     cols={r[1] for r in conn.execute("PRAGMA table_info(crypto_wallet_payments)").fetchall()}
     if "instructions" not in cols:
         conn.execute("ALTER TABLE crypto_wallet_payments ADD COLUMN instructions TEXT NOT NULL DEFAULT ''")
+    if "confirmations" not in cols:
+        conn.execute("ALTER TABLE crypto_wallet_payments ADD COLUMN confirmations INTEGER NOT NULL DEFAULT 1")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_txid ON crypto_wallet_payments(txid) WHERE txid<>''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hub_status ON payment_hub_transactions(status,created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_wallet_status ON crypto_wallet_payments(status,created_at)")
