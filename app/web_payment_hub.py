@@ -530,7 +530,7 @@ def pay_start(raw_token):
                 wallet=c.execute("SELECT * FROM crypto_wallet_payments WHERE token_hash=?",(digest,)).fetchone()
                 if not wallet or wallet["status"] not in ("pending","submitted"): abort(404)
                 txid=request.form.get("txid","").strip()
-                if not re.fullmatch(r"[A-Fa-f0-9]{16,180}",txid): raise ValueError("فرمت TXID نامعتبر است.")
+                if not re.fullmatch(r"[A-Za-z0-9_-]{16,180}",txid): raise ValueError("فرمت TXID نامعتبر است.")
                 if str(wallet["expires_at"])<=datetime.now(timezone.utc).isoformat():
                     c.execute("UPDATE crypto_wallet_payments SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(wallet["id"]),))
                     c.commit()
