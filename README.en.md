@@ -7,7 +7,7 @@ A Telegram sales and account-management bot for a single VPN-UI panel instance. 
 - Persian customer menu and graphical Telegram admin menu.
 - Fixed plans and volume-priced services (volume × price per GB per month × months).
 - Customer-selected usernames with duplicate checks in the bot and panel.
-- Card-to-card payments with receipt submission and manual administrator approval or rejection.
+- In-bot purchases and renewals use Telegram Stars (`XTR`), with transaction recording and admin-controlled provisioning.
 - VLESS and L2TP account provisioning. The L2TP/IPsec PSK is read from the selected inbound settings.
 - OpenVPN TCP/UDP profile delivery when the connected panel build provides the supported endpoint.
 - One-time 1 GB / 24-hour VLESS trial, configured by an administrator.
@@ -51,7 +51,7 @@ sudo journalctl -u aminui-sales-bot -f
 3. Check the panel connection and review available inbounds.
 4. Select an active VLESS inbound for the free trial.
 5. Create fixed plans or volume-priced services and select the inbound for each.
-6. Configure the card number, cardholder name, and payment instructions.
+6. Configure the Telegram Stars pricing rate in **Bot Management → Payment Settings**, then test a complete purchase in Telegram's test environment.
 7. Run `/paneltest` to check panel API read access.
 
 Provisioning creates real clients on the connected panel. Validate your exact VPN-UI build and selected inbound with a controlled test account before offering the service to customers.
