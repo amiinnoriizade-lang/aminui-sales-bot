@@ -22,6 +22,7 @@ def _public_base():
 @auth
 def payment_settings():
     with closing(db()) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
         ensure_payment_tables(c)
         configs={p:get_provider_config(c,p) for p in ("zarinpal","zibal")}
         stars=c.execute("SELECT value FROM settings WHERE key='stars_per_1000_toman'").fetchone()
@@ -49,6 +50,41 @@ def payment_settings():
       '<div><label>درگاه</label><select class="field" name="provider"><option value="zarinpal">زرین‌پال</option><option value="zibal">زیبال</option></select></div>'
       '<div><button class="btn">ساخت لینک امن پرداخت</button></div></form></section>')
     return page("روش‌های پرداخت",body)
+
+
+@bp.post("/payments/stars")
+@auth
+def payment_stars_save():
+    check()
+    raw=request.form.get("stars_per_1000_toman","").strip()
+    try:
+        rate=int(raw)
+        if str(rate)!=raw or not 1<=rate<=1000: raise ValueError()
+    except (TypeError,ValueError):
+        flash("نرخ Stars باید عدد صحیحی بین ۱ تا ۱٬۰۰۰ باشد.")
+        return redirect("/payments")
+    with closing(db()) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        c.execute("INSERT INTO settings(key,value) VALUES('stars_per_1000_toman',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(rate),))
+        c.commit()
+    flash("نرخ Telegram Stars ذخیره شد.")
+    return redirect("/payments")
+
+@bp.post("/payments/manual")
+@auth
+def payment_manual_save():
+    check()
+    vals={k:request.form.get(k,"").strip() for k in ("card_number","cardholder_name","payment_instructions")}
+    if len(vals["card_number"])>64 or len(vals["cardholder_name"])>120 or len(vals["payment_instructions"])>2000:
+        flash("یکی از مقادیر بیش از حد مجاز طولانی است.")
+        return redirect("/payments")
+    with closing(db()) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        for key,value in vals.items():
+            c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value))
+        c.commit()
+    flash("اطلاعات قدیمی ذخیره شد؛ این روش برای پرداخت خودکار سفارش‌های جدید استفاده نمی‌شود.")
+    return redirect("/payments")
 
 @bp.post("/payments/gateway/<provider>")
 @auth
