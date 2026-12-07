@@ -1275,4 +1275,66 @@ def system_status():
     body+='</section><section class="glass panel"><p class="muted">این صفحه فقط منابع همین میزبان وب را نمایش می‌دهد؛ مدیریت چندسرور یا Node در این پروژه فعال نیست.</p></section>'
     return page("وضعیت منابع میزبان",body)
 
+
+
+@bp.get("/renewals")
+@auth
+def renewal_settings():
+    with closing(db()) as c:
+        _ensure_tables(c)
+        enabled = _setting(c, "renewal_reminders_enabled", "1")
+        days = _setting(c, "renewal_reminder_days", "3,1")
+    body = (
+        '<section class="glass panel"><h3>یادآوری خودکار تمدید</h3>'
+        '<p class="muted">ربات به‌صورت دوره‌ای اشتراک‌های نزدیک به انقضا را بررسی می‌کند. '
+        'یادآوری فقط برای اشتراک‌های فروخته‌شده و فعال ارسال می‌شود؛ اکانت تست، حساب بدون انقضا '
+        'و حساب دارای سفارش تمدید در حال بررسی از ارسال پیام کنار گذاشته می‌شوند.</p>'
+        '<form method="post" action="/renewals" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label><input type="checkbox" name="enabled" value="1" {"checked" if enabled == "1" else ""}> فعال‌سازی یادآوری خودکار</label></div>'
+        f'<div><label>روزهای باقی‌مانده (با کاما جدا کن؛ ۱ تا ۳۰)</label><input class="field" name="days" value="{escape(days, quote=True)}" placeholder="7,3,1" required></div>'
+        '<div><button class="btn">ذخیره تنظیمات تمدید</button></div></form>'
+        '<p class="muted">اگر اشتراک در بازه ۷ روز پس از انقضا باشد، یک پیام انقضا نیز فقط یک‌بار ارسال می‌شود. '
+        'هر پیام دکمه تمدید همان اشتراک را دارد.</p></section>'
+    )
+    return page("تمدید هوشمند اشتراک‌ها", body)
+
+
+@bp.post("/renewals")
+@auth
+def renewal_settings_save():
+    check()
+    enabled = "1" if request.form.get("enabled") == "1" else "0"
+    raw = request.form.get("days", "")
+    try:
+        values = []
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if not part.isdigit() or not 1 <= int(part) <= 30:
+                raise ValueError("روزهای یادآوری باید عددی بین ۱ تا ۳۰ باشند.")
+            if int(part) not in values:
+                values.append(int(part))
+        if not values or len(values) > 5:
+            raise ValueError("حداقل یک و حداکثر پنج بازه یادآوری وارد کنید.")
+        days = ",".join(str(x) for x in sorted(values, reverse=True))
+        with closing(db()) as c:
+            _ensure_tables(c)
+            for key, value in (
+                ("renewal_reminders_enabled", enabled),
+                ("renewal_reminder_days", days),
+            ):
+                c.execute(
+                    "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, value),
+                )
+            c.commit()
+        _audit("renewals.settings.update", f"enabled={enabled}; days={days}")
+        flash("تنظیمات یادآوری تمدید ذخیره شد.")
+    except ValueError as exc:
+        flash(str(exc))
+    return redirect("/renewals")
+
+
 app.register_blueprint(bp)
