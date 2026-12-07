@@ -32,7 +32,7 @@ async def main():
   payload=parts[1].strip() if len(parts)>1 else ''
   referral_code=payload[4:] if payload.startswith('ref_') else None
   await save_user(cfg.database_path,m.from_user,referral_code=referral_code)
-  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
+  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
   if admin(m.from_user.id): rows.append([('⚙️ مدیریت ربات','admin:home')])
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   await m.answer(escape(welcome),reply_markup=kb(rows))
@@ -230,6 +230,19 @@ async def main():
   except Exception as e:
    logging.exception('trial provisioning failed for telegram user %s',c.from_user.id)
    await c.message.answer('سهمیه تست رزرو شد اما ساخت یا ثبت حساب کامل نشد. مدیر باید پنل و وضعیت حساب را بررسی کند: '+escape(str(e)[:250]))
+ @dp.callback_query(F.data=='customerportal')
+ async def customer_portal_link(c:CallbackQuery):
+  await c.answer()
+  from datetime import datetime, timedelta, timezone
+  import hashlib, secrets
+  base=os.getenv('WEB_PUBLIC_URL','').strip().rstrip('/')
+  if not base.startswith(('https://','http://')):
+   return await c.message.answer('لینک پنل مشتری هنوز توسط مدیر تنظیم نشده است. لطفاً از پشتیبانی پیگیری کنید.')
+  raw=secrets.token_urlsafe(32)
+  digest=hashlib.sha256(raw.encode()).hexdigest()
+  expiry=(datetime.now(timezone.utc)+timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
+  await save_customer_portal_token(cfg.database_path,c.from_user.id,digest,expiry)
+  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\\n'+escape(base+'/portal/'+raw)+'\\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.')
  @dp.callback_query(F.data=='account')
  async def account(c:CallbackQuery):
   await c.answer(); rows=await user_accounts(cfg.database_path,c.from_user.id)
