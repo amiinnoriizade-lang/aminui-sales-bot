@@ -78,11 +78,25 @@ def representatives_admin():
             f'<form method="post" action="/representatives/{rid}/toggle" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
-            f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
+            f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
+            + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">بازنشانی رمز</button></form></td></tr>'
         )
     html += "</table></section>"
+    with closing(db()) as conn:
+        targets = conn.execute("SELECT id,display_name FROM representatives WHERE active=1 ORDER BY display_name").fetchall()
+    target_options = '<option value="">بدون نماینده</option>' + ''.join(
+        f'<option value="{x["id"]}">{escape(x["display_name"])}</option>' for x in targets
+    )
+    html += (
+        '<section class="glass panel"><h3>انتقال مالکیت مشتری</h3>'
+        '<form method="post" action="/representatives/transfer" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>شناسه تلگرام مشتری</label><input class="field" name="telegram_id" type="number" min="1" required></div>'
+        f'<div><label>نماینده مقصد</label><select class="field" name="representative_id">{target_options}</select></div>'
+        '<div><button class="btn">انتقال مشتری، سفارش‌ها و اشتراک‌ها</button></div></form></section>'
+    )
     return page("مدیریت نمایندگان", html)
 
 
