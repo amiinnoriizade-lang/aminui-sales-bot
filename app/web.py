@@ -207,7 +207,7 @@ def login_post():
    session["staff_id"]=int(staff["id"]);session["staff_username"]=staff["username"]
    try: session["permissions"]=json.loads(staff["permissions_json"] or "[]")
    except (TypeError,ValueError): session["permissions"]=[]
-   session.permanent=True;token();return redirect("/")
+   session.permanent=True;token();target=next((path for path,perm in (("/","dashboard.view"),("/orders","orders.view"),("/customers","customers.view"),("/accounts","accounts.view"),("/reports","reports.view"),("/support","support.manage"),("/monitoring","monitoring.view")) if perm in session["permissions"]),"/");return redirect(target)
   from .resellers import ensure_schema, authenticate_representative
   with closing(db()) as c:
    ensure_schema(c)
