@@ -1,7 +1,7 @@
 import asyncio,logging,os,shutil
 from aiogram import Bot,Dispatcher,F
 from aiogram.filters import CommandStart,Command
-from aiogram.types import Message,CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton,BufferedInputFile,LabeledPrice
+from aiogram.types import Message,CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton,ReplyKeyboardMarkup,KeyboardButton,BufferedInputFile,LabeledPrice
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State,StatesGroup
 from aiogram.client.default import DefaultBotProperties
@@ -27,6 +27,9 @@ from .telegram_payments import stars_amount_for_toman, register_stars_invoice, v
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); stars_rate=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
+MAIN_MENU_BUTTON='📋 نمایش منوی اصلی'
+def persistent_menu_kb():
+ return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=MAIN_MENU_BUTTON)]],resize_keyboard=True,is_persistent=True,input_field_placeholder='برای بازکردن منوی اصلی، دکمه را بزنید')
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
  bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
@@ -56,6 +59,15 @@ async def main():
   if protocol == 'l2tp': return cfg.l2tp_inbound
   if protocol == 'openvpn': return 0
   raise ValueError('پروتکل پشتیبانی نمی‌شود.')
+ async def main_menu_rows(uid:int):
+  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🎁 دعوت دوستان و پاداش','referral')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,uid)
+  if rep: rows.append([('🏢 پنل نماینده','repbot:home')])
+  staff=await asyncio.to_thread(staff_for_telegram,cfg.database_path,uid)
+  if staff: rows.append([('👨‍💻 پنل اپراتور','tgstaff:home')])
+  if admin(uid): rows.append([('⚙️ مدیریت ربات','admin:home')])
+  return rows
+
  @dp.message(CommandStart())
  async def start(m:Message):
   parts=(m.text or '').split(maxsplit=1)
@@ -63,14 +75,15 @@ async def main():
   referral_code=payload[4:] if payload.startswith('ref_') else None
   friend_code=payload[7:] if payload.startswith('friend_') else None
   await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)
-  rows=[[('🛍 خرید سرویس','catalog')],[('🧪 اکانت تست یک‌روزه','trial')],[('👤 سرویس‌های من','account')],[('🌐 پنل مشتری من','customerportal')],[('🎁 دعوت دوستان و پاداش','referral')],[('🧾 سفارش‌های من','myorders')],[('☎️ پشتیبانی','support')]]
-  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
-  if rep: rows.append([('🏢 پنل نماینده','repbot:home')])
-  staff=await asyncio.to_thread(staff_for_telegram,cfg.database_path,m.from_user.id)
-  if staff: rows.append([('👨‍💻 پنل اپراتور','tgstaff:home')])
-  if admin(m.from_user.id): rows.append([('⚙️ مدیریت ربات','admin:home')])
-  welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
-  await m.answer(escape(welcome),reply_markup=kb(rows))
+  welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\\n\\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\\n\\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
+  await m.answer(escape(welcome),reply_markup=persistent_menu_kb())
+  await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
+
+ @dp.message(F.text == MAIN_MENU_BUTTON)
+ async def reopen_main_menu(m:Message,state):
+  await state.clear()
+  await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
+
  @dp.message(Command('paneltest'))
  async def paneltest(m:Message):
   if not admin(m.from_user.id): return
