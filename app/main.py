@@ -1,7 +1,7 @@
 import asyncio,logging,os,shutil
 from aiogram import Bot,Dispatcher,F
 from aiogram.filters import CommandStart,Command
-from aiogram.types import Message,CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton,ReplyKeyboardMarkup,KeyboardButton,BufferedInputFile,LabeledPrice
+from aiogram.types import Message,CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton,BufferedInputFile,LabeledPrice
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State,StatesGroup
 from aiogram.client.default import DefaultBotProperties
@@ -24,12 +24,11 @@ from .branding import validate_brand_name, validate_brand_tagline, validate_hex_
 from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
 from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
 from .telegram_payments import stars_amount_for_toman, register_stars_invoice, validate_stars_precheckout, record_stars_payment, stars_refund_details, mark_stars_refunded
+from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); stars_rate=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
-MAIN_MENU_BUTTON='📋 نمایش منوی اصلی'
-def persistent_menu_kb():
- return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=MAIN_MENU_BUTTON)]],resize_keyboard=True,is_persistent=True,input_field_placeholder='برای بازکردن منوی اصلی، دکمه را بزنید')
+
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
  bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
