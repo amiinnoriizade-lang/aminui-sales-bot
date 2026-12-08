@@ -902,10 +902,50 @@ async def main():
    return await c.message.answer('لوگوی برند حذف شد.',reply_markup=kb([[('بازگشت به شخصی‌سازی برند','admin:branding')]]))
   if action=='payment':
    rate=await get_setting(cfg.database_path,'stars_per_1000_toman','1')
+   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
+   card=await get_setting(cfg.database_path,'card_number','')
+   holder=await get_setting(cfg.database_path,'cardholder_name','')
+   status='فعال' if manual_enabled=='1' else 'غیرفعال'
+   card_hint=('•••• •••• •••• '+card[-4:] if len(card)>=4 else 'ثبت نشده')
    return await c.message.answer(
-    f"💳 روش پرداخت فروش داخل ربات: <b>Telegram Stars</b>\\nنرخ فعلی: <b>{escape(rate)} ⭐</b> به‌ازای هر ۱۰۰۰ تومان\\n\\nمبلغ سفارش‌ها در حسابداری به تومان حفظ می‌شود و فاکتور تلگرام با XTR ساخته می‌شود. برای خدمات دیجیتال داخل ربات، پرداخت باید با Stars انجام شود.",
-    reply_markup=kb([[('✏️ تغییر نرخ Stars','admin:starsrate')],[('⬅️ بازگشت','admin:home')]])
+    f"💳 <b>تنظیمات پرداخت</b>\\n\\n⭐ <b>Telegram Stars</b>\\nنرخ: <b>{escape(rate)} ⭐</b> به‌ازای هر ۱۰۰۰ تومان\\n\\n💳 <b>کارت‌به‌کارت (پرداخت وب)</b>\\nوضعیت: <b>{status}</b>\\nشماره کارت: <code>{escape(card_hint)}</code>\\nصاحب کارت: {escape(holder or 'ثبت نشده')}\\n\\nکارت‌به‌کارت فقط در صفحه پرداخت وب نمایش داده می‌شود. پرداخت دیجیتال داخل ربات تلگرام با Stars انجام می‌شود. پرداخت کارت‌به‌کارت پس از ثبت شماره پیگیری، نیازمند بررسی دستی مدیر است.",
+    reply_markup=kb([[('✏️ تغییر نرخ Stars','admin:starsrate')],[('💳 تنظیم کارت‌به‌کارت','admin:cardpayment')],[('⬅️ بازگشت','admin:home')]])
    )
+  if action=='cardpayment':
+   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
+   card=await get_setting(cfg.database_path,'card_number','')
+   holder=await get_setting(cfg.database_path,'cardholder_name','')
+   instructions=await get_setting(cfg.database_path,'payment_instructions','')
+   status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
+   card_hint=('•••• •••• •••• '+card[-4:] if len(card)>=4 else 'ثبت نشده')
+   toggle=('admin:carddisable' if manual_enabled=='1' else 'admin:cardenable')
+   toggle_label=('⛔ غیرفعال‌کردن کارت‌به‌کارت' if manual_enabled=='1' else '🟢 فعال‌کردن کارت‌به‌کارت')
+   return await c.message.answer(
+    f"💳 <b>تنظیم کارت‌به‌کارت برای پرداخت وب</b>\\nوضعیت: {status}\\nشماره کارت: <code>{escape(card_hint)}</code>\\nصاحب کارت: {escape(holder or 'ثبت نشده')}\\nراهنما: {escape(instructions or 'ثبت نشده')}\\n\\nتا زمانی که مدیر شماره پیگیری را بررسی و تأیید نکند، سفارش پرداخت‌شده محسوب نمی‌شود و سرویسی تحویل نمی‌شود.",
+    reply_markup=kb([[('✏️ ثبت/تغییر شماره کارت','admin:cardnumber')],[('✏️ نام صاحب کارت','admin:cardholder')],[('📝 راهنمای پرداخت','admin:paymenttext')],[(toggle_label,toggle)],[('⬅️ بازگشت به پرداخت‌ها','admin:payment')]])
+   )
+  if action in ('cardenable','carddisable'):
+   if action=='cardenable':
+    card=await get_setting(cfg.database_path,'card_number','')
+    holder=await get_setting(cfg.database_path,'cardholder_name','')
+    digits=''.join(ch for ch in card if ch.isdigit())
+    if len(digits)!=16 or not holder.strip():
+     return await c.message.answer('برای فعال‌سازی ابتدا شماره کارت ۱۶ رقمی و نام صاحب کارت را کامل ثبت کنید.',reply_markup=kb([[('تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
+    await set_setting(cfg.database_path,'manual_payment_enabled','1')
+    message='کارت‌به‌کارت برای پرداخت وب فعال شد. پرداخت‌ها همچنان نیازمند بررسی دستی مدیر هستند.'
+   else:
+    await set_setting(cfg.database_path,'manual_payment_enabled','0')
+    message='کارت‌به‌کارت غیرفعال شد؛ اطلاعات ذخیره‌شده حذف نشدند.'
+   return await c.message.answer(message,reply_markup=kb([[('مشاهده تنظیمات کارت‌به‌کارت','admin:cardpayment')],[('بازگشت به پرداخت‌ها','admin:payment')]]))
+  if action=='cardnumber':
+   await state.set_state(Flow.card_number)
+   return await c.message.answer('شماره کارت مقصد ۱۶ رقمی را ارسال کنید. برای لغو /cancel')
+  if action=='cardholder':
+   await state.set_state(Flow.cardholder)
+   return await c.message.answer('نام صاحب کارت را ارسال کنید (۲ تا ۱۰۰ نویسه). برای لغو /cancel')
+  if action=='paymenttext':
+   await state.set_state(Flow.payment_text)
+   return await c.message.answer('راهنمای پرداخت و دستورالعمل ارسال شماره پیگیری را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای پاک‌کردن /clear و برای لغو /cancel')
   if action=='starsrate':
    await state.set_state(Flow.stars_rate)
    return await c.message.answer('تعداد Stars به‌ازای هر ۱۰۰۰ تومان را به‌صورت عدد صحیح بین ۱ تا ۱۰۰۰ ارسال کنید. مثال: ۱ یعنی سفارش ۱۰۰٬۰۰۰ تومانی برابر ۱۰۰ Stars. لغو: /cancel')
@@ -1182,18 +1222,40 @@ async def main():
 
  @dp.message(Flow.card_number)
  async def save_card_number(m:Message,state):
-  if not admin(m.from_user.id): return
-  value=(m.text or '').replace(' ','').replace('-','')
-  if not value.isdigit() or len(value)!=16: return await m.answer('شماره کارت باید ۱۶ رقم باشد. دوباره ارسال کنید.')
-  await set_setting(cfg.database_path,'card_number',value); await state.clear(); await m.answer('شماره کارت ذخیره شد.')
+  if not admin(m.from_user.id):
+   await state.clear(); return
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('ثبت شماره کارت لغو شد.',reply_markup=kb([[('تنظیمات کارت‌به‌کارت','admin:cardpayment')]]))
+  value=raw.translate(str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩','01234567890123456789'))
+  value=''.join(ch for ch in value if ch.isdigit())
+  if len(value)!=16: return await m.answer('شماره کارت باید دقیقاً ۱۶ رقم باشد. دوباره ارسال کنید یا /cancel بزنید.')
+  await set_setting(cfg.database_path,'card_number',value)
+  await state.clear()
+  await m.answer('شماره کارت ذخیره شد.',reply_markup=kb([[('ادامه تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
  @dp.message(Flow.cardholder)
  async def save_cardholder(m:Message,state):
-  if not admin(m.from_user.id): return
-  await set_setting(cfg.database_path,'cardholder_name',(m.text or '')[:100]); await state.clear(); await m.answer('نام صاحب کارت ذخیره شد.')
+  if not admin(m.from_user.id):
+   await state.clear(); return
+  value=' '.join((m.text or '').strip().split())
+  if value=='/cancel':
+   await state.clear(); return await m.answer('ثبت نام صاحب کارت لغو شد.',reply_markup=kb([[('تنظیمات کارت‌به‌کارت','admin:cardpayment')]]))
+  if not 2<=len(value)<=100: return await m.answer('نام صاحب کارت باید بین ۲ تا ۱۰۰ نویسه باشد. دوباره ارسال کنید یا /cancel بزنید.')
+  await set_setting(cfg.database_path,'cardholder_name',value)
+  await state.clear()
+  await m.answer('نام صاحب کارت ذخیره شد.',reply_markup=kb([[('ادامه تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
  @dp.message(Flow.payment_text)
  async def save_payment_text(m:Message,state):
-  if not admin(m.from_user.id): return
-  await set_setting(cfg.database_path,'payment_instructions',(m.text or '')[:1000]); await state.clear(); await m.answer('متن پرداخت ذخیره شد.')
+  if not admin(m.from_user.id):
+   await state.clear(); return
+  value=(m.text or '').strip()
+  if value=='/cancel':
+   await state.clear(); return await m.answer('ثبت راهنمای پرداخت لغو شد.',reply_markup=kb([[('تنظیمات کارت‌به‌کارت','admin:cardpayment')]]))
+  if value=='/clear': value=''
+  if len(value)>1000: return await m.answer('راهنما حداکثر ۱۰۰۰ نویسه باشد. کوتاه‌تر ارسال کنید یا /cancel بزنید.')
+  await set_setting(cfg.database_path,'payment_instructions',value)
+  await state.clear()
+  await m.answer('راهنمای پرداخت ذخیره شد.',reply_markup=kb([[('ادامه تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
  @dp.message(Flow.plan_price)
  async def save_plan_price(m:Message,state):
   if not admin(m.from_user.id): return
@@ -1725,7 +1787,7 @@ async def main():
  @dp.message(Command('setcard'))
  async def admin_card(m:Message):
   if not admin(m.from_user.id): return
-  await m.answer('شماره کارت و نام دارنده از طریق فایل .env تنظیم می‌شود؛ CARD_NUMBER و CARDHOLDER_NAME را ویرایش و سرویس را restart کنید.')
+  await m.answer('تنظیمات کارت‌به‌کارت از منوی مدیریت ربات انجام می‌شود.',reply_markup=kb([[('💳 بازکردن تنظیمات کارت‌به‌کارت','admin:cardpayment')]]))
  @dp.message(Command('users'))
  async def admin_users(m:Message):
   if not admin(m.from_user.id): return
