@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from io import BytesIO
@@ -34,7 +35,7 @@ def _snapshot_database(path: Path) -> bytes:
     fd, target = tempfile.mkstemp(prefix="amin-sales-db-", suffix=".sqlite3")
     os.close(fd)
     try:
-        with sqlite3.connect(path, timeout=30) as source, sqlite3.connect(target) as dest:
+        with closing(sqlite3.connect(path, timeout=30)) as source, closing(sqlite3.connect(target)) as dest:
             source.execute("PRAGMA busy_timeout=30000")
             source.backup(dest)
             result = dest.execute("PRAGMA integrity_check").fetchone()
@@ -172,7 +173,7 @@ def validate_database(data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             check = db.execute("PRAGMA integrity_check").fetchone()
             if not check or check[0] != "ok":
                 raise BackupError("سلامت دیتابیس داخل بکاپ تأیید نشد.")
@@ -193,7 +194,7 @@ def validate_database(data: bytes) -> None:
 def remap_inbound_ids(database_path: str | Path, mapping: dict[int, int]) -> None:
     if not mapping:
         return
-    with sqlite3.connect(database_path) as db:
+    with closing(sqlite3.connect(database_path)) as db, db:
         tables = {r[0] for r in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()}

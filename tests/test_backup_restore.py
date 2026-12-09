@@ -2,6 +2,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ class TestFullBackupRestore(unittest.TestCase):
             "VPN_PUBLIC_HOST=198.51.100.10\nWEB_ADMIN_USER=admin\nWEB_ADMIN_PASSWORD=old-admin-pass\n",
             encoding="utf-8",
         )
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY, username TEXT);
                 CREATE TABLE orders(id INTEGER PRIMARY KEY, inbound_id INTEGER);
@@ -76,7 +77,7 @@ class TestFullBackupRestore(unittest.TestCase):
 
     def test_inbound_id_mapping_updates_every_sales_table(self):
         remap_inbound_ids(self.db, {7: 27})
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             for table in ("orders", "accounts", "plans", "dynamic_services"):
                 self.assertEqual(db.execute(f"SELECT inbound_id FROM {table}").fetchone()[0], 27)
             allowed = json.loads(db.execute(
@@ -121,7 +122,7 @@ class TestFullBackupRestore(unittest.TestCase):
         )
         self.assertTrue((safety / "database-before-restore.sqlite3").exists())
         self.assertTrue((safety / ".env-before-restore").exists())
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute("SELECT username FROM users").fetchone()[0], "restored")
         self.assertIn("BOT_TOKEN=new", self.env.read_text())
 
