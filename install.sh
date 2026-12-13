@@ -14,7 +14,7 @@ done
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y python3 python3-venv python3-pip ca-certificates
+apt-get install -y git curl python3 python3-venv python3-pip ca-certificates
 mkdir -p "$APP_DIR"
 if [[ "$SOURCE_DIR" != "$APP_DIR" ]]; then
   tar -C "$SOURCE_DIR" \
