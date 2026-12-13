@@ -475,7 +475,7 @@ def orders():
  with db() as c: rows=c.execute("select * from orders order by id desc limit 300").fetchall()
  html='<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
  for r in rows:
-  rid=int(r["id"]); status=escape(str(r["status"])); receipt=f'<a class="pill" href="/orders/{rid}/receipt">مشاهده رسید</a>' if r["receipt_file_id"] else '—'
+  rid=int(r["id"]); status=escape(str(r["status"])); receipt=f'<a href="/orders/{rid}/receipt" target="_blank" rel="noopener"><img src="/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" style="width:92px;height:68px;object-fit:cover;border-radius:10px;border:1px solid #6f91b5"></a>' if r["receipt_file_id"] else '—'
   actions='—'
   if r["status"]=="review":
    actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت/تمدید</button></form> '
@@ -632,7 +632,7 @@ def order_receipt(order_id):
  if not row or not row["receipt_file_id"]: abort(404)
  try:
   data=run_receipt_download(row["receipt_file_id"])
-  return send_file(BytesIO(data),mimetype="application/octet-stream",download_name=f"receipt-{order_id}",as_attachment=False)
+  return send_file(BytesIO(data),mimetype="image/jpeg",download_name=f"receipt-{order_id}.jpg",as_attachment=False)
  except Exception:
   app.logger.exception("receipt download failed for order %s",order_id)
   flash("دریافت رسید از تلگرام ناموفق بود.")
