@@ -37,7 +37,7 @@ async def main():
   if admin(uid): return True
   return await asyncio.to_thread(staff_has_permission,cfg.database_path,uid,permission)
 
- def inbound(protocol):def inbound(protocol):
+ def inbound(protocol):
   if protocol == 'vless': return cfg.vless_inbound
   if protocol == 'l2tp': return cfg.l2tp_inbound
   if protocol == 'openvpn': return 0
@@ -58,7 +58,7 @@ async def main():
   referral_code=payload[4:] if payload.startswith('ref_') else None
   friend_code=payload[7:] if payload.startswith('friend_') else None
   await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)
-  welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\\n\\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\\n\\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
+  welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   await m.answer(escape(welcome),reply_markup=persistent_menu_kb())
   await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
 
@@ -146,7 +146,7 @@ async def main():
     if name.casefold() in remote: return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
     oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid,code or None)
   except Exception as e:
-   return await m.answer('ثبت سفارش انجام نشد: '+escape(str(e)[:250])+'\\nاگر کد تخفیف اشتباه است، کد صحیح یا «بدون کد» را وارد کنید.')
+   return await m.answer('ثبت سفارش انجام نشد: '+escape(str(e)[:250])+'\nاگر کد تخفیف اشتباه است، کد صحیح یا «بدون کد» را وارد کنید.')
     card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
   cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
   paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
@@ -155,13 +155,13 @@ async def main():
    await state.clear()
    return await m.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت ۱۶ رقمی و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
   discount=int(plan.get('discount_amount') or 0)
-  discount_line=(f'\\nتخفیف اعمال‌شده: <b>{discount:,} تومان</b>' if discount else '')
+  discount_line=(f'\nتخفیف اعمال‌شده: <b>{discount:,} تومان</b>' if discount else '')
   await state.update_data(order_id=oid)
   await state.set_state(Flow.receipt)
-  card=(f'\\nشماره کارت: <code>{escape(str(card_number))}</code>\\nبه نام: <b>{escape(str(cardholder))}</b>')
-  await m.answer(f'سفارش #{oid} ثبت شد.\\nپروتکل: {plan["protocol"].upper()}\\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\\n{escape(str(paytext))}\\n\\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
-@dp.message(Flow.receipt,F.photo)
- async def receipt(m:Message,state):
+  card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
+  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {plan["protocol"].upper()}\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+ @dp.message(Flow.receipt,F.photo)
+  async def receipt(m:Message,state):
   d=await state.get_data(); oid=d.get('order_id')
   if not oid: await state.clear(); return
   ok=await attach_receipt(cfg.database_path,oid,m.from_user.id,m.photo[-1].file_id)
@@ -252,8 +252,8 @@ async def main():
     o=await get_order(cfg.database_path,oid)
     await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
 
-@dp.callback_query(F.data=='trial')
- async def trial(c:CallbackQuery):
+ @dp.callback_query(F.data=='trial')
+  async def trial(c:CallbackQuery):
   await c.answer()
   iid=int(await get_setting(cfg.database_path,'trial_vless_inbound',str(cfg.vless_inbound)) or 0)
   try:
@@ -294,12 +294,12 @@ async def main():
    link=f"https://t.me/{me.username}?start=friend_{code}"
    reward=await get_setting(cfg.database_path,'referral_reward_amount','10000')
    await c.message.answer(
-    f"🎁 <b>دعوت دوستان و دریافت اعتبار</b>\\n\\n"
-    f"لینک اختصاصی شما:\\n<code>{escape(link)}</code>\\n\\n"
-    f"دعوت‌شده‌ها: {stats['total']} نفر\\n"
-    f"خرید موفق از طریق لینک: {stats['rewarded']} نفر\\n"
-    f"اعتبار کیف پول: {stats['balance']:,} تومان\\n"
-    f"کل پاداش کسب‌شده: {stats['earned']:,} تومان\\n\\n"
+    f"🎁 <b>دعوت دوستان و دریافت اعتبار</b>\n\n"
+    f"لینک اختصاصی شما:\n<code>{escape(link)}</code>\n\n"
+    f"دعوت‌شده‌ها: {stats['total']} نفر\n"
+    f"خرید موفق از طریق لینک: {stats['rewarded']} نفر\n"
+    f"اعتبار کیف پول: {stats['balance']:,} تومان\n"
+    f"کل پاداش کسب‌شده: {stats['earned']:,} تومان\n\n"
     f"با اولین خرید موفق دوستتان، {int(reward):,} تومان اعتبار به کیف پول شما اضافه می‌شود."
    )
   except Exception:
@@ -317,7 +317,7 @@ async def main():
   digest=hashlib.sha256(raw.encode()).hexdigest()
   expiry=(datetime.now(timezone.utc)+timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
   await save_customer_portal_token(cfg.database_path,c.from_user.id,digest,expiry)
-  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\\n'+escape(base+'/portal/'+raw)+'\\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.',reply_markup=kb([[('🚫 لغو لینک پنل مشتری','portal:revoke')]]))
+  await c.message.answer('لینک اختصاصی پنل مشتری شما (اعتبار ۷ روز):\n'+escape(base+'/portal/'+raw)+'\nاین لینک محرمانه است و فقط در اختیار خودتان قرار دهید.',reply_markup=kb([[('🚫 لغو لینک پنل مشتری','portal:revoke')]]))
  @dp.callback_query(F.data=='portal:revoke')
  async def revoke_customer_portal(c:CallbackQuery):
   await c.answer()
@@ -332,18 +332,18 @@ async def main():
   if not rows: return await c.message.answer('هنوز حسابی ندارید.')
   for a in rows:
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
-   usage='\\nمصرف: نامشخص'
+   usage='\nمصرف: نامشخص'
    try:
     tr=await panel.get_client_traffic(a['panel_identity'])
     up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
-    usage=f"\\nمصرف: {(up+down)/1024**3:.2f} GB"
+    usage=f"\nمصرف: {(up+down)/1024**3:.2f} GB"
     if a['volume_gb']: usage+=f" از {a['volume_gb']} GB"
    except Exception as e: logging.warning('traffic lookup failed for account %s: %s',a['id'],e)
    buttons=[]
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-   await c.message.answer(f"{a['protocol'].upper()} | {a['username']}\\nحجم: {'نامحدود' if a['volume_gb']==0 else str(a['volume_gb'])+' GB'}{usage}\\nانقضا: {exp}\\nوضعیت: {a['status']}",
+   await c.message.answer(f"{a['protocol'].upper()} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else str(a['volume_gb'])+' GB'}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
  @dp.callback_query(F.data.startswith('getconfig:'))
  async def get_account_config(c:CallbackQuery):
@@ -397,8 +397,8 @@ async def main():
    buttons.append([(f"{vol} | {p['months']} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
   await c.message.answer('پلن تمدید را انتخاب کنید:',reply_markup=kb(buttons))
 
-  @dp.callback_query(F.data.startswith('renewplan:'))
-  async def renew_plan(c:CallbackQuery,state):
+ @dp.callback_query(F.data.startswith('renewplan:'))
+ async def renew_plan(c:CallbackQuery,state):
    await c.answer()
    try:
     _,aid,code=c.data.split(':',2); oid,plan=await add_renewal_order(cfg.database_path,c.from_user.id,int(aid),code)
@@ -411,9 +411,9 @@ async def main():
     return await c.message.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
    await state.update_data(order_id=oid)
    await state.set_state(Flow.receipt)
-   await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\\nشماره کارت: <code>{escape(str(card_number))}</code>\\nبه نام: <b>{escape(str(cardholder))}</b>\\n{escape(str(paytext))}\\n\\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
-  @dp.callback_query(F.data.startswith('remindorder:'))
-  async def resume_payment_receipt(c:CallbackQuery,state):
+   await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+ @dp.callback_query(F.data.startswith('remindorder:'))
+ async def resume_payment_receipt(c:CallbackQuery,state):
    await c.answer()
    try:
     oid=int(c.data.split(':',1)[1])
@@ -425,12 +425,12 @@ async def main():
     paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
     await state.update_data(order_id=oid)
     await state.set_state(Flow.receipt)
-    await c.message.answer(f'پرداخت سفارش #{oid}\\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\\nشماره کارت: <code>{escape(str(card_number))}</code>\\nبه نام: <b>{escape(str(cardholder))}</b>\\n{escape(str(paytext))}\\n\\nتصویر رسید را همین‌جا ارسال کنید.')
+    await c.message.answer(f'پرداخت سفارش #{oid}\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nتصویر رسید را همین‌جا ارسال کنید.')
    except Exception as e:
     logging.exception('manual payment reminder failed for order %s',c.data)
     await c.message.answer('نمایش اطلاعات پرداخت ناموفق بود: '+escape(str(e)[:200]))
-@dp.callback_query(F.data.startswith('supportrate:'))
- async def support_satisfaction_rate(c:CallbackQuery):
+ @dp.callback_query(F.data.startswith('supportrate:'))
+  async def support_satisfaction_rate(c:CallbackQuery):
   try:
    _,ticket_text,score_text=c.data.split(':',2)
    ticket_id=int(ticket_text); score=int(score_text)
@@ -492,7 +492,7 @@ async def main():
   if not target: await state.clear(); return await m.answer('کاربر مقصد مشخص نیست.')
   try:
    reply_text=m.text or '[پیام غیرمتنی]'
-   await bot.send_message(int(target),'پاسخ پشتیبانی:\\n'+escape(reply_text))
+   await bot.send_message(int(target),'پاسخ پشتیبانی:\n'+escape(reply_text))
    if ticket_id:
     await save_support_reply(cfg.database_path,int(ticket_id),'admin',m.from_user.id,reply_text)
    await m.answer('پاسخ برای کاربر ارسال شد.')
@@ -523,7 +523,7 @@ async def main():
    if a['status']!='deleted':
     buttons.append([('⛔ غیرفعال‌سازی' if a['status']=='active' else '🟢 فعال‌سازی',f"admin:acctoggle:{aid}")])
     buttons.append([('🗑 حذف از پنل VPN',f"admin:accdelete:{aid}")])
-   return await c.message.answer(f"حساب {a['username']} | {a['protocol'].upper()}\\nکاربر: {a['telegram_id']}\\nوضعیت: {a['status']}\\nInbound: {a['inbound_id']}",reply_markup=kb(buttons+[[('⬅️ بازگشت','admin:accounts')]]))
+   return await c.message.answer(f"حساب {a['username']} | {a['protocol'].upper()}\nکاربر: {a['telegram_id']}\nوضعیت: {a['status']}\nInbound: {a['inbound_id']}",reply_markup=kb(buttons+[[('⬅️ بازگشت','admin:accounts')]]))
   if action.startswith('accdelete:'):
    try: aid=int(action.split(':',1)[1])
    except Exception: return await c.message.answer('شناسه حساب نامعتبر است.')
@@ -828,7 +828,7 @@ async def main():
    public_url=(await get_setting(cfg.database_path,'brand_public_url','')).strip() or os.getenv('WEB_PUBLIC_URL','')
    logo=await get_setting(cfg.database_path,'brand_logo_data','')
    return await c.message.answer(
-    f"🎨 <b>شخصی‌سازی برند</b>\\nنام: {escape(name)}\\nشعار: {escape(tagline)}\\nرنگ اصلی: <code>{escape(primary)}</code>\\nرنگ دوم: <code>{escape(secondary)}</code>\\nدامنه عمومی: <code>{escape(public_url or 'تنظیم نشده')}</code>\\nلوگو: {'ثبت شده' if logo else 'ثبت نشده'}",
+    f"🎨 <b>شخصی‌سازی برند</b>\nنام: {escape(name)}\nشعار: {escape(tagline)}\nرنگ اصلی: <code>{escape(primary)}</code>\nرنگ دوم: <code>{escape(secondary)}</code>\nدامنه عمومی: <code>{escape(public_url or 'تنظیم نشده')}</code>\nلوگو: {'ثبت شده' if logo else 'ثبت نشده'}",
     reply_markup=kb([[('✏️ نام برند','admin:brandname'),('✏️ شعار','admin:brandtagline')],[('🎨 رنگ اصلی','admin:brandprimary'),('🎨 رنگ دوم','admin:brandsecondary')],[('🌐 دامنه عمومی','admin:brandurl')],[('🖼 ارسال لوگو','admin:brandlogo'),('🗑 حذف لوگو','admin:brandclearlogo')],[('⬅️ بازگشت','admin:home')]])
    )
   if action=='brandname':
@@ -846,17 +846,17 @@ async def main():
   if action=='brandclearlogo':
    await set_setting(cfg.database_path,'brand_logo_data',''); await set_setting(cfg.database_path,'brand_logo_mime','')
    return await c.message.answer('لوگوی برند حذف شد.',reply_markup=kb([[('بازگشت به شخصی‌سازی برند','admin:branding')]]))
-   if action=='payment':
-    manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
-    card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
-    holder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
-    status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
-    card_hint=('•••• •••• •••• '+str(card)[-4:] if len(str(card))>=4 else 'ثبت نشده')
-    return await c.message.answer(
-     f"💳 <b>تنظیمات پرداخت کارت‌به‌کارت</b>\\nوضعیت: <b>{status}</b>\\nشماره کارت: <code>{escape(card_hint)}</code>\\nصاحب کارت: {escape(str(holder) or 'ثبت نشده')}\\n\\nمشتری هنگام خرید در ربات شماره کارت و مبلغ را می‌بیند و تصویر رسید را همان‌جا ارسال می‌کند. رسید در تلگرام و وب‌پنل برای بررسی مدیر نمایش داده می‌شود.",
-     reply_markup=kb([[('💳 تنظیم کارت‌به‌کارت','admin:cardpayment')],[('⬅️ بازگشت','admin:home')]])
-    )
-if action=='cardpayment':
+  if action=='payment':
+   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
+   card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+   holder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+   status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
+   card_hint=('•••• •••• •••• '+str(card)[-4:] if len(str(card))>=4 else 'ثبت نشده')
+   return await c.message.answer(
+    f"💳 <b>تنظیمات پرداخت کارت‌به‌کارت</b>\nوضعیت: <b>{status}</b>\nشماره کارت: <code>{escape(card_hint)}</code>\nصاحب کارت: {escape(str(holder) or 'ثبت نشده')}\n\nمشتری هنگام خرید در ربات شماره کارت و مبلغ را می‌بیند و تصویر رسید را همان‌جا ارسال می‌کند. رسید در تلگرام و وب‌پنل برای بررسی مدیر نمایش داده می‌شود.",
+    reply_markup=kb([[('💳 تنظیم کارت‌به‌کارت','admin:cardpayment')],[('⬅️ بازگشت','admin:home')]])
+   )
+  if action=='cardpayment':
    manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
    card=await get_setting(cfg.database_path,'card_number','')
    holder=await get_setting(cfg.database_path,'cardholder_name','')
@@ -866,7 +866,7 @@ if action=='cardpayment':
    toggle=('admin:carddisable' if manual_enabled=='1' else 'admin:cardenable')
    toggle_label=('⛔ غیرفعال‌کردن کارت‌به‌کارت' if manual_enabled=='1' else '🟢 فعال‌کردن کارت‌به‌کارت')
    return await c.message.answer(
-    f"💳 <b>تنظیم کارت‌به‌کارت برای ربات و وب‌پنل</b>\\nوضعیت: {status}\\nشماره کارت: <code>{escape(card_hint)}</code>\\nصاحب کارت: {escape(holder or 'ثبت نشده')}\\nراهنما: {escape(instructions or 'ثبت نشده')}\\n\\nتا زمانی که مدیر شماره پیگیری را بررسی و تأیید نکند، سفارش پرداخت‌شده محسوب نمی‌شود و سرویسی تحویل نمی‌شود.",
+    f"💳 <b>تنظیم کارت‌به‌کارت برای ربات و وب‌پنل</b>\nوضعیت: {status}\nشماره کارت: <code>{escape(card_hint)}</code>\nصاحب کارت: {escape(holder or 'ثبت نشده')}\nراهنما: {escape(instructions or 'ثبت نشده')}\n\nتا زمانی که مدیر رسید را بررسی و تأیید نکند، سرویسی تحویل نمی‌شود.",
     reply_markup=kb([[('✏️ ثبت/تغییر شماره کارت','admin:cardnumber')],[('✏️ نام صاحب کارت','admin:cardholder')],[('📝 راهنمای پرداخت','admin:paymenttext')],[(toggle_label,toggle)],[('⬅️ بازگشت به پرداخت‌ها','admin:payment')]])
    )
   if action in ('cardenable','carddisable'):
@@ -890,23 +890,23 @@ if action=='cardpayment':
    return await c.message.answer('نام صاحب کارت را ارسال کنید (۲ تا ۱۰۰ نویسه). برای لغو /cancel')
   if action=='paymenttext':
    await state.set_state(Flow.payment_text)
-   return await c.message.answer('راهنمای پرداخت و دستورالعمل ارسال شماره پیگیری را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای پاک‌کردن /clear و برای لغو /cancel')
-   if action=='orders':
-    rows=await orders_review(cfg.database_path)
-    if not rows: return await c.message.answer('سفارش در انتظار بررسی وجود ندارد.')
-    for o in rows:
-     text=f"سفارش #{o['id']}\\nکاربر: {o['telegram_id']}\\nنام: {o['username']}\\nمبلغ: {o['amount']:,} تومان"
-     if o['status']=='provisioning_unknown':
-      text += "\\n⚠️ وضعیت ساخت در پنل نامشخص است؛ ابتدا وجود حساب را در پنل بررسی کنید."
-      markup=None
-     else:
-      markup=kb([[('✅ تأیید و ساخت حساب','approve:'+str(o['id'])),('❌ رد رسید','reject:'+str(o['id']))]])
-     await c.message.answer(text,reply_markup=markup)
-     if o['receipt_file_id']:
-      try: await bot.send_photo(c.from_user.id,o['receipt_file_id'])
-      except Exception: pass
-    return
-if action=='users':
+   return await c.message.answer('راهنمای پرداخت را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای لغو /cancel')
+  if action=='orders':
+   rows=await orders_review(cfg.database_path)
+   if not rows: return await c.message.answer('سفارش در انتظار بررسی وجود ندارد.')
+   for o in rows:
+    text=f"سفارش #{o['id']}\nکاربر: {o['telegram_id']}\nنام: {o['username']}\nمبلغ: {o['amount']:,} تومان"
+    if o['status']=='provisioning_unknown':
+     text += "\n⚠️ وضعیت ساخت در پنل نامشخص است؛ ابتدا وجود حساب را در پنل بررسی کنید."
+     markup=None
+    else:
+     markup=kb([[('✅ تأیید و ساخت حساب','approve:'+str(o['id'])),('❌ رد رسید','reject:'+str(o['id']))]])
+    await c.message.answer(text,reply_markup=markup)
+    if o['receipt_file_id']:
+     try: await bot.send_photo(c.from_user.id,o['receipt_file_id'])
+     except Exception: pass
+   return
+  if action=='users':if action=='users':
    rows=await recent_users(cfg.database_path); return await c.message.answer('\n'.join(f"{r['telegram_id']} @{r['username'] or '-'} | حساب‌ها: {r['account_count']}" for r in rows) or 'کاربری نیست')
   if action=='stats':
    u,a,s,o=await stats(cfg.database_path); return await c.message.answer(f'کاربران: {u}\nحساب فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}')
@@ -1144,8 +1144,8 @@ if action=='users':
    await state.clear(); return await m.answer('بارگذاری لوگو لغو شد.')
   await m.answer('لطفاً فایل لوگو را به‌صورت عکس PNG، JPEG یا WebP ارسال کنید.')
 
-@dp.message(Flow.card_number)
- async def save_card_number(m:Message,state):
+ @dp.message(Flow.card_number)
+  async def save_card_number(m:Message,state):
   if not admin(m.from_user.id):
    await state.clear(); return
   raw=(m.text or '').strip()
@@ -1812,7 +1812,7 @@ if action=='users':
     previous=await get_setting(cfg.database_path,'health_alert_signature','')
     if signature!=previous:
      if signature:
-      message='🚨 هشدار سلامت AMIN SALES\\n'+'\\n'.join('• '+escape(issue) for issue in report['issues'][:8])
+      message='🚨 هشدار سلامت AMIN SALES\n'+'\n'.join('• '+escape(issue) for issue in report['issues'][:8])
      elif previous:
       message='✅ وضعیت سلامت AMIN SALES به حالت عادی بازگشت.'
      else:
