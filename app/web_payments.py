@@ -26,17 +26,11 @@ def payment_settings():
         c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
         ensure_payment_tables(c)
         configs={p:get_provider_config(c,p) for p in ("zarinpal","zibal")}
-        stars=c.execute("SELECT value FROM settings WHERE key='stars_per_1000_toman'").fetchone()
         manual={k:(c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone() or [""])[0] for k in ("card_number","cardholder_name","payment_instructions","manual_payment_enabled")}
         c.commit()
     body='<section class="glass panel"><h3>مدیریت کامل درگاه‌ها و رمزارز</h3><p>برای اتصال درگاه رمزارزی میزبانی‌شده، کیف پول‌های BTC / USDT / TRX / BNB و شبکه‌های مختلف، یا API سفارشی وارد شوید.</p><a class="btn" href="/payments/hub">باز کردن مدیریت پیشرفته درگاه‌ها</a></section><section class="grid">'
-    body+=('<article class="glass panel"><h3>⭐ پرداخت داخل ربات — Telegram Stars</h3>'
-      '<p><strong>فعال برای خرید داخل تلگرام</strong></p><p>برای خدمات دیجیتال داخل ربات، پرداخت با XTR انجام می‌شود.</p>'
-      '<form method="post" action="/payments/stars" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'">'
-      '<div><label>نرخ Stars به‌ازای هر ۱٬۰۰۰ تومان</label><input class="field" type="number" min="1" max="1000" name="stars_per_1000_toman" value="'+escape(str(stars[0] if stars else "1"))+'" required></div>'
-      '<div><button class="btn">ذخیره نرخ Stars</button></div></form></article>')
     body+=('<article class="glass panel"><h3>💳 کارت‌به‌کارت</h3>'
-      '<p>پرداخت دستی با ارسال رسید و بررسی مدیر. این روش پرداخت خودکار بانکی نیست و تا تأیید رسید، سفارش تحویل نمی‌شود.</p>'
+      '<p>شماره کارت در خرید ربات تلگرام و صفحه پرداخت وب نمایش داده می‌شود. مشتری تصویر رسید را در ربات می‌فرستد و مدیر همان رسید را در تلگرام و وب‌پنل بررسی می‌کند.</p>'
       '<form method="post" action="/payments/manual" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'">'
       '<div><label>شماره کارت مقصد</label><input class="field" name="card_number" inputmode="numeric" maxlength="64" value="'+escape(str(manual["card_number"]))+'" required></div>'
       '<div><label>نام صاحب کارت</label><input class="field" name="cardholder_name" maxlength="120" value="'+escape(str(manual["cardholder_name"]))+'" required></div>'
@@ -62,24 +56,6 @@ def payment_settings():
       '<div><button class="btn">ساخت لینک امن پرداخت</button></div></form></section>')
     return page("روش‌های پرداخت",body)
 
-
-@bp.post("/payments/stars")
-@auth
-def payment_stars_save():
-    check()
-    raw=request.form.get("stars_per_1000_toman","").strip()
-    try:
-        rate=int(raw)
-        if str(rate)!=raw or not 1<=rate<=1000: raise ValueError()
-    except (TypeError,ValueError):
-        flash("نرخ Stars باید عدد صحیحی بین ۱ تا ۱٬۰۰۰ باشد.")
-        return redirect("/payments")
-    with closing(db()) as c:
-        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-        c.execute("INSERT INTO settings(key,value) VALUES('stars_per_1000_toman',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(rate),))
-        c.commit()
-    flash("نرخ Telegram Stars ذخیره شد.")
-    return redirect("/payments")
 
 @bp.post("/payments/manual")
 @auth

@@ -9,7 +9,7 @@ AMIN SALES combines a Telegram sales bot and a web administration panel, connect
 - Persian customer menu and graphical Telegram admin menu.
 - Fixed plans and volume-priced services (volume × price per GB per month × months).
 - Customer-selected usernames with duplicate checks in the bot and panel.
-- Web-only card-to-card payment with bank reference submission and manual administrator approval or rejection.
+- Shared bot/web card-to-card checkout: show destination card and exact amount, accept a receipt photo in the bot, and let admins review from Telegram or the web orders page.
 - VLESS and L2TP account provisioning. The L2TP/IPsec PSK is read from the selected inbound settings.
 - OpenVPN TCP/UDP profile delivery when the connected panel build provides the supported endpoint.
 - One-time 1 GB / 24-hour VLESS trial, configured by an administrator.
@@ -22,14 +22,13 @@ The bot manages compatible inbounds on one connected VPN-UI instance; it is not 
 
 | Method | Current behavior | Requirements |
 |---|---|---|
-| Telegram Stars (`XTR`) | In-bot digital-service checkout with transaction validation | Bot owner must have Stars payments available |
 | ZarinPal / Zibal | Hosted web checkout and server-side verification | Merchant credentials, public HTTPS URL, provider-side testing |
 | Coino Live | Hosted crypto checkout, signed webhook and server-side status verification | API key, webhook secret and configured webhook URL |
 | Direct crypto wallet | Invoice amount and TXID submission; administrator manually verifies on-chain details | Wallet address and administrator-maintained exchange rate; no automatic blockchain monitoring |
-| Card-to-card | Web invoice and manual review of bank reference/receipt | Destination card details and administrator review; no automatic bank inquiry |
+| Card-to-card | Bot and web checkout show the same destination card and exact order amount; customer uploads the receipt in the bot; admins review it in Telegram or the web orders page | Shared card settings and administrator review |
 | Custom REST gateway | Server-side create-payment and status-query contract | Compatible HTTPS API and provider credentials; otherwise a dedicated adapter is required |
 
-Bank gateways and hosted crypto checkout are for web payments, not substitutes for Telegram Stars in the in-bot digital-service purchase flow. A configured gateway is not production-ready until valid merchant credentials, callbacks/webhooks and a real test transaction have been verified. See [docs/PAYMENTS.md](docs/PAYMENTS.md) for the full setup and security details.
+The default customer purchase and renewal flow uses card-to-card in the bot and web panel. The bot stores the receipt on the shared order; administrators receive the photo in Telegram and can also preview it in the web orders page. Approval from either surface uses the same idempotent provisioning path. A configured gateway is not production-ready until valid merchant credentials, callbacks/webhooks and a real test transaction have been verified. See [docs/PAYMENTS.md](docs/PAYMENTS.md) for the full setup and security details.
 
 ## Requirements
 
@@ -373,12 +372,11 @@ The main administrator can link existing web-panel operator accounts to Telegram
 CRM, promotions, support, finance reports, finance mutations, host monitoring, and automation settings are gated separately. Sensitive payment credentials, backup restoration, and direct VPN service administration remain web-only. See the [Telegram staff access guide](docs/TELEGRAM_STAFF.md).
 
 
-## Telegram Stars payments
+## Card-transfer payments and receipt review
 
-Purchases and renewals of digital services inside the bot use official Telegram Stars invoices (`XTR`). The bot validates invoice ownership and amount, records successful Telegram charge IDs uniquely in the finance ledger, and queues paid orders for administrator provisioning. Payment reminders are cancelled after success. Administrators can refund a paid order before service delivery with a confirmation step. The bot also supports `/paysupport`.
+For purchases and renewals, the bot displays the exact order amount, destination card number, cardholder name, and payment instructions. The customer sends the receipt photo in the same bot conversation. The bot forwards the receipt and order details to administrators with approve/reject buttons. The web orders page displays an inline receipt preview and uses the same approval path. A shared order claim prevents duplicate provisioning when an administrator acts from Telegram and another acts from the web panel.
 
-Configure the Stars pricing rule in **Bot Admin → Payment Settings**. The default is 1 Star per 1,000 Toman; this is a merchant pricing rule, not an official exchange rate. Iranian bank gateways such as Zarinpal and Zibal are not enabled as in-bot payment options; digital services sold inside Telegram must use Stars. See [Payment setup and compliance](docs/PAYMENTS.md).
-
+Card details are configured in the web payment settings or Telegram admin menu. Legacy Stars records remain in the database for historical compatibility, but new checkout invoices and Stars rate settings are removed.
 
 ## Brand customization and system health
 
