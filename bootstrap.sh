@@ -56,4 +56,10 @@ git -C "$APP_DIR" show "origin/$BRANCH:.env.example" > "$APP_DIR/.env.example"
 }
 
 chmod +x "$APP_DIR/install.sh" "$APP_DIR/install-web.sh"
-APP_DIR="$APP_DIR" bash "$APP_DIR/install.sh"
+# Interactive prompts must read from the user's terminal, not the curl pipe.
+if [[ -r /dev/tty ]]; then
+  APP_DIR="$APP_DIR" bash "$APP_DIR/install.sh" </dev/tty
+else
+  echo "This installer needs an interactive terminal. Run it from a terminal session." >&2
+  exit 1
+fi
