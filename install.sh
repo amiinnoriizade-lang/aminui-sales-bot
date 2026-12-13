@@ -8,6 +8,11 @@ if [[ "${EUID}" -ne 0 ]]; then
   echo "با root اجرا کنید: sudo bash install.sh" >&2
   exit 1
 fi
+if [[ ! -r /dev/tty ]]; then
+  echo "خطا: ترمینال تعاملی در دسترس نیست؛ نصب را مستقیماً در ترمینال اجرا کنید." >&2
+  exit 1
+fi
+exec 3</dev/tty
 
 # Recover the tracked template from Git if an earlier bootstrap omitted it.
 # Do this before validating required files; never touch the user's .env.
@@ -44,41 +49,43 @@ v = dotenv_values('.env').get(sys.argv[1], '')
 print(v if v is not None else '')
 PY
 }
+# Read interactively from the controlling terminal. Do not use command
+# substitution for these functions: it can detach/lose the installer's stdin.
 ask_value() {
   local label="$1" current="$2" required="$3" value
   while true; do
     if [[ -n "$current" ]]; then
-      read -r -p "$label [Enter = حفظ مقدار قبلی]: " value
+      read -r -u 3 -p "$label [Enter = حفظ مقدار قبلی]: " value
       value="${value:-$current}"
     else
-      read -r -p "$label: " value
+      read -r -u 3 -p "$label: " value
     fi
-    if [[ "$required" != yes || -n "$value" ]]; then printf '%s' "$value"; return; fi
-    echo "این مقدار اجباری است." >&2
+    if [[ "$required" != yes || -n "$value" ]]; then REPLY="$value"; return 0; fi
+    echo "فیلد «$label» اجباری است؛ لطفاً مقدار آن را وارد کنید." >&2
   done
 }
 ask_secret() {
-  local label="$1" current="$2" value
+  local label="$1" current="$2" required="${3:-yes}" value
   if [[ -n "$current" ]]; then
-    read -r -s -p "$label [Enter = حفظ رمز قبلی]: " value; echo >&2
-    printf '%s' "${value:-$current}"
-  else
-    while true; do
-      read -r -s -p "$label: " value; echo >&2
-      [[ -n "$value" ]] && { printf '%s' "$value"; return; }
-      echo "این مقدار اجباری است." >&2
-    done
+    read -r -s -u 3 -p "$label [Enter = حفظ رمز قبلی]: " value; echo >&2
+    REPLY="${value:-$current}"
+    return 0
   fi
+  while true; do
+    read -r -s -u 3 -p "$label: " value; echo >&2
+    if [[ "$required" != yes || -n "$value" ]]; then REPLY="$value"; return 0; fi
+    echo "فیلد «$label» اجباری است؛ لطفاً مقدار آن را وارد کنید." >&2
+  done
 }
 
 echo "=== راه‌اندازی ربات فروش VPN ==="
-BOT_TOKEN="$(ask_secret 'توکن ربات تلگرام' "$(old_value BOT_TOKEN)" yes)"
-TELEGRAM_BOT_USERNAME="$(ask_value 'نام کاربری ربات تلگرام بدون @ (برای لینک ارجاع نماینده)' "$(old_value TELEGRAM_BOT_USERNAME)" no)"
-ADMIN_IDS="$(ask_value 'شناسه عددی مدیر (چند مدیر با کاما)' "$(old_value ADMIN_IDS)" yes)"
-VPNUI_BASE_URL="$(ask_value 'آدرس پنل VPN-UI همراه پورت و Base Path' "$(old_value VPNUI_BASE_URL)" yes)"
-VPNUI_USERNAME="$(ask_value 'نام کاربری پنل' "$(old_value VPNUI_USERNAME)" yes)"
-VPNUI_PASSWORD="$(ask_secret 'رمز عبور پنل' "$(old_value VPNUI_PASSWORD)")"
-VPN_PUBLIC_HOST="$(ask_value 'IP یا دامنه عمومی اتصال VPN (اختیاری)' "$(old_value VPN_PUBLIC_HOST)" no)"
+ask_secret 'توکن ربات تلگرام' "$(old_value BOT_TOKEN)" yes; BOT_TOKEN="$REPLY"
+ask_value 'نام کاربری ربات تلگرام بدون @ (برای لینک ارجاع نماینده)' "$(old_value TELEGRAM_BOT_USERNAME)" no; TELEGRAM_BOT_USERNAME="$REPLY"
+ask_value 'شناسه عددی مدیر (چند مدیر با کاما)' "$(old_value ADMIN_IDS)" yes; ADMIN_IDS="$REPLY"
+ask_value 'آدرس پنل VPN-UI همراه پورت و Base Path' "$(old_value VPNUI_BASE_URL)" yes; VPNUI_BASE_URL="$REPLY"
+ask_value 'نام کاربری پنل' "$(old_value VPNUI_USERNAME)" yes; VPNUI_USERNAME="$REPLY"
+ask_secret 'رمز عبور پنل' "$(old_value VPNUI_PASSWORD)" yes; VPNUI_PASSWORD="$REPLY"
+ask_value 'IP یا دامنه عمومی اتصال VPN (اختیاری)' "$(old_value VPN_PUBLIC_HOST)" no; VPN_PUBLIC_HOST="$REPLY"
 
 [[ "$VPNUI_BASE_URL" =~ ^https?:// ]] || { echo "آدرس پنل باید با http:// یا https:// شروع شود." >&2; exit 1; }
 [[ "$ADMIN_IDS" =~ ^[0-9]+([[:space:]]*,[[:space:]]*[0-9]+)*$ ]] || { echo "شناسه مدیر باید عددی و با کاما جدا شود." >&2; exit 1; }
