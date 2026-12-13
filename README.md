@@ -80,10 +80,10 @@ curl -Ls https://raw.githubusercontent.com/Sir-MmD/vpn-ui/refs/heads/main/deploy
 دستورات زیر را روی سرور اجرا کنید:
 
 ```bash
-git clone https://github.com/amiinnoriizade-lang/aminui-sales-bot.git
-cd aminui-sales-bot
-sudo bash install.sh
+curl -fsSL https://raw.githubusercontent.com/amiinnoriizade-lang/aminui-sales-bot/main/bootstrap.sh | sudo bash
 ```
+
+این دستور ابتدا Git و گواهی‌های لازم را نصب می‌کند، سپس مخزن را دریافت و نصب ربات و وب‌پنل را اجرا می‌کند. در پایان نصب وب‌پنل، دامنه (در صورت وجود) پرسیده می‌شود؛ با دامنه و DNS صحیح، Nginx و گواهی HTTPS خودکار تنظیم می‌شوند. اگر دامنه ندارید، وب‌پنل از طریق پورت `8092` در دسترس خواهد بود. پورت `8092` را در فایروال VPS باز کنید.
 
 نصاب اطلاعات زیر را می‌پرسد و پس از ذخیره تنظیمات، سرویس را خودکار اجرا می‌کند. اگر سرویس بالا نیاید، نصب با نمایش گزارش خطا متوقف می‌شود:
 1. توکن ربات تلگرام
