@@ -27,7 +27,7 @@ if [[ -d "$APP_DIR/.git" ]]; then
   # Installer is an updater too: discard local changes to tracked source files,
   # while preserving ignored runtime data (.env, database, venv, uploads).
   git -C "$APP_DIR" fetch --prune origin "$BRANCH"
-  git -C "$APP_DIR" checkout -B "$BRANCH" "origin/$BRANCH"
+  git -C "$APP_DIR" checkout -f -B "$BRANCH" "origin/$BRANCH"
   git -C "$APP_DIR" reset --hard "origin/$BRANCH"
 else
   tmp="$(mktemp -d)"
