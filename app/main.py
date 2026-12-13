@@ -161,7 +161,7 @@ async def main():
   card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
   await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {plan["protocol"].upper()}\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
  @dp.message(Flow.receipt,F.photo)
-  async def receipt(m:Message,state):
+ async def receipt(m:Message,state):
   d=await state.get_data(); oid=d.get('order_id')
   if not oid: await state.clear(); return
   ok=await attach_receipt(cfg.database_path,oid,m.from_user.id,m.photo[-1].file_id)
@@ -253,7 +253,7 @@ async def main():
     await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
 
  @dp.callback_query(F.data=='trial')
-  async def trial(c:CallbackQuery):
+ async def trial(c:CallbackQuery):
   await c.answer()
   iid=int(await get_setting(cfg.database_path,'trial_vless_inbound',str(cfg.vless_inbound)) or 0)
   try:
@@ -399,38 +399,38 @@ async def main():
 
  @dp.callback_query(F.data.startswith('renewplan:'))
  async def renew_plan(c:CallbackQuery,state):
-   await c.answer()
-   try:
-    _,aid,code=c.data.split(':',2); oid,plan=await add_renewal_order(cfg.database_path,c.from_user.id,int(aid),code)
-   except Exception as e: return await c.message.answer('ثبت سفارش تمدید ناموفق بود: '+escape(str(e)[:250]))
+  await c.answer()
+  try:
+   _,aid,code=c.data.split(':',2); oid,plan=await add_renewal_order(cfg.database_path,c.from_user.id,int(aid),code)
+  except Exception as e: return await c.message.answer('ثبت سفارش تمدید ناموفق بود: '+escape(str(e)[:250]))
+  card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+  cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+  paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
+  digits=''.join(ch for ch in str(card_number) if ch.isdigit())
+  if len(digits)!=16 or not str(cardholder).strip():
+   return await c.message.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
+  await state.update_data(order_id=oid)
+  await state.set_state(Flow.receipt)
+  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+ @dp.callback_query(F.data.startswith('remindorder:'))
+ async def resume_payment_receipt(c:CallbackQuery,state):
+  await c.answer()
+  try:
+   oid=int(c.data.split(':',1)[1])
+   order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt':
+    return await c.message.answer('این سفارش دیگر در انتظار ارسال رسید نیست.')
    card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
    cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
    paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
-   digits=''.join(ch for ch in str(card_number) if ch.isdigit())
-   if len(digits)!=16 or not str(cardholder).strip():
-    return await c.message.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
    await state.update_data(order_id=oid)
    await state.set_state(Flow.receipt)
-   await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
- @dp.callback_query(F.data.startswith('remindorder:'))
- async def resume_payment_receipt(c:CallbackQuery,state):
-   await c.answer()
-   try:
-    oid=int(c.data.split(':',1)[1])
-    order=await get_order(cfg.database_path,oid)
-    if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt':
-     return await c.message.answer('این سفارش دیگر در انتظار ارسال رسید نیست.')
-    card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
-    cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
-    paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
-    await state.update_data(order_id=oid)
-    await state.set_state(Flow.receipt)
-    await c.message.answer(f'پرداخت سفارش #{oid}\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nتصویر رسید را همین‌جا ارسال کنید.')
-   except Exception as e:
-    logging.exception('manual payment reminder failed for order %s',c.data)
-    await c.message.answer('نمایش اطلاعات پرداخت ناموفق بود: '+escape(str(e)[:200]))
+   await c.message.answer(f'پرداخت سفارش #{oid}\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nتصویر رسید را همین‌جا ارسال کنید.')
+  except Exception as e:
+   logging.exception('manual payment reminder failed for order %s',c.data)
+   await c.message.answer('نمایش اطلاعات پرداخت ناموفق بود: '+escape(str(e)[:200]))
  @dp.callback_query(F.data.startswith('supportrate:'))
-  async def support_satisfaction_rate(c:CallbackQuery):
+ async def support_satisfaction_rate(c:CallbackQuery):
   try:
    _,ticket_text,score_text=c.data.split(':',2)
    ticket_id=int(ticket_text); score=int(score_text)
@@ -1145,7 +1145,7 @@ async def main():
   await m.answer('لطفاً فایل لوگو را به‌صورت عکس PNG، JPEG یا WebP ارسال کنید.')
 
  @dp.message(Flow.card_number)
-  async def save_card_number(m:Message,state):
+ async def save_card_number(m:Message,state):
   if not admin(m.from_user.id):
    await state.clear(); return
   raw=(m.text or '').strip()
