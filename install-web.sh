@@ -2,6 +2,8 @@
 set -Eeuo pipefail
 APP_DIR="${APP_DIR:-/opt/aminui-sales-bot}"
 if [[ $EUID -ne 0 ]]; then echo "Run as root" >&2; exit 1; fi
+if [[ ! -r /dev/tty ]]; then echo "خطا: ترمینال تعاملی برای تنظیم وب‌پنل در دسترس نیست." >&2; exit 1; fi
+exec 3</dev/tty
 cd "$APP_DIR"; [[ -f .env ]] || { echo ".env missing; install bot first" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -16,14 +18,21 @@ PY
 u="$(getv WEB_ADMIN_USER)"; p="$(getv WEB_ADMIN_PASSWORD)"; s="$(getv WEB_SESSION_SECRET)"
 public_url="$(getv WEB_PUBLIC_URL)"
 cookie_secure="$(getv WEB_COOKIE_SECURE)"
-if [[ -z "$p" ]]; then read -r -p "Web admin username [admin]: " v; u="${v:-admin}"; while true; do read -r -s -p "Web admin password (min 14 chars): " p; echo; [[ ${#p} -ge 14 ]] && break; echo "Password too short."; done; fi
+if [[ -z "$p" ]]; then
+ read -r -u 3 -p "Web admin username [admin]: " v; u="${v:-admin}"
+ while true; do
+  read -r -s -u 3 -p "Web admin password (min 14 chars): " p; echo >&2
+  [[ ${#p} -ge 14 ]] && break
+  echo "Password too short; enter at least 14 characters." >&2
+ done
+fi
 domain=""
-read -r -p "Web-panel domain (optional; DNS A must point to this server): " domain
+read -r -u 3 -p "Web-panel domain (optional; DNS A must point to this server): " domain
 domain="${domain,,}"
 if [[ -n "$domain" && ! "$domain" =~ ^[a-z0-9.-]+$ ]]; then echo "Invalid domain name." >&2; exit 1; fi
 if [[ -z "$public_url" && -n "$domain" ]]; then public_url="https://$domain"; fi
 if [[ -z "$public_url" ]]; then
- read -r -p "Public HTTPS URL for customer portal (optional; leave blank if no domain): " public_url
+ read -r -u 3 -p "Public HTTPS URL for customer portal (optional; leave blank if no domain): " public_url
 fi
 if [[ -n "$public_url" && "$public_url" != https://* ]]; then
  echo "WEB_PUBLIC_URL must start with https://; leave it empty to disable customer portal links." >&2
