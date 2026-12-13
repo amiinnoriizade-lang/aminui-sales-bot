@@ -8,8 +8,14 @@ if [[ "${EUID}" -ne 0 ]]; then
   echo "با root اجرا کنید: sudo bash install.sh" >&2
   exit 1
 fi
+
+# Recover the tracked template from Git if an earlier bootstrap omitted it.
+# Do this before validating required files; never touch the user's .env.
+if [[ ! -f "$SOURCE_DIR/.env.example" && -d "$SOURCE_DIR/.git" ]]; then
+  git -C "$SOURCE_DIR" show HEAD:.env.example > "$SOURCE_DIR/.env.example" || true
+fi
 for f in run.py requirements.txt .env.example app/main.py; do
-  [[ -f "$SOURCE_DIR/$f" ]] || { echo "فایل ضروری پیدا نشد: $f" >&2; exit 1; }
+  [[ -f "$SOURCE_DIR/$f" ]] || { echo "فایل ضروری پیدا نشد: $f (مسیر بررسی: $SOURCE_DIR/$f)" >&2; exit 1; }
 done
 
 export DEBIAN_FRONTEND=noninteractive
@@ -19,7 +25,7 @@ mkdir -p "$APP_DIR"
 if [[ "$SOURCE_DIR" != "$APP_DIR" ]]; then
   tar -C "$SOURCE_DIR" \
     --exclude='./.git' --exclude='./.venv' --exclude='./data' \
-    --exclude='./.env' --exclude='./.env.*' --exclude='!./.env.example' \
+    --exclude='./.env' --exclude='./.env.*' \
     --exclude='./__pycache__' -cf - . | tar -C "$APP_DIR" -xf -
   cp "$SOURCE_DIR/.env.example" "$APP_DIR/.env.example"
 fi
@@ -95,7 +101,6 @@ for key in keys:
 PY
 chmod 600 .env
 
-# Stop any previous instance before replacing files; avoid duplicate Telegram polling.
 if systemctl is-active --quiet "$SERVICE"; then
   systemctl stop "$SERVICE"
 fi
