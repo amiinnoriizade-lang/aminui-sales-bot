@@ -906,7 +906,7 @@ async def main():
      try: await bot.send_photo(c.from_user.id,o['receipt_file_id'])
      except Exception: pass
    return
-  if action=='users':if action=='users':
+  if action=='users':
    rows=await recent_users(cfg.database_path); return await c.message.answer('\n'.join(f"{r['telegram_id']} @{r['username'] or '-'} | حساب‌ها: {r['account_count']}" for r in rows) or 'کاربری نیست')
   if action=='stats':
    u,a,s,o=await stats(cfg.database_path); return await c.message.answer(f'کاربران: {u}\nحساب فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}')
