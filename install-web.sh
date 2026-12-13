@@ -30,7 +30,9 @@ if [[ -n "$public_url" && "$public_url" != https://* ]]; then
  exit 1
 fi
 [[ -n "$s" ]] || s="$(.venv/bin/python -c 'import secrets;print(secrets.token_urlsafe(48))')"
-[[ -n "$cookie_secure" ]] || cookie_secure=true
+if [[ -z "$cookie_secure" ]]; then
+  if [[ -n "$domain" || "$public_url" == https://* ]]; then cookie_secure=true; else cookie_secure=false; fi
+fi
 export WEB_ADMIN_USER="$u" WEB_ADMIN_PASSWORD="$p" WEB_SESSION_SECRET="$s" WEB_PUBLIC_URL="$public_url" WEB_COOKIE_SECURE="$cookie_secure"
 .venv/bin/python - <<'PY'
 import os
