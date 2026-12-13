@@ -22,14 +22,13 @@ The bot manages compatible inbounds on one connected VPN-UI instance; it is not 
 
 | Method | Current behavior | Requirements |
 |---|---|---|
-| Telegram Stars (`XTR`) | In-bot digital-service checkout with transaction validation | Bot owner must have Stars payments available |
 | ZarinPal / Zibal | Hosted web checkout and server-side verification | Merchant credentials, public HTTPS URL, provider-side testing |
 | Coino Live | Hosted crypto checkout, signed webhook and server-side status verification | API key, webhook secret and configured webhook URL |
 | Direct crypto wallet | Invoice amount and TXID submission; administrator manually verifies on-chain details | Wallet address and administrator-maintained exchange rate; no automatic blockchain monitoring |
-| Card-to-card | Web invoice and manual review of bank reference/receipt | Destination card details and administrator review; no automatic bank inquiry |
+| Card-to-card | Bot and web checkout show the same destination card and exact order amount; customer uploads the receipt in the bot; admins review it in Telegram or the web orders page | Shared card settings and administrator review |
 | Custom REST gateway | Server-side create-payment and status-query contract | Compatible HTTPS API and provider credentials; otherwise a dedicated adapter is required |
 
-Bank gateways and hosted crypto checkout are for web payments, not substitutes for Telegram Stars in the in-bot digital-service purchase flow. A configured gateway is not production-ready until valid merchant credentials, callbacks/webhooks and a real test transaction have been verified. See [docs/PAYMENTS.md](docs/PAYMENTS.md) for the full setup and security details.
+The default customer purchase and renewal flow uses card-to-card in the bot and web panel. The bot stores the receipt on the shared order; administrators receive the photo in Telegram and can also preview it in the web orders page. Approval from either surface uses the same idempotent provisioning path. A configured gateway is not production-ready until valid merchant credentials, callbacks/webhooks and a real test transaction have been verified. See [docs/PAYMENTS.md](docs/PAYMENTS.md) for the full setup and security details.
 
 ## Requirements
 
