@@ -238,7 +238,7 @@ async def main():
    logging.exception('account created but Telegram delivery failed for order %s',oid)
    await c.message.answer('حساب در پنل ساخته و سفارش ثبت شد، اما ارسال پیام به مشتری ناموفق بود. از منوی «سرویس‌های من» اطلاعات حساب را مشاهده کنید.')
  @dp.callback_query(F.data.startswith('reject:'))
-  async def reject(c:CallbackQuery):
+ async def reject(c:CallbackQuery):
    if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
    try: oid=int(c.data.split(':',1)[1])
    except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
