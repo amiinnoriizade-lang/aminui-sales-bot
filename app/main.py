@@ -25,6 +25,7 @@ from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, valida
 from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
 from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
+from .web_ops import _approve_order_async
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
@@ -494,10 +495,10 @@ async def main():
  @dp.callback_query(F.data.startswith('approve:'))
  async def approve(c:CallbackQuery):
   try: oid=int(c.data.split(':',1)[1])
-  except (ValueError,IndexError): return await c.message.answer('شناسه سفارش نامعتبر است.')
-  if oid <= 0: return await c.message.answer('شناسه سفارش نامعتبر است.')
+  except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
+  if oid <= 0: return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
   o=await get_order(cfg.database_path,oid)
-  if not o: return await c.message.answer('سفارش پیدا نشد.')
+  if not o: return await c.answer('سفارش پیدا نشد.',show_alert=True)
   is_admin=admin(c.from_user.id)
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id) if o['representative_id'] else None
   is_owner=bool(rep and int(rep['id'])==int(o['representative_id']))
@@ -506,14 +507,24 @@ async def main():
    crypto_payment=await (await db.execute("SELECT status FROM representative_crypto_payments WHERE order_id=?",(oid,))).fetchone()
   if crypto_payment and crypto_payment['status']!='verified':
    return await c.answer('پرداخت رمزارزی هنوز تأیید زنجیره‌ای معتبر ندارد.',show_alert=True)
-  await c.answer()
-  if cfg.dry_run: return await c.message.answer('ساخت واقعی مسدود است: DRY_RUN=true. ابتدا API نوشتن پنل را با نسخه دقیق بررسی و سپس DRY_RUN را خاموش کنید.')
-  if not await claim_order(cfg.database_path,oid): return await c.message.answer('این سفارش قبلاً بررسی شده یا در وضعیت تأیید نیست.')
-  async with connect(cfg.database_path) as db:
-   await db.execute("UPDATE representative_crypto_payments SET reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='verified'",(str(c.from_user.id),oid))
-   await db.execute("INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) SELECT representative_id,?,?,?,'order',?,'تأیید رسید و شروع ساخت حساب' FROM orders WHERE id=? AND representative_id IS NOT NULL",
-    ('admin' if is_admin else 'representative',str(c.from_user.id),'payment_approved',str(oid),oid))
-   await db.commit()
+  await c.answer('در حال ساخت اکانت...')
+  try:
+   # Share the exact provisioning path with web approvals. It selects the linked
+   # VPN-UI Reseller session, claims the order once, and saves only after success.
+   result=await _approve_order_async(oid)
+   if o['representative_id'] is not None:
+    async with connect(cfg.database_path) as db:
+     await db.execute(
+      "INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?,?)",
+      (int(o['representative_id']),'admin' if is_admin else 'representative',str(c.from_user.id),'payment_approved','order',str(oid),'تأیید و ساخت حساب از تلگرام')
+     )
+     await db.commit()
+   await c.message.answer(result)
+   try: await c.message.edit_reply_markup(reply_markup=None)
+   except Exception: pass
+  except Exception as exc:
+   logging.exception('Telegram order approval/provisioning failed: order %s',oid)
+   await c.message.answer('ساخت اکانت ناموفق بود: '+escape(str(exc)[:350]))
  @dp.callback_query(F.data.startswith('reject:'))
  async def reject(c:CallbackQuery):
   try: oid=int(c.data.split(':',1)[1])
