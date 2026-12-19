@@ -281,5 +281,292 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(row, (50000, 100000, 500000, 4, 75000, 5.0))
 
 
+    def test_rep_can_create_edit_and_toggle_own_custom_plan(self):
+        from unittest.mock import patch
+        inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed"}]
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+            page = self.client.get("/rep/plans")
+            self.assertEqual(page.status_code, 200)
+            created = self.client.post("/rep/plans", data={
+                "_csrf": "test-csrf", "name": "Custom 10G", "description": "My plan",
+                "protocol": "vless", "inbound_id": "4", "volume_gb": "10",
+                "months": "2", "pricing_mode": "per_gb", "price": "15000",
+            })
+        self.assertEqual(created.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT id,price,volume_gb,months,pricing_mode FROM representative_plans WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row[1:], (15000, 10, 2, "per_gb"))
+        plan_id = row[0]
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+            edit_page = self.client.get(f"/rep/plans/{plan_id}/edit")
+            self.assertEqual(edit_page.status_code, 200)
+            updated = self.client.post(f"/rep/plans/{plan_id}/edit", data={
+                "_csrf": "test-csrf", "name": "Custom 20G", "description": "Updated",
+                "inbound_id": "4", "volume_gb": "20", "months": "3",
+                "pricing_mode": "fixed", "price": "120000",
+            })
+        self.assertEqual(updated.status_code, 302)
+        toggled = self.client.post(
+            f"/rep/plans/{plan_id}/toggle", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(toggled.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT name,price,volume_gb,months,enabled FROM representative_plans WHERE id=?",
+                (plan_id,),
+            ).fetchone()
+        self.assertEqual(row, ("Custom 20G", 120000, 20, 3, 0))
+
+    def test_rep_cannot_create_plan_on_inbound_not_allowed_by_admin(self):
+        from unittest.mock import patch
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                "UPDATE representatives SET allowed_inbounds_json='[9]' WHERE id=?",
+                (self.rep_a,),
+            )
+            conn.commit()
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[
+            {"id": 4, "protocol": "vless"},
+        ]):
+            response = self.client.post("/rep/plans", data={
+                "_csrf": "test-csrf", "name": "Forbidden", "description": "",
+                "protocol": "vless", "inbound_id": "4", "volume_gb": "10",
+                "months": "1", "pricing_mode": "fixed", "price": "10000",
+            })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM representative_plans WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
+    def test_rep_can_manage_own_card_payment_method(self):
+        first = self.client.post("/rep/payments", data={
+            "_csrf": "test-csrf", "label": "کارت اصلی",
+            "card_number": "6037-9900-1234-5678",
+            "cardholder": "صاحب کارت", "instructions": "مبلغ دقیق واریز شود",
+        })
+        self.assertEqual(first.status_code, 302)
+        second = self.client.post("/rep/payments", data={
+            "_csrf": "test-csrf", "label": "کارت دوم",
+            "card_number": "5892 1000 0000 0000",
+            "cardholder": "صاحب کارت دوم", "instructions": "",
+        })
+        self.assertEqual(second.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            rows = conn.execute(
+                "SELECT id,card_number,active FROM representative_payment_methods WHERE representative_id=? ORDER BY id",
+                (self.rep_a,),
+            ).fetchall()
+        self.assertEqual(rows[0][1:], ("6037990012345678", 1))
+        self.assertEqual(rows[1][1:], ("5892100000000000", 0))
+        activate = self.client.post(
+            f"/rep/payments/{rows[1][0]}/activate", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(activate.status_code, 302)
+        page = self.client.get("/rep/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("روش فعال".encode(), page.data)
+        self.assertNotIn(b"6037990012345678", page.data)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT card_number FROM representative_payment_methods WHERE representative_id=? AND active=1",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(active, "5892100000000000")
+
+    def test_rep_cannot_activate_another_representatives_card(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""
+                INSERT INTO representative_payment_methods
+                (representative_id,card_number,cardholder,active)
+                VALUES(?,?,?,1)
+            """, (self.rep_b, "6037990012345678", "Other Rep"))
+            conn.commit()
+            method_id = conn.execute(
+                "SELECT id FROM representative_payment_methods WHERE representative_id=?",
+                (self.rep_b,),
+            ).fetchone()[0]
+        response = self.client.post(
+            f"/rep/payments/{method_id}/activate", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(response.status_code, 404)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_payment_methods WHERE id=?",
+                (method_id,),
+            ).fetchone()[0]
+        self.assertEqual(active, 1)
+
+
+    def test_admin_can_view_and_disable_representative_payment_method(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""
+                INSERT INTO representative_payment_methods
+                (representative_id,label,card_number,cardholder,active)
+                VALUES(?,?,?,?,1)
+            """, (self.rep_a, "Card", "6037990012345678", "Rep A"))
+            conn.commit()
+            method_id = conn.execute(
+                "SELECT id FROM representative_payment_methods WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        page = self.client.get(f"/representatives/{self.rep_a}/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"6037990012345678", page.data)
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/payments/{method_id}/disable",
+            data={"_csrf": "test-csrf"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_payment_methods WHERE id=?",
+                (method_id,),
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
+
+
+    def test_admin_can_create_contract_plans_and_assign_account_quantity(self):
+        self._login_as_admin()
+        created = self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "پایه ماهانه", "description": "تست",
+            "plan_type": "monthly", "duration_months": "3", "price": "3000000",
+            "price_per_account": "0", "min_accounts": "1", "max_accounts": "1",
+        })
+        self.assertEqual(created.status_code, 302)
+        created2 = self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "بسته ۵ تا ۱۰۰۰", "description": "",
+            "plan_type": "per_account", "duration_months": "2", "price": "0",
+            "price_per_account": "150000", "min_accounts": "5", "max_accounts": "1000",
+        })
+        self.assertEqual(created2.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            plan_id = conn.execute(
+                "SELECT id FROM representative_contract_plans WHERE name=?",
+                ("بسته ۵ تا ۱۰۰۰",),
+            ).fetchone()[0]
+        assigned = self.client.post("/representative-contracts/assign", data={
+            "_csrf": "test-csrf", "representative_id": str(self.rep_a),
+            "plan_id": str(plan_id), "quantity": "10", "note": "آزمایشی",
+        })
+        self.assertEqual(assigned.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT quantity,amount,status FROM representative_contracts WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row, (10, 1500000, "active"))
+
+    def test_account_contract_rejects_quantity_outside_plan_bounds(self):
+        self._login_as_admin()
+        self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "محدود", "description": "",
+            "plan_type": "per_account", "duration_months": "1", "price": "0",
+            "price_per_account": "100000", "min_accounts": "5", "max_accounts": "20",
+        })
+        with sqlite3.connect(self.path) as conn:
+            plan_id = conn.execute(
+                "SELECT id FROM representative_contract_plans WHERE name='محدود'"
+            ).fetchone()[0]
+        self.client.post("/representative-contracts/assign", data={
+            "_csrf": "test-csrf", "representative_id": str(self.rep_a),
+            "plan_id": str(plan_id), "quantity": "4",
+        })
+        with sqlite3.connect(self.path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM representative_contracts WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
+    def test_admin_can_edit_representative_contract_plan(self):
+        self._login_as_admin()
+        self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "Original", "description": "Old",
+            "plan_type": "monthly", "duration_months": "1", "price": "100000",
+        })
+        with sqlite3.connect(self.path) as conn:
+            plan_id = conn.execute(
+                "SELECT id FROM representative_contract_plans WHERE name='Original'"
+            ).fetchone()[0]
+        page = self.client.get(f"/representative-contract-plans/{plan_id}/edit")
+        self.assertEqual(page.status_code, 200)
+        response = self.client.post(f"/representative-contract-plans/{plan_id}/edit", data={
+            "_csrf": "test-csrf", "name": "Updated", "description": "New",
+            "plan_type": "per_account", "duration_months": "6", "price": "0",
+            "price_per_account": "150000", "min_accounts": "5", "max_accounts": "1000",
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT name,plan_type,duration_months,price_per_account,min_accounts,max_accounts FROM representative_contract_plans WHERE id=?",
+                (plan_id,),
+            ).fetchone()
+        self.assertEqual(row, ("Updated", "per_account", 6, 150000, 5, 1000))
+
+
+    def test_rep_can_add_and_manage_supported_crypto_wallet(self):
+        response = self.client.post("/rep/crypto-payments", data={
+            "_csrf": "test-csrf", "asset": "USDT", "network": "TRC20",
+            "label": "USDT Wallet", "wallet_address": "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj",
+            "toman_per_coin": "90000", "confirmations": "20",
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT asset,network,decimals,confirmations,active FROM representative_crypto_methods WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row, ("USDT", "TRC20", 6, 20, 1))
+        with sqlite3.connect(self.path) as conn:
+            method_id = conn.execute(
+                "SELECT id FROM representative_crypto_methods WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        page = self.client.get("/rep/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"USDT Wallet", page.data)
+        toggled = self.client.post(
+            f"/rep/crypto-payments/{method_id}/toggle", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(toggled.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_crypto_methods WHERE id=?", (method_id,)
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
+
+    def test_admin_can_inspect_and_disable_representative_crypto_wallet(self):
+        self._login_as_admin()
+        from app.representative_crypto import ensure_schema, save_method
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            ensure_schema(conn)
+            method_id = save_method(conn, self.rep_a, "BTC Main", "BTC", "BITCOIN",
+                "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", "3000000000", 8, 2)
+            conn.commit()
+        page = self.client.get(f"/representatives/{self.rep_a}/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"BTC Main", page.data)
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/crypto-payments/{method_id}/disable",
+            data={"_csrf": "test-csrf"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_crypto_methods WHERE id=?", (method_id,)
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

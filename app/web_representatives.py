@@ -1,5 +1,8 @@
 """Representative administration and tenant-scoped web views."""
+import calendar
+import json
 import secrets
+from datetime import datetime, timezone
 from contextlib import closing
 from functools import wraps
 from html import escape
@@ -11,6 +14,8 @@ from .representative_finance import (
     ensure_finance_schema, wallet_balance, available_balance, adjust_wallet,
     request_settlement, process_settlement,
 )
+
+from .representative_crypto import ensure_schema as ensure_rep_crypto_schema, save_method as save_rep_crypto_method, list_methods as list_rep_crypto_methods
 
 from .resellers import (
     authenticate_representative, create_representative, ensure_schema,
@@ -29,7 +34,20 @@ def rep_auth(fn):
                 "SELECT active FROM representatives WHERE id=?",
                 (session.get("representative_id"),),
             ).fetchone()
-        if not row or not row["active"]:
+            contract_count = conn.execute(
+                "SELECT COUNT(*) FROM representative_contracts WHERE representative_id=?",
+                (session.get("representative_id"),),
+            ).fetchone()[0]
+            valid_contract = True
+            if contract_count:
+                conn.execute("""UPDATE representative_contracts SET status='expired',updated_at=CURRENT_TIMESTAMP
+                    WHERE representative_id=? AND status='active' AND julianday(expires_at)<=julianday('now')""",
+                    (session.get("representative_id"),))
+                valid_contract = bool(conn.execute("""SELECT 1 FROM representative_contracts
+                    WHERE representative_id=? AND status='active' AND julianday(expires_at)>julianday('now') LIMIT 1""",
+                    (session.get("representative_id"),)).fetchone())
+                conn.commit()
+        if not row or not row["active"] or not valid_contract:
             _revoke_current_security_session("representative disabled")
             session.clear()
             return redirect("/login")
@@ -59,11 +77,233 @@ def _can(permission):
 def _rep_page(title, body):
     nav = (
         '<nav style="display:flex;gap:12px;flex-wrap:wrap;margin:15px 0">'
-        '<a href="/rep">داشبورد</a><a href="/rep/orders">سفارش‌های من</a>'
+        '<a href="/rep">داشبورد</a><a href="/rep/plans">پلن‌های من</a><a href="/rep/payments">روش پرداخت</a><a href="/rep/orders">سفارش‌های من</a>'
         '<a href="/rep/customers">مشتریان من</a><a href="/rep/accounts">اشتراک‌های من</a>'
         '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/performance">عملکرد فروش</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
     return page(title, nav + body, nav=False)
+
+
+
+@app.get("/representative-contract-plans")
+@auth
+def representative_contract_plans_admin():
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        plans = conn.execute("SELECT * FROM representative_contract_plans ORDER BY id DESC").fetchall()
+        reps = conn.execute("SELECT id,display_name FROM representatives ORDER BY display_name").fetchall()
+        contracts = conn.execute("""SELECT c.*,r.display_name,p.name AS plan_name,p.plan_type
+          FROM representative_contracts c JOIN representatives r ON r.id=c.representative_id
+          JOIN representative_contract_plans p ON p.id=c.plan_id ORDER BY c.id DESC LIMIT 200""").fetchall()
+    rep_options = "".join(f'<option value="{r["id"]}">{escape(r["display_name"])}</option>' for r in reps)
+    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
+    body = (
+        '<section class="glass panel"><h3>ساخت پلن نمایندگی</h3>'
+        '<form method="post" action="/representative-contract-plans/create" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
+        '<div><label>توضیحات</label><input class="field" name="description" maxlength="500"></div>'
+        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">اشتراکی / ماهانه</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
+        '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="duration_months" min="1" max="120" value="1" required></div>'
+        '<div><label>قیمت کل پلن اشتراکی (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
+        '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
+        '<div><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
+        '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
+        '<div><button class="btn">ثبت پلن</button></div></form></section>'
+        '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده اکانت</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for p in plans:
+        amount = f'{int(p["price"]):,} تومان' if p["plan_type"] == "monthly" else f'{int(p["price_per_account"]):,} تومان / اکانت'
+        bounds = "—" if p["plan_type"] == "monthly" else f'{p["min_accounts"]} تا {p["max_accounts"]}'
+        body += (f'<tr><td>{escape(p["name"])}</td><td>{"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</td>'
+          f'<td>{p["duration_months"]} ماه</td><td>{amount}</td><td>{bounds}</td><td>{"فعال" if p["enabled"] else "غیرفعال"}</td><td>'
+          f'<a class="pill" href="/representative-contract-plans/{p["id"]}/edit">ویرایش</a> '
+          f'<form method="post" action="/representative-contract-plans/{p["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
+          f'<button class="btn">{"غیرفعال" if p["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
+    body += '</table></section>'
+    body += ('<section class="glass panel"><h3>اختصاص پلن به نماینده</h3>'
+      '<p>اختصاص و تمدید فعلاً دستی توسط مدیر انجام می‌شود؛ پرداخت خودکار پلن نمایندگی هنوز وصل نشده است.</p>'
+      '<form method="post" action="/representative-contracts/assign" class="form-grid">'
+      f'<input type="hidden" name="_csrf" value="{token()}">'
+      f'<div><label>نماینده</label><select class="field" name="representative_id" required>{rep_options}</select></div>'
+      f'<div><label>پلن</label><select class="field" name="plan_id" required>{plan_options}</select></div>'
+      '<div><label>تعداد اکانت (برای پلن تعداد اکانت)</label><input class="field" type="number" name="quantity" min="1" value="1"></div>'
+      '<div><label>یادداشت</label><input class="field" name="note" maxlength="500"></div>'
+      '<div><button class="btn">اختصاص / تمدید پلن</button></div></form></section>'
+      '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
+    for x in contracts:
+        body += (f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{x["quantity"]}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}'
+          f'<form method="post" action="/representative-contracts/{x["id"]}/status" style="display:inline">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          f'<select class="field" name="status"><option value="active">فعال</option><option value="suspended">تعلیق</option><option value="cancelled">لغو</option></select>'
+          '<button class="btn">ثبت وضعیت</button></form></td></tr>')
+    return page("پلن‌ها و قراردادهای نمایندگی", body + "</table></section>")
+
+
+@app.post("/representative-contract-plans/create")
+@auth
+def representative_contract_plan_create():
+    check()
+    name = " ".join(request.form.get("name", "").split())
+    description = request.form.get("description", "").strip()
+    plan_type = request.form.get("plan_type", "monthly")
+    try:
+        duration = int(request.form.get("duration_months", "1"))
+        price = int(request.form.get("price", "0"))
+        rate = int(request.form.get("price_per_account", "0"))
+        minimum = int(request.form.get("min_accounts", "1"))
+        maximum = int(request.form.get("max_accounts", "1"))
+        if not 2 <= len(name) <= 80 or len(description) > 500:
+            raise ValueError("نام یا توضیحات پلن معتبر نیست.")
+        if not 1 <= duration <= 120:
+            raise ValueError("مدت پلن باید بین ۱ تا ۱۲۰ ماه باشد.")
+        if plan_type == "monthly":
+            if not 1 <= price <= 10**12:
+                raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
+            rate, minimum, maximum = 0, 1, 1
+        elif plan_type == "per_account":
+            if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
+                raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
+            price = 0
+        else:
+            raise ValueError("نوع پلن نامعتبر است.")
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            conn.execute("""INSERT INTO representative_contract_plans
+              (name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
+              VALUES(?,?,?,?,?,?,?,?)""", (name,description,plan_type,duration,price,rate,minimum,maximum))
+            conn.commit()
+        flash("پلن نمایندگی ساخته شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representative-contract-plans")
+
+
+@app.get("/representative-contract-plans/<int:plan_id>/edit")
+@auth
+def representative_contract_plan_edit_page(plan_id):
+    with closing(db()) as conn:
+        row = conn.execute("SELECT * FROM representative_contract_plans WHERE id=?", (plan_id,)).fetchone()
+    if not row:
+        abort(404)
+    body = (
+        '<section class="glass panel"><form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
+        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
+        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>اشتراکی</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
+        f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
+        f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
+        f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
+        f'<div><label>حداقل تعداد</label><input class="field" type="number" name="min_accounts" min="1" value="{row["min_accounts"]}"></div>'
+        f'<div><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="1" value="{row["max_accounts"]}"></div>'
+        '<div><button class="btn">ذخیره</button></div></form></section>'
+    )
+    return page("ویرایش پلن نمایندگی", body)
+
+
+@app.post("/representative-contract-plans/<int:plan_id>/edit")
+@auth
+def representative_contract_plan_edit(plan_id):
+    check()
+    name = " ".join(request.form.get("name", "").split())
+    description = request.form.get("description", "").strip()
+    plan_type = request.form.get("plan_type", "")
+    try:
+        duration = int(request.form.get("duration_months", "1"))
+        price = int(request.form.get("price", "0"))
+        rate = int(request.form.get("price_per_account", "0"))
+        minimum = int(request.form.get("min_accounts", "1"))
+        maximum = int(request.form.get("max_accounts", "1"))
+        if not 2 <= len(name) <= 80 or len(description) > 500 or not 1 <= duration <= 120:
+            raise ValueError("نام، توضیحات یا مدت پلن معتبر نیست.")
+        if plan_type == "monthly":
+            if not 1 <= price <= 10**12:
+                raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
+            rate, minimum, maximum = 0, 1, 1
+        elif plan_type == "per_account":
+            if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
+                raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
+            price = 0
+        else:
+            raise ValueError("نوع پلن نامعتبر است.")
+        with closing(db()) as conn:
+            cur = conn.execute("""UPDATE representative_contract_plans SET
+              name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,
+              min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+              (name,description,plan_type,duration,price,rate,minimum,maximum,plan_id))
+            if cur.rowcount != 1:
+                abort(404)
+            conn.commit()
+        flash("پلن نمایندگی ویرایش شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect(f"/representative-contract-plans/{plan_id}/edit")
+
+
+@app.post("/representative-contract-plans/<int:plan_id>/toggle")
+@auth
+def representative_contract_plan_toggle(plan_id):
+    check()
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        row = conn.execute("SELECT enabled FROM representative_contract_plans WHERE id=?", (plan_id,)).fetchone()
+        if not row:
+            abort(404)
+        conn.execute("UPDATE representative_contract_plans SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (0 if row["enabled"] else 1, plan_id))
+        conn.commit()
+    flash("وضعیت پلن تغییر کرد.")
+    return redirect("/representative-contract-plans")
+
+
+@app.post("/representative-contracts/assign")
+@auth
+def representative_contract_assign():
+    check()
+    try:
+        rep_id = int(request.form.get("representative_id", "0"))
+        plan_id = int(request.form.get("plan_id", "0"))
+        quantity = int(request.form.get("quantity", "1"))
+        note = request.form.get("note", "").strip()
+        if len(note) > 500:
+            raise ValueError("یادداشت بیش از حد مجاز طولانی است.")
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            plan = conn.execute("SELECT * FROM representative_contract_plans WHERE id=? AND enabled=1", (plan_id,)).fetchone()
+            rep = conn.execute("SELECT id FROM representatives WHERE id=?", (rep_id,)).fetchone()
+            if not plan or not rep:
+                raise ValueError("نماینده یا پلن فعال پیدا نشد.")
+            if plan["plan_type"] == "monthly":
+                quantity, amount = 1, int(plan["price"])
+            else:
+                if not int(plan["min_accounts"]) <= quantity <= int(plan["max_accounts"]):
+                    raise ValueError("تعداد اکانت باید در بازه حداقل و حداکثر پلن باشد.")
+                amount = int(plan["price_per_account"]) * quantity
+            if amount <= 0 or amount > 10**12:
+                raise ValueError("مبلغ قرارداد نامعتبر است.")
+            starts = datetime.now(timezone.utc)
+            month_index = starts.month - 1 + int(plan["duration_months"])
+            expiry_year = starts.year + month_index // 12
+            expiry_month = month_index % 12 + 1
+            expiry_day = min(starts.day, calendar.monthrange(expiry_year, expiry_month)[1])
+            expires = starts.replace(year=expiry_year, month=expiry_month, day=expiry_day)
+            cur = conn.execute("""INSERT INTO representative_contracts
+              (representative_id,plan_id,quantity,amount,status,starts_at,expires_at,assigned_by,note)
+              VALUES(?,?,?,?,'active',?,?,?,?)""",
+              (rep_id,plan_id,quantity,amount,starts.isoformat(),expires.isoformat(),
+               str(session.get("user","admin"))[:120],note))
+            contract_id = int(cur.lastrowid)
+            conn.execute("""INSERT INTO representative_audit
+              (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+              VALUES(?,'admin',?,'contract_assigned','representative_contract',?,?)""",
+              (rep_id,str(session.get("user","admin")),str(contract_id),
+               f'plan={plan_id};quantity={quantity};amount={amount}'))
+            conn.commit()
+        flash("پلن به نماینده اختصاص داده شد و اعتبار آن آغاز شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representative-contract-plans")
 
 
 @app.get("/representatives")
@@ -82,7 +322,7 @@ def representatives_admin():
         '<div><label>نام نمایشی</label><input class="field" name="display_name" maxlength="100" required></div>'
         '<div><label>رمز اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" required></div>'
         '<div><button class="btn">ساخت نماینده</button></div></form></section>'
-        '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3>'
+        '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
         '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>عملیات</th></tr>'
     )
     bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
@@ -100,7 +340,7 @@ def representatives_admin():
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
             f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
-            + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '
+            + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '+ f'<a class="pill" href="/representatives/{rid}/payments">روش‌های پرداخت</a> '
             + f'<a class="pill" href="/representatives/{rid}/price-book">قیمت‌نامه اختصاصی</a> '
             + f'<a class="pill" href="/representatives/{rid}/performance">عملکرد فروش</a> '
             + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
@@ -122,6 +362,31 @@ def representatives_admin():
         '<div><button class="btn">انتقال مشتری، سفارش‌ها و اشتراک‌ها</button></div></form></section>'
     )
     return page("مدیریت نمایندگان", html)
+
+
+@app.post("/representative-contracts/<int:contract_id>/status")
+@auth
+def representative_contract_status(contract_id):
+    check()
+    status = request.form.get("status", "")
+    if status not in ("active", "suspended", "cancelled"):
+        flash("وضعیت قرارداد نامعتبر است.")
+        return redirect("/representative-contract-plans")
+    with closing(db()) as conn:
+        row = conn.execute("SELECT representative_id,expires_at FROM representative_contracts WHERE id=?", (contract_id,)).fetchone()
+        if not row:
+            abort(404)
+        if status == "active" and datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
+            status = "expired"
+            flash("اعتبار این قرارداد تمام شده و فعال‌سازی مجدد ممکن نیست؛ پلن را تمدید کنید.")
+        conn.execute("UPDATE representative_contracts SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (status, contract_id))
+        conn.execute("""INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'contract_status_changed','representative_contract',?,?)""",
+            (row["representative_id"],str(session.get("user","admin")),str(contract_id),status))
+        conn.commit()
+    flash("وضعیت قرارداد به‌روزرسانی شد.")
+    return redirect("/representative-contract-plans")
 
 
 @app.post("/representatives/add")
@@ -216,6 +481,472 @@ def representative_dashboard():
     ) + "</section>"
     body += '<section class="glass panel"><p>فروش از طریق ربات مرکزی با لینک اختصاصی شما ثبت می‌شود. مشتریان و سفارش‌های این بخش فقط متعلق به حساب نمایندگی شما هستند.</p></section>'
     return _rep_page("داشبورد نماینده · " + escape(session.get("representative_name", "")), body)
+
+
+@app.get("/rep/plans")
+@rep_auth
+def representative_plans_page():
+    import json
+    with closing(db()) as conn:
+        rep = conn.execute(
+            "SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?",
+            (_rep_id(),),
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC",
+            (_rep_id(),),
+        ).fetchall()
+    if not rep:
+        abort(403)
+    try:
+        protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+    except (TypeError, ValueError):
+        protocols = []
+    try:
+        allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
+    except (TypeError, ValueError):
+        allowed_inbounds = set()
+    try:
+        live = fetch_live_inbounds() or []
+    except Exception:
+        live = []
+    choices = []
+    for item in live:
+        try:
+            iid = int(item.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if iid <= 0 or (allowed_inbounds and iid not in allowed_inbounds):
+            continue
+        proto = str(item.get("protocol") or "").lower()
+        if protocols and proto not in {str(x).lower() for x in protocols}:
+            continue
+        label = f"#{iid} · {proto.upper()} · {str(item.get('remark') or item.get('tag') or '')}"
+        choices.append(f'<option value="{iid}">{escape(label)}</option>')
+    if not protocols:
+        protocols = ["vless", "l2tp", "openvpn"]
+    protocol_options = "".join(
+        f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>'
+        for p in protocols if str(p).lower() in ("vless", "l2tp", "openvpn")
+    )
+    inbound_options = '<option value="0">پیش‌فرض / بدون شناسه (OpenVPN)</option>' + "".join(choices)
+    body = (
+        '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
+        '<p>قیمت پلن مستقل از تعرفه مدیر است. در حالت قیمت ثابت، مبلغ نهایی همان مبلغ واردشده است؛ '
+        'در حالت هر گیگ، قیمت = نرخ هر گیگ × حجم × ماه.</p>'
+        '<form method="post" action="/rep/plans" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
+        '<div><label>پروتکل</label><select class="field" name="protocol" required>' + protocol_options + '</select></div>'
+        '<div><label>Inbound مجاز</label><select class="field" name="inbound_id" required>' + inbound_options + '</select></div>'
+        '<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
+        '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
+        '<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed">قیمت ثابت</option><option value="per_gb">قیمت هر گیگ در ماه</option></select></div>'
+        '<div><label>مبلغ / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
+        '<div class="wide"><label>توضیحات</label><textarea class="field" name="description" maxlength="500"></textarea></div>'
+        '<div><button class="btn">ساخت پلن</button></div></form></section>'
+        '<section class="glass panel"><h3>پلن‌های ساخته‌شده</h3>'
+        '<table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for row in rows:
+        volume = "نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'
+        price = f'{row["price"]:,} تومان' + (" / GB / ماه" if row["pricing_mode"] == "per_gb" else "")
+        body += (
+            f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td>'
+            f'<td>{volume}</td><td>{row["months"]}</td><td>{price}</td>'
+            f'<td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
+            f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> '
+            f'<form method="post" action="/rep/plans/{row["id"]}/toggle">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            f'<button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form></td></tr>'
+        )
+    return _rep_page("پلن‌های اختصاصی من", body + "</table></section>")
+
+
+@app.post("/rep/plans")
+@rep_auth
+def representative_plan_create():
+    check()
+    import json
+    try:
+        name = " ".join(request.form.get("name", "").split())
+        description = request.form.get("description", "").strip()
+        protocol = request.form.get("protocol", "").strip().lower()
+        inbound_id = int(request.form.get("inbound_id", "0"))
+        volume_gb = int(request.form.get("volume_gb", "0"))
+        months = int(request.form.get("months", "1"))
+        pricing_mode = request.form.get("pricing_mode", "fixed")
+        price = int(request.form.get("price", "0"))
+        if not 2 <= len(name) <= 80 or len(description) > 500:
+            raise ValueError("نام یا توضیحات پلن معتبر نیست.")
+        if protocol not in ("vless", "l2tp", "openvpn"):
+            raise ValueError("پروتکل پشتیبانی نمی‌شود.")
+        if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
+            raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
+        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
+            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت پلن نامعتبر است.")
+        with closing(db()) as conn:
+            rep = conn.execute(
+                "SELECT active,allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?",
+                (_rep_id(),),
+            ).fetchone()
+            if not rep or not rep["active"]:
+                abort(403)
+            allowed_protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+            allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
+            if allowed_protocols and protocol not in {str(x).lower() for x in allowed_protocols}:
+                raise ValueError("این پروتکل در دسترسی مدیر برای شما مجاز نیست.")
+            if protocol == "openvpn":
+                if inbound_id != 0:
+                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
+            else:
+                live = fetch_live_inbounds() or []
+                live_by_id = {}
+                for item in live:
+                    try:
+                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
+                    except (TypeError, ValueError):
+                        continue
+                if inbound_id <= 0 or live_by_id.get(inbound_id) != protocol:
+                    raise ValueError("Inbound انتخاب‌شده وجود ندارد یا با پروتکل پلن سازگار نیست.")
+                if allowed_inbounds and inbound_id not in allowed_inbounds:
+                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+            cur = conn.execute(
+                """INSERT INTO representative_plans
+                (representative_id,name,description,protocol,inbound_id,volume_gb,
+                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (_rep_id(), name, description, protocol, inbound_id, volume_gb,
+                 months, pricing_mode, price),
+            )
+            plan_id = int(cur.lastrowid)
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'plan_created','representative_plan',?,?)""",
+                (_rep_id(), str(_rep_id()), str(plan_id), name),
+            )
+            conn.commit()
+        flash("پلن اختصاصی ساخته شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/plans")
+
+
+@app.get("/rep/plans/<int:plan_id>/edit")
+@rep_auth
+def representative_plan_edit_page(plan_id):
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT * FROM representative_plans WHERE id=? AND representative_id=?",
+            (plan_id, _rep_id()),
+        ).fetchone()
+    if not row:
+        abort(404)
+    body = (
+        '<section class="glass panel"><form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
+        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
+        f'<div><label>پروتکل</label><input class="field" value="{escape(row["protocol"].upper())}" disabled></div>'
+        f'<div><label>Inbound</label><input class="field" type="number" name="inbound_id" min="0" value="{row["inbound_id"]}" required></div>'
+        f'<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
+        f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="{row["months"]}" required></div>'
+        f'<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed" {"selected" if row["pricing_mode"]=="fixed" else ""}>قیمت ثابت</option><option value="per_gb" {"selected" if row["pricing_mode"]=="per_gb" else ""}>هر گیگ در ماه</option></select></div>'
+        f'<div><label>قیمت / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" value="{row["price"]}" required></div>'
+        '<div><button class="btn">ذخیره تغییرات</button></div></form></section>'
+    )
+    return _rep_page("ویرایش پلن اختصاصی", body)
+
+
+@app.post("/rep/plans/<int:plan_id>/edit")
+@rep_auth
+def representative_plan_edit(plan_id):
+    check()
+    try:
+        name = " ".join(request.form.get("name", "").split())
+        description = request.form.get("description", "").strip()
+        inbound_id = int(request.form.get("inbound_id", "0"))
+        volume_gb = int(request.form.get("volume_gb", "0"))
+        months = int(request.form.get("months", "1"))
+        pricing_mode = request.form.get("pricing_mode", "fixed")
+        price = int(request.form.get("price", "0"))
+        if not 2 <= len(name) <= 80 or len(description) > 500:
+            raise ValueError("نام یا توضیحات پلن معتبر نیست.")
+        if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
+            raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
+        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
+            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت پلن نامعتبر است.")
+        with closing(db()) as conn:
+            row = conn.execute(
+                """SELECT p.protocol,r.allowed_inbounds_json FROM representative_plans p
+                JOIN representatives r ON r.id=p.representative_id
+                WHERE p.id=? AND p.representative_id=? AND r.active=1""",
+                (plan_id, _rep_id()),
+            ).fetchone()
+            if not row:
+                abort(404)
+            if row["protocol"] == "openvpn":
+                if inbound_id != 0:
+                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
+            else:
+                live = fetch_live_inbounds() or []
+                live_by_id = {}
+                for item in live:
+                    try:
+                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
+                    except (TypeError, ValueError):
+                        continue
+                if inbound_id <= 0 or live_by_id.get(inbound_id) != row["protocol"]:
+                    raise ValueError("Inbound انتخاب‌شده معتبر نیست.")
+                try:
+                    allowed = {int(x) for x in json.loads(row["allowed_inbounds_json"] or "[]")}
+                except (TypeError, ValueError):
+                    allowed = set()
+                if allowed and inbound_id not in allowed:
+                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+            conn.execute(
+                """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
+                volume_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND representative_id=?""",
+                (name, description, inbound_id, volume_gb, months, pricing_mode,
+                 price, plan_id, _rep_id()),
+            )
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'plan_updated','representative_plan',?,?)""",
+                (_rep_id(), str(_rep_id()), str(plan_id), name),
+            )
+            conn.commit()
+        flash("پلن ویرایش شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect(f"/rep/plans/{plan_id}/edit")
+
+
+@app.post("/rep/plans/<int:plan_id>/toggle")
+@rep_auth
+def representative_plan_toggle(plan_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT enabled,name FROM representative_plans WHERE id=? AND representative_id=?",
+            (plan_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        enabled = 0 if row["enabled"] else 1
+        conn.execute(
+            "UPDATE representative_plans SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (enabled, plan_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,?, 'representative_plan',?,?)""",
+            (_rep_id(), str(_rep_id()), "plan_enabled" if enabled else "plan_disabled",
+             str(plan_id), row["name"]),
+        )
+        conn.commit()
+    flash("وضعیت پلن تغییر کرد.")
+    return redirect("/rep/plans")
+
+
+@app.get("/rep/payments")
+@rep_auth
+def representative_payments_page():
+    with closing(db()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM representative_payment_methods WHERE representative_id=? ORDER BY id DESC",
+            (_rep_id(),),
+        ).fetchall()
+        ensure_rep_crypto_schema(conn)
+        crypto_rows = list_rep_crypto_methods(conn, _rep_id())
+    body = (
+        '<section class="glass panel"><h3>افزودن کارت بانکی</h3>'
+        '<p>پرداخت مشتریان ارجاع‌شده به شما مستقیماً به کارت فعال این بخش انجام می‌شود.</p>'
+        '<form method="post" action="/rep/payments" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>عنوان روش</label><input class="field" name="label" maxlength="50" value="کارت بانکی"></div>'
+        '<div><label>شماره کارت ۱۶ رقمی</label><input class="field" name="card_number" inputmode="numeric" maxlength="23" required></div>'
+        '<div><label>نام صاحب کارت</label><input class="field" name="cardholder" maxlength="100" required></div>'
+        '<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="instructions" maxlength="500"></textarea></div>'
+        '<div><button class="btn">ثبت کارت</button></div></form></section>'
+        '<section class="glass panel"><h3>کارت‌های ثبت‌شده</h3>'
+        '<table><tr><th>عنوان</th><th>شماره کارت</th><th>صاحب کارت</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for row in rows:
+        number = str(row["card_number"])
+        masked = "**** **** **** " + number[-4:]
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td><code>{escape(masked)}</code></td>'
+            f'<td>{escape(row["cardholder"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td><td>'
+            + (
+                "روش فعال"
+                if row["active"] else
+                f'<form method="post" action="/rep/payments/{row["id"]}/activate">'
+                f'<input type="hidden" name="_csrf" value="{token()}">'
+                '<button class="btn">فعال‌کردن</button></form>'
+            )
+            + '</td></tr>'
+        )
+    body += (
+        '</table></section>'
+        '<section class="glass panel"><h3>افزودن کیف پول رمزارزی</h3>'
+        '<p>بررسی خودکار زنجیره فعلاً برای Bitcoin و USDT روی شبکه TRC20 فعال است. پس از بررسی تراکنش، تأیید نهایی با نماینده یا مدیر خواهد بود.</p>'
+        '<form method="post" action="/rep/crypto-payments" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>دارایی</label><select class="field" name="asset"><option value="USDT">USDT</option><option value="BTC">BTC</option></select></div>'
+        '<div><label>شبکه</label><select class="field" name="network"><option value="TRC20">TRC20 (TRON)</option><option value="BITCOIN">Bitcoin Mainnet</option></select></div>'
+        '<div><label>عنوان روش</label><input class="field" name="label" maxlength="60" placeholder="کیف پول اصلی"></div>'
+        '<div><label>آدرس دریافت</label><input class="field" name="wallet_address" maxlength="200" required></div>'
+        '<div><label>نرخ هر واحد به تومان</label><input class="field" name="toman_per_coin" inputmode="decimal" required></div>'
+        '<div><label>تعداد تأیید لازم</label><input class="field" name="confirmations" type="number" min="1" max="10000" value="20" required></div>'
+        '<p class="wide">اعشار به‌صورت خودکار بر اساس شبکه تنظیم می‌شود: USDT=۶ و BTC=۸.</p>'
+        '<div><button class="btn">ثبت و فعال‌سازی کیف پول</button></div></form></section>'
+        '<section class="glass panel"><h3>کیف پول‌های رمزارزی</h3>'
+        '<table><tr><th>عنوان</th><th>ارز/شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>تأیید لازم</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for row in crypto_rows:
+        address = str(row["wallet_address"])
+        masked = address[:7] + "…" + address[-5:] if len(address) > 16 else address
+        action_label = "غیرفعال‌کردن" if row["active"] else "فعال‌کردن"
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td>'
+            f'<td><code>{escape(masked)}</code></td><td>{escape(row["toman_per_coin"])}</td>'
+            f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td>'
+            f'<td><form method="post" action="/rep/crypto-payments/{int(row["id"])}/toggle">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{action_label}</button></form></td></tr>'
+        )
+    return _rep_page("روش‌های پرداخت من", body + "</table></section>")
+
+
+@app.post("/rep/crypto-payments")
+@rep_auth
+def representative_crypto_method_add():
+    check()
+    asset = request.form.get("asset", "").strip().upper()
+    network = request.form.get("network", "").strip().upper()
+    address = request.form.get("wallet_address", "").strip()
+    label = request.form.get("label", "").strip()
+    rate = request.form.get("toman_per_coin", "").strip()
+    try:
+        confirmations = int(request.form.get("confirmations", "20"))
+        decimals = 6 if asset == "USDT" else 8
+        with closing(db()) as conn:
+            ensure_rep_crypto_schema(conn)
+            method_id = save_rep_crypto_method(
+                conn, _rep_id(), label, asset, network, address, rate,
+                decimals, confirmations
+            )
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'crypto_method_added','crypto_method',?,?)""",
+                (_rep_id(), str(_rep_id()), str(method_id), asset + "/" + network)
+            )
+            conn.commit()
+        flash("کیف پول رمزارزی ثبت و فعال شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/payments")
+
+
+@app.post("/rep/crypto-payments/<int:method_id>/toggle")
+@rep_auth
+def representative_crypto_method_toggle(method_id):
+    check()
+    with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
+        row = conn.execute(
+            "SELECT id,label,active FROM representative_crypto_methods WHERE id=? AND representative_id=?",
+            (method_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        active = 0 if row["active"] else 1
+        conn.execute(
+            "UPDATE representative_crypto_methods SET active=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (active, method_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,?, 'crypto_method',?,?)""",
+            (_rep_id(), str(_rep_id()), "crypto_method_activated" if active else "crypto_method_disabled",
+             str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("وضعیت کیف پول رمزارزی تغییر کرد.")
+    return redirect("/rep/payments")
+
+
+@app.post("/rep/payments")
+@rep_auth
+def representative_payment_add():
+    check()
+    label = " ".join(request.form.get("label", "کارت بانکی").split())[:50] or "کارت بانکی"
+    digits = "".join(ch for ch in request.form.get("card_number", "") if ch.isdigit())
+    cardholder = " ".join(request.form.get("cardholder", "").split())
+    instructions = request.form.get("instructions", "").strip()
+    if len(digits) != 16 or not 2 <= len(cardholder) <= 100 or len(instructions) > 500:
+        flash("شماره کارت باید ۱۶ رقم و نام صاحب کارت معتبر باشد.")
+        return redirect("/rep/payments")
+    with closing(db()) as conn:
+        current = conn.execute(
+            "SELECT COUNT(*) FROM representative_payment_methods WHERE representative_id=? AND active=1",
+            (_rep_id(),),
+        ).fetchone()[0]
+        cur = conn.execute(
+            """INSERT INTO representative_payment_methods
+            (representative_id,label,card_number,cardholder,instructions,active)
+            VALUES(?,?,?,?,?,?)""",
+            (_rep_id(), label, digits, cardholder, instructions, 0 if current else 1),
+        )
+        method_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,'payment_method_added','payment_method',?,?)""",
+            (_rep_id(), str(_rep_id()), str(method_id), label),
+        )
+        conn.commit()
+    flash("روش پرداخت ثبت شد.")
+    return redirect("/rep/payments")
+
+
+@app.post("/rep/payments/<int:method_id>/activate")
+@rep_auth
+def representative_payment_activate(method_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT id,label FROM representative_payment_methods WHERE id=? AND representative_id=?",
+            (method_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "UPDATE representative_payment_methods SET active=0,updated_at=CURRENT_TIMESTAMP WHERE representative_id=?",
+            (_rep_id(),),
+        )
+        conn.execute(
+            "UPDATE representative_payment_methods SET active=1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (method_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,'payment_method_activated','payment_method',?,?)""",
+            (_rep_id(), str(_rep_id()), str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("کارت فعال پرداخت تغییر کرد.")
+    return redirect("/rep/payments")
 
 
 @app.get("/rep/orders")
@@ -367,6 +1098,118 @@ def representative_password_change():
         conn.commit()
     flash("رمز عبور تغییر کرد.")
     return redirect("/rep")
+
+
+@app.get("/representatives/<int:rep_id>/payments")
+@auth
+def representative_admin_payments(rep_id):
+    with closing(db()) as conn:
+        rep = conn.execute(
+            "SELECT display_name FROM representatives WHERE id=?", (rep_id,)
+        ).fetchone()
+        if not rep:
+            abort(404)
+        rows = conn.execute(
+            "SELECT * FROM representative_payment_methods WHERE representative_id=? ORDER BY id DESC",
+            (rep_id,),
+        ).fetchall()
+        ensure_rep_crypto_schema(conn)
+        crypto_methods = list_rep_crypto_methods(conn, rep_id)
+        crypto_payments = conn.execute(
+            """SELECT p.*,o.username,o.amount AS order_amount,m.asset,m.network
+            FROM representative_crypto_payments p JOIN orders o ON o.id=p.order_id
+            JOIN representative_crypto_methods m ON m.id=p.method_id
+            WHERE p.representative_id=? ORDER BY p.id DESC LIMIT 200""", (rep_id,)
+        ).fetchall()
+    body = '<section class="glass panel"><h3>روش‌های پرداخت · ' + escape(rep["display_name"]) + '</h3>'
+    body += '<table><tr><th>عنوان</th><th>شماره کارت</th><th>صاحب کارت</th><th>توضیحات</th><th>وضعیت</th><th>عملیات</th></tr>'
+    for row in rows:
+        action = (
+            f'<form method="post" action="/representatives/{rep_id}/payments/{row["id"]}/disable">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">غیرفعال‌کردن</button></form>'
+            if row["active"] else "—"
+        )
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td><code>{escape(row["card_number"])}</code></td>'
+            f'<td>{escape(row["cardholder"])}</td><td>{escape(row["instructions"])}</td>'
+            f'<td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{action}</td></tr>'
+        )
+    body += '</table></section><section class="glass panel"><h3>کیف پول‌های رمزارزی نماینده</h3>'
+    body += '<table><tr><th>عنوان</th><th>ارز/شبکه</th><th>آدرس دریافت</th><th>نرخ</th><th>تأیید لازم</th><th>وضعیت</th><th>عملیات</th></tr>'
+    for row in crypto_methods:
+        action = (
+            f'<form method="post" action="/representatives/{rep_id}/crypto-payments/{row["id"]}/disable">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">غیرفعال‌کردن</button></form>'
+            if row["active"] else "—"
+        )
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td>'
+            f'<td><code>{escape(row["wallet_address"])}</code></td><td>{escape(row["toman_per_coin"])}</td>'
+            f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{action}</td></tr>'
+        )
+    body += '</table></section><section class="glass panel"><h3>پرداخت‌های رمزارزی و وضعیت بررسی</h3>'
+    body += '<table><tr><th>سفارش</th><th>مشتری</th><th>مبلغ تومان</th><th>ارز/شبکه</th><th>TXID</th><th>مقدار دریافت‌شده</th><th>تأییدها</th><th>وضعیت</th><th>بررسی‌کننده</th></tr>'
+    for row in crypto_payments:
+        body += (
+            f'<tr><td>#{int(row["order_id"])}</td><td>{escape(row["username"])}</td>'
+            f'<td>{int(row["order_amount"]):,}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td><td><code>{escape(row["txid"])}</code></td>'
+            f'<td>{escape(row["verified_amount"])}</td><td>{int(row["confirmations"])}</td>'
+            f'<td>{escape(row["status"])}</td><td>{escape(row["reviewed_by"] or "—")}</td></tr>'
+        )
+    return page("روش‌های پرداخت نماینده", body + "</table></section>")
+
+
+@app.post("/representatives/<int:rep_id>/crypto-payments/<int:method_id>/disable")
+@auth
+def representative_admin_crypto_payment_disable(rep_id, method_id):
+    check()
+    with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
+        row = conn.execute(
+            "SELECT id,label FROM representative_crypto_methods WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "UPDATE representative_crypto_methods SET active=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'crypto_method_disabled','crypto_method',?,?)""",
+            (rep_id, str(session.get("user", "admin")), str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("کیف پول رمزارزی نماینده غیرفعال شد.")
+    return redirect(f"/representatives/{rep_id}/payments")
+
+
+@app.post("/representatives/<int:rep_id>/payments/<int:method_id>/disable")
+@auth
+def representative_admin_payment_disable(rep_id, method_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT id,label FROM representative_payment_methods WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "UPDATE representative_payment_methods SET active=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'payment_method_disabled','payment_method',?,?)""",
+            (rep_id, str(session.get("user", "admin")), str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("روش پرداخت نماینده غیرفعال شد.")
+    return redirect(f"/representatives/{rep_id}/payments")
 
 
 @app.get("/representatives/<int:rep_id>/settings")
