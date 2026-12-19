@@ -186,7 +186,7 @@ async def main():
   if representative_plans is not None:
    rows=[]
    for p in representative_plans:
-    volume='نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"
+    volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']} گیگ" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"))
     price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
     label=f"{p['name']} | {volume} | {p['months']} ماه | {price}"
     rows.append([(label[:64],f"repbuy:{p['id']}")])
@@ -216,8 +216,28 @@ async def main():
   plan=next((x for x in (catalog or []) if int(x['id'])==plan_id),None)
   if not plan: return await c.message.answer('این پلن دیگر در دسترس نیست.')
   await state.update_data(representative_plan_id=plan_id)
+  if plan['pricing_mode']=='per_gb':
+   await state.update_data(rep_volume_min=int(plan['min_gb']),rep_volume_max=int(plan['max_gb']))
+   await state.set_state(Flow.rep_volume)
+   return await c.message.answer(f"حجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\nحداکثر: {plan['max_gb']} گیگ\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {plan['months']} ماه")
   await state.set_state(Flow.username)
   await c.message.answer('نام کاربری دلخواه خود را برای این پلن وارد کنید:')
+
+ @dp.message(Flow.rep_volume)
+ async def choose_representative_volume(m:Message,state):
+  raw=(m.text or '').strip()
+  if not raw.isdigit(): return await m.answer('حجم را فقط به‌صورت عدد صحیح وارد کنید.')
+  data=await state.get_data()
+  volume=int(raw)
+  if volume<int(data.get('rep_volume_min',1)) or volume>int(data.get('rep_volume_max',10000)):
+   return await m.answer(f"حجم باید بین {data.get('rep_volume_min')} تا {data.get('rep_volume_max')} گیگ باشد.")
+  catalog=await representative_catalog(cfg.database_path,m.from_user.id)
+  plan=next((x for x in (catalog or []) if int(x['id'])==int(data.get('representative_plan_id',0))),None)
+  if not plan: await state.clear(); return await m.answer('پلن نماینده دیگر در دسترس نیست؛ دوباره خرید را شروع کنید.')
+  amount=volume*int(plan['price'])*int(plan['months'])
+  await state.update_data(rep_volume_gb=volume)
+  await state.set_state(Flow.username)
+  await m.answer(f"حجم انتخابی: {volume} گیگ\nمدت: {plan['months']} ماه\nنرخ هر گیگ در ماه: {int(plan['price']):,} تومان\nمبلغ نهایی: {amount:,} تومان\n\nحالا نام کاربری دلخواه را وارد کنید:")
 
  @dp.callback_query(F.data.startswith('service:'))
  async def choose_service(c:CallbackQuery,state):
@@ -282,7 +302,8 @@ async def main():
     if name.casefold() in remote:
      return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
     oid,plan=await add_representative_plan_order(cfg.database_path,m.from_user.id,
-     int(data['representative_plan_id']),name,code or None)
+     int(data['representative_plan_id']),name,code or None,
+     int(data['rep_volume_gb']) if data.get('rep_volume_gb') is not None else None)
    elif data.get('service_code'):
     svc=next((x for x in await dynamic_services(cfg.database_path) if x['code']==data['service_code']),None)
     if not svc: raise ValueError('سرویس پیدا نشد')
