@@ -10,6 +10,7 @@ from html import escape
 from flask import abort, flash, redirect, request, session
 
 from .web import app, auth, check, db, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds
+from .web_ops import run_approve_order, run_reject_order
 from .representative_finance import (
     ensure_finance_schema, wallet_balance, available_balance, adjust_wallet,
     request_settlement, process_settlement,
@@ -976,16 +977,36 @@ def representative_orders():
         abort(403)
     with closing(db()) as conn:
         rows = conn.execute(
-            "SELECT * FROM orders WHERE representative_id=? ORDER BY id DESC LIMIT 300",
+            """SELECT o.*,cp.status AS crypto_status FROM orders o
+            LEFT JOIN representative_crypto_payments cp ON cp.order_id=o.id
+            WHERE o.representative_id=? ORDER BY o.id DESC LIMIT 300""",
             (_rep_id(),),
         ).fetchall()
-    body = '<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th></tr>'
+    body = '<section class="glass panel"><p>رسیدها را از همین صفحه باز کنید و سفارش‌های در انتظار بررسی را تأیید یا رد کنید.</p><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
     for row in rows:
-        receipt = f'<a class="pill" href="/rep/orders/{row["id"]}/receipt">مشاهده رسید</a>' if row["receipt_file_id"] else "—"
+        rid=int(row["id"])
+        receipt = (f'<a href="/rep/orders/{rid}/receipt" target="_blank" rel="noopener">'
+                   f'<img src="/rep/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" '
+                   'style="width:96px;height:72px;object-fit:cover;border-radius:9px;border:1px solid #6f91b5"></a>') if row["receipt_file_id"] else "—"
+        status = str(row["status"])
+        if row["crypto_status"] in ("submitted","verified"):
+            status += " · رمزارز " + str(row["crypto_status"])
+        actions = "—"
+        if row["status"] == "review":
+            actions = (
+                f'<form method="post" action="/rep/orders/{rid}/approve" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت اکانت</button></form> '
+                f'<form method="post" action="/rep/orders/{rid}/reject" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>'
+            )
+        elif row["status"] == "provisioning_unknown":
+            actions = '<span class="pill">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
         body += (
-            f'<tr><td>{row["id"]}</td><td>{row["telegram_id"]}</td>'
-            f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]))}</td>'
-            f'<td>{row["amount"]:,}</td><td>{escape(str(row["status"]))}</td><td>{receipt}</td></tr>'
+            f'<tr><td>{rid}</td><td>{row["telegram_id"]}</td>'
+            f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]).upper())}</td>'
+            f'<td>{"نامحدود" if int(row["volume_gb"])==0 else str(row["volume_gb"])+" GB"}</td>'
+            f'<td>{row["months"]} ماه</td><td>{row["amount"]:,} تومان</td>'
+            f'<td>{escape(status)}</td><td>{receipt}</td><td>{actions}</td></tr>'
         )
     return _rep_page("سفارش‌های نمایندگی", body + "</table></section>")
 
@@ -1003,8 +1024,75 @@ def representative_receipt(order_id):
     data = run_receipt_download(row["receipt_file_id"])
     from io import BytesIO
     from flask import send_file
-    return send_file(BytesIO(data), mimetype="application/octet-stream",
+    return send_file(BytesIO(data), mimetype="image/jpeg",
                      download_name=f"receipt-{order_id}", as_attachment=False)
+
+
+@app.post("/rep/orders/<int:order_id>/approve")
+@rep_auth
+def representative_order_approve(order_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT status,representative_id FROM orders WHERE id=? AND representative_id=?",
+            (order_id, _rep_id()),
+        ).fetchone()
+        crypto = conn.execute(
+            "SELECT status FROM representative_crypto_payments WHERE order_id=?",
+            (order_id,),
+        ).fetchone()
+    if not row:
+        abort(404)
+    if row["status"] != "review":
+        flash("این سفارش در وضعیت انتظار بررسی نیست یا قبلاً بررسی شده است.")
+        return redirect("/rep/orders")
+    if crypto and crypto["status"] != "verified":
+        flash("پرداخت رمزارزی هنوز تأیید زنجیره‌ای معتبر ندارد.")
+        return redirect("/rep/orders")
+    try:
+        result = run_approve_order(order_id)
+        with closing(db()) as conn:
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'payment_approved_web','order',?,'تأیید از وب‌پنل نماینده')""",
+                (_rep_id(), str(_rep_id()), str(order_id)),
+            )
+            conn.commit()
+        flash(result)
+    except Exception as exc:
+        flash(str(exc)[:300])
+    return redirect("/rep/orders")
+
+
+@app.post("/rep/orders/<int:order_id>/reject")
+@rep_auth
+def representative_order_reject(order_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT status,representative_id FROM orders WHERE id=? AND representative_id=?",
+            (order_id, _rep_id()),
+        ).fetchone()
+    if not row:
+        abort(404)
+    if row["status"] != "review":
+        flash("این سفارش در وضعیت انتظار بررسی نیست یا قبلاً بررسی شده است.")
+        return redirect("/rep/orders")
+    try:
+        result = run_reject_order(order_id)
+        with closing(db()) as conn:
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'payment_rejected_web','order',?,'رد از وب‌پنل نماینده')""",
+                (_rep_id(), str(_rep_id()), str(order_id)),
+            )
+            conn.commit()
+        flash(result)
+    except Exception as exc:
+        flash(str(exc)[:300])
+    return redirect("/rep/orders")
 
 
 @app.get("/rep/customers")
