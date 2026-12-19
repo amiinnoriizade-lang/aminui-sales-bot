@@ -187,7 +187,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
 
     def test_admin_sidebar_has_representative_management_links(self):
         self._login_as_admin()
-        response = self.client.get("/")
+        response = self.client.get("/representatives")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'href="/representatives"', response.data)
         self.assertIn(b'href="/representative-applications"', response.data)
