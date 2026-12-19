@@ -1,6 +1,7 @@
 """Representative administration and tenant-scoped web views."""
 import json
 import secrets
+from datetime import datetime, timezone
 from contextlib import closing
 from functools import wraps
 from html import escape
@@ -65,6 +66,158 @@ def _rep_page(title, body):
         '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/performance">عملکرد فروش</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
     return page(title, nav + body, nav=False)
+
+
+
+@app.get("/representative-contract-plans")
+@auth
+def representative_contract_plans_admin():
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        plans = conn.execute("SELECT * FROM representative_contract_plans ORDER BY id DESC").fetchall()
+        reps = conn.execute("SELECT id,display_name FROM representatives ORDER BY display_name").fetchall()
+        contracts = conn.execute("""SELECT c.*,r.display_name,p.name AS plan_name,p.plan_type
+          FROM representative_contracts c JOIN representatives r ON r.id=c.representative_id
+          JOIN representative_contract_plans p ON p.id=c.plan_id ORDER BY c.id DESC LIMIT 200""").fetchall()
+    rep_options = "".join(f'<option value="{r["id"]}">{escape(r["display_name"])}</option>' for r in reps)
+    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
+    body = (
+        '<section class="glass panel"><h3>ساخت پلن نمایندگی</h3>'
+        '<form method="post" action="/representative-contract-plans/create" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
+        '<div><label>توضیحات</label><input class="field" name="description" maxlength="500"></div>'
+        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">اشتراکی / ماهانه</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
+        '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="duration_months" min="1" max="120" value="1" required></div>'
+        '<div><label>قیمت کل پلن اشتراکی (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
+        '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
+        '<div><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
+        '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
+        '<div><button class="btn">ثبت پلن</button></div></form></section>'
+        '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده اکانت</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for p in plans:
+        amount = f'{int(p["price"]):,} تومان' if p["plan_type"] == "monthly" else f'{int(p["price_per_account"]):,} تومان / اکانت'
+        bounds = "—" if p["plan_type"] == "monthly" else f'{p["min_accounts"]} تا {p["max_accounts"]}'
+        body += (f'<tr><td>{escape(p["name"])}</td><td>{"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</td>'
+          f'<td>{p["duration_months"]} ماه</td><td>{amount}</td><td>{bounds}</td><td>{"فعال" if p["enabled"] else "غیرفعال"}</td><td>'
+          f'<form method="post" action="/representative-contract-plans/{p["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
+          f'<button class="btn">{"غیرفعال" if p["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
+    body += '</table></section>'
+    body += ('<section class="glass panel"><h3>اختصاص پلن به نماینده</h3>'
+      '<p>اختصاص و تمدید فعلاً دستی توسط مدیر انجام می‌شود؛ پرداخت خودکار پلن نمایندگی هنوز وصل نشده است.</p>'
+      '<form method="post" action="/representative-contracts/assign" class="form-grid">'
+      f'<input type="hidden" name="_csrf" value="{token()}">'
+      f'<div><label>نماینده</label><select class="field" name="representative_id" required>{rep_options}</select></div>'
+      f'<div><label>پلن</label><select class="field" name="plan_id" required>{plan_options}</select></div>'
+      '<div><label>تعداد اکانت (برای پلن تعداد اکانت)</label><input class="field" type="number" name="quantity" min="1" value="1"></div>'
+      '<div><label>یادداشت</label><input class="field" name="note" maxlength="500"></div>'
+      '<div><button class="btn">اختصاص / تمدید پلن</button></div></form></section>'
+      '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
+    for x in contracts:
+        body += f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{x["quantity"]}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}</td></tr>'
+    return page("پلن‌ها و قراردادهای نمایندگی", body + "</table></section>")
+
+
+@app.post("/representative-contract-plans/create")
+@auth
+def representative_contract_plan_create():
+    check()
+    name = " ".join(request.form.get("name", "").split())
+    description = request.form.get("description", "").strip()
+    plan_type = request.form.get("plan_type", "monthly")
+    try:
+        duration = int(request.form.get("duration_months", "1"))
+        price = int(request.form.get("price", "0"))
+        rate = int(request.form.get("price_per_account", "0"))
+        minimum = int(request.form.get("min_accounts", "1"))
+        maximum = int(request.form.get("max_accounts", "1"))
+        if not 2 <= len(name) <= 80 or len(description) > 500:
+            raise ValueError("نام یا توضیحات پلن معتبر نیست.")
+        if not 1 <= duration <= 120:
+            raise ValueError("مدت پلن باید بین ۱ تا ۱۲۰ ماه باشد.")
+        if plan_type == "monthly":
+            if not 1 <= price <= 10**12:
+                raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
+            rate, minimum, maximum = 0, 1, 1
+        elif plan_type == "per_account":
+            if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
+                raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
+            price = 0
+        else:
+            raise ValueError("نوع پلن نامعتبر است.")
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            conn.execute("""INSERT INTO representative_contract_plans
+              (name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
+              VALUES(?,?,?,?,?,?,?,?)""", (name,description,plan_type,duration,price,rate,minimum,maximum))
+            conn.commit()
+        flash("پلن نمایندگی ساخته شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representative-contract-plans")
+
+
+@app.post("/representative-contract-plans/<int:plan_id>/toggle")
+@auth
+def representative_contract_plan_toggle(plan_id):
+    check()
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        row = conn.execute("SELECT enabled FROM representative_contract_plans WHERE id=?", (plan_id,)).fetchone()
+        if not row:
+            abort(404)
+        conn.execute("UPDATE representative_contract_plans SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (0 if row["enabled"] else 1, plan_id))
+        conn.commit()
+    flash("وضعیت پلن تغییر کرد.")
+    return redirect("/representative-contract-plans")
+
+
+@app.post("/representative-contracts/assign")
+@auth
+def representative_contract_assign():
+    check()
+    try:
+        rep_id = int(request.form.get("representative_id", "0"))
+        plan_id = int(request.form.get("plan_id", "0"))
+        quantity = int(request.form.get("quantity", "1"))
+        note = request.form.get("note", "").strip()
+        if len(note) > 500:
+            raise ValueError("یادداشت بیش از حد مجاز طولانی است.")
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            plan = conn.execute("SELECT * FROM representative_contract_plans WHERE id=? AND enabled=1", (plan_id,)).fetchone()
+            rep = conn.execute("SELECT id FROM representatives WHERE id=?", (rep_id,)).fetchone()
+            if not plan or not rep:
+                raise ValueError("نماینده یا پلن فعال پیدا نشد.")
+            if plan["plan_type"] == "monthly":
+                quantity, amount = 1, int(plan["price"])
+            else:
+                if not int(plan["min_accounts"]) <= quantity <= int(plan["max_accounts"]):
+                    raise ValueError("تعداد اکانت باید در بازه حداقل و حداکثر پلن باشد.")
+                amount = int(plan["price_per_account"]) * quantity
+            if amount <= 0 or amount > 10**12:
+                raise ValueError("مبلغ قرارداد نامعتبر است.")
+            from datetime import timedelta
+            starts = datetime.now(timezone.utc)
+            expires = starts + timedelta(days=30 * int(plan["duration_months"]))
+            cur = conn.execute("""INSERT INTO representative_contracts
+              (representative_id,plan_id,quantity,amount,status,starts_at,expires_at,assigned_by,note)
+              VALUES(?,?,?,?,'active',?,?,?,?)""",
+              (rep_id,plan_id,quantity,amount,starts.isoformat(),expires.isoformat(),
+               str(session.get("user","admin"))[:120],note))
+            contract_id = int(cur.lastrowid)
+            conn.execute("""INSERT INTO representative_audit
+              (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+              VALUES(?,'admin',?,'contract_assigned','representative_contract',?,?)""",
+              (rep_id,str(session.get("user","admin")),str(contract_id),
+               f'plan={plan_id};quantity={quantity};amount={amount}'))
+            conn.commit()
+        flash("پلن به نماینده اختصاص داده شد و اعتبار آن آغاز شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representative-contract-plans")
 
 
 @app.get("/representatives")
