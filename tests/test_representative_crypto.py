@@ -45,7 +45,7 @@ class TestRepresentativeCrypto(unittest.TestCase):
         first = save_method(self.conn, 7, "USDT wallet", "USDT", "TRC20",
             USDT_TRC20_CONTRACT, "90000", 6, 20)
         second = save_method(self.conn, 7, "BTC wallet", "BTC", "BITCOIN",
-            "bc1qexampleaddress", "3000000000", 8, 2)
+            "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", "3000000000", 8, 2)
         rows = list_methods(self.conn, 7)
         self.assertEqual(len(rows), 2)
         self.assertEqual([x["active"] for x in rows], [1, 1])
