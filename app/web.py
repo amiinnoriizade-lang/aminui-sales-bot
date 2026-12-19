@@ -482,8 +482,39 @@ def orders():
             f'<form method="post" action="/orders/{rid}/reject" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>')
   elif r["status"]=="provisioning_unknown":
    actions='<span class="pill" style="color:#ffb36b">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
+  if r["status"] not in ("processing","provisioning_unknown"):
+   actions += (f'<form method="post" action="/orders/{rid}/delete" style="display:inline" onsubmit="return confirm(\'این سفارش فقط از دیتابیس ربات حذف می‌شود. ادامه می‌دهید؟\')">'
+               f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف سفارش</button></form>')
   html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["volume_gb"]} GB</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
  return page("سفارش‌ها و رسیدها",html+'</table></section>')
+
+@app.post("/orders/<int:order_id>/delete")
+@auth
+def delete_order(order_id):
+ check()
+ with db() as c:
+  c.execute("BEGIN IMMEDIATE")
+  row=c.execute("SELECT status FROM orders WHERE id=?",(order_id,)).fetchone()
+  if not row:
+   c.rollback()
+   abort(404)
+  if row["status"] in ("processing","provisioning_unknown"):
+   c.rollback()
+   flash("سفارش در حال پردازش یا دارای نتیجه نامشخص است و برای حفظ امکان پیگیری قابل حذف نیست.")
+   return redirect("/orders")
+  c.execute("UPDATE accounts SET order_id=NULL WHERE order_id=?",(order_id,))
+  tables={row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+  for table in ("sales_automation_jobs","payment_reconciliations",
+                "telegram_star_payments","promotion_redemptions",
+                "representative_crypto_payments","representative_ledger",
+                "representative_finance_ledger"):
+   if table in tables:
+    c.execute("DELETE FROM %s WHERE order_id=?" % table,(order_id,))
+  c.execute("DELETE FROM orders WHERE id=?",(order_id,))
+  c.commit()
+ flash("سفارش از دیتابیس ربات حذف شد؛ اکانت ساخته‌شده در VPN-UI و رکورد اشتراک آن حفظ شد.")
+ return redirect("/orders")
+
 @app.get("/customers")
 @auth
 def customers():

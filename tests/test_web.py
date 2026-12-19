@@ -90,6 +90,25 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b'id="theme-toggle"', response.data)
         self.assertIn(b'amin-sales-theme', response.data)
 
+    def test_admin_can_delete_single_order_without_deleting_provisioned_account(self):
+        response = self.client.post("/orders/7/delete", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertIsNone(db.execute("SELECT id FROM orders WHERE id=7").fetchone())
+            account = db.execute("SELECT id,order_id FROM accounts WHERE id=1").fetchone()
+            self.assertEqual(account, (1, None))
+
+    def test_admin_cannot_delete_order_with_unknown_provisioning_result(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "INSERT INTO orders VALUES(8,12345,'basic','buyer3','vless',4,20,1,100000,'provisioning_unknown',NULL,NULL,'uncertain',NULL,'udp','2026-12-03','2026-12-03')"
+            )
+            db.commit()
+        response = self.client.post("/orders/8/delete", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertIsNotNone(db.execute("SELECT id FROM orders WHERE id=8").fetchone())
+
     def test_orders_show_receipt_and_safe_actions(self):
         response = self.client.get("/orders")
         self.assertEqual(response.status_code, 200)
