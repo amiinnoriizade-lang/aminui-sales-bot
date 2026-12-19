@@ -209,9 +209,11 @@ async def main():
   if code.lower() in ('بدون کد','ندارم','skip','-','/skip'): code=''
   data=await state.get_data()
   name=data.get('username','')
-  rep_context=await get_user_representative(cfg.database_path,m.from_user.id)
-  rep_payment=await representative_payment_method(cfg.database_path,m.from_user.id)
+  rep_context=None
+  rep_payment=None
   try:
+   rep_context=await get_user_representative(cfg.database_path,m.from_user.id)
+   rep_payment=await representative_payment_method(cfg.database_path,m.from_user.id)
    if rep_context and not rep_payment:
     raise ValueError('نماینده شما هنوز کارت پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
 
