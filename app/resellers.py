@@ -137,6 +137,25 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                 % (table, table)
             )
     conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_applications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL,
+            full_name TEXT NOT NULL,
+            contact TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','approved','rejected')),
+            representative_id INTEGER,
+            reviewed_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            reviewed_at TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_application_pending_user
+        ON representative_applications(telegram_id) WHERE status='pending'
+    """)
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS representative_plans (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             representative_id INTEGER NOT NULL,
