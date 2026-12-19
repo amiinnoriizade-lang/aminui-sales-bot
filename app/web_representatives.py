@@ -647,11 +647,11 @@ def representative_delete(rep_id):
                 for table in (
                     "sales_automation_jobs", "payment_reconciliations",
                     "telegram_star_payments", "promotion_redemptions",
-                    "representative_crypto_payments",
+                    "representative_crypto_payments", "representative_ledger",
+                    "representative_finance_ledger",
                 ):
-                    conn.execute("DELETE FROM %s WHERE order_id IN (%s)" % (table, marks), order_ids)
-                conn.execute("DELETE FROM representative_ledger WHERE order_id IN (%s)" % marks, order_ids)
-                conn.execute("DELETE FROM representative_finance_ledger WHERE order_id IN (%s)" % marks, order_ids)
+                    if table in tables:
+                        conn.execute("DELETE FROM %s WHERE order_id IN (%s)" % (table, marks), order_ids)
             conn.execute("DELETE FROM orders WHERE representative_id=?", (rep_id,))
             conn.execute("DELETE FROM accounts WHERE representative_id=?", (rep_id,))
             conn.execute("DELETE FROM users WHERE representative_id=?", (rep_id,))
