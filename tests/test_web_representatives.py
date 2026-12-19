@@ -72,6 +72,50 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             sess["representative_name"] = "Rep A"
             sess["_csrf"] = "test-csrf"
 
+    def test_delete_representative_profile_preserves_customer_and_history(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE representatives SET telegram_id=1 WHERE id=?", (self.rep_a,))
+            conn.execute(
+                "INSERT INTO representative_vpnui_links(representative_id,vpnui_username,password_enc) VALUES(?,?,?)",
+                (self.rep_a, "reseller-a", "encrypted"),
+            )
+            conn.commit()
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/delete",
+            data={"_csrf": "test-csrf", "mode": "profile"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM representatives WHERE id=?", (self.rep_a,)).fetchone())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE telegram_id=1").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM orders WHERE id=11").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM accounts WHERE id=101").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM representative_vpnui_links WHERE representative_id=?", (self.rep_a,)).fetchone()[0], 0)
+
+    def test_delete_representative_all_removes_local_customer_data_and_allows_reapply(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE representatives SET telegram_id=1 WHERE id=?", (self.rep_a,))
+            conn.commit()
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/delete",
+            data={"_csrf": "test-csrf", "mode": "all"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM representatives WHERE id=?", (self.rep_a,)).fetchone())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE telegram_id=1").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM orders WHERE id=11").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM accounts WHERE id=101").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE telegram_id=2").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM orders WHERE id=22").fetchone()[0], 1)
+        from app.telegram_representatives import submit_representative_application, review_representative_application
+        application_id = submit_representative_application(self.path, 1, "Alice Reapply")
+        result = review_representative_application(self.path, application_id, True, "admin")
+        self.assertIsNotNone(result["representative_id"])
+        self.assertNotEqual(result["representative_id"], self.rep_a)
+
     def tearDown(self):
         try:
             os.unlink(self.path)
