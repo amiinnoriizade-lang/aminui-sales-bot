@@ -245,6 +245,16 @@ CREATE TABLE IF NOT EXISTS representative_contracts(
 CREATE INDEX IF NOT EXISTS idx_rep_contracts_rep_status
  ON representative_contracts(representative_id,status,expires_at);
 """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_vpnui_links (
+            representative_id INTEGER PRIMARY KEY,
+            vpnui_username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_enc TEXT NOT NULL,
+            verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     from .representative_finance import ensure_finance_schema
     ensure_finance_schema(conn)
     conn.commit()

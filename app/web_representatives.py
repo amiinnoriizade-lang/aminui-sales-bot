@@ -23,6 +23,9 @@ from .resellers import (
     hash_password, verify_password,
 )
 from .telegram_representatives import review_representative_application
+from .config import load_config
+from .security import SecretBox
+from .vpnui import VPNUIClient
 
 
 def rep_auth(fn):
@@ -396,6 +399,12 @@ def representatives_admin():
         rows = conn.execute(
             "SELECT * FROM representatives ORDER BY id DESC"
         ).fetchall()
+        vpnui_links = {
+            int(row["representative_id"]): row["vpnui_username"]
+            for row in conn.execute(
+                "SELECT representative_id,vpnui_username FROM representative_vpnui_links"
+            ).fetchall()
+        }
     html = (
         '<section class="glass panel"><h3>افزودن نماینده</h3>'
         '<form method="post" action="/representatives/add" class="form-grid">'
@@ -405,7 +414,7 @@ def representatives_admin():
         '<div><label>رمز اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" required></div>'
         '<div><button class="btn">ساخت نماینده</button></div></form></section>'
         '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-applications">درخواست‌های نمایندگی</a> <a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
-        '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>عملیات</th></tr>'
+        '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>اتصال VPN-UI</th><th>عملیات</th></tr>'
     )
     bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
     for row in rows:
@@ -418,6 +427,12 @@ def representatives_admin():
             f'<td>{status}</td><td>مشتری: {row["max_customers"] or "نامحدود"} · '
             f'اشتراک فعال: {row["max_active_accounts"] or "نامحدود"} · '
             f'اعتبار: {row["credit_limit"]:,}</td><td>'
+            f'<strong>{escape(vpnui_links.get(rid, "متصل نیست"))}</strong>'
+            f'<form method="post" action="/representatives/{rid}/vpnui-link" class="form-grid">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            '<input class="field" name="vpnui_username" placeholder="نام کاربری Reseller در VPN-UI" required>'
+            '<input class="field" type="password" name="vpnui_password" placeholder="رمز VPN-UI" required>'
+            '<button class="btn">اتصال / به‌روزرسانی</button></form></td><td>'
             f'<form method="post" action="/representatives/{rid}/toggle" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
@@ -487,6 +502,52 @@ def representative_add():
         flash("نماینده ساخته شد. اطلاعات ورود را امن در اختیار او قرار دهید.")
     except Exception as exc:
         flash(str(exc)[:250])
+    return redirect("/representatives")
+
+
+@app.post("/representatives/<int:rep_id>/vpnui-link")
+@auth
+def representative_vpnui_link(rep_id):
+    check()
+    username = request.form.get("vpnui_username", "").strip()
+    password = request.form.get("vpnui_password", "")
+    if not username or not password:
+        flash("نام کاربری و رمز VPN-UI را وارد کنید.")
+        return redirect("/representatives")
+    panel = None
+    try:
+        cfg = load_config()
+        panel = VPNUIClient(cfg.panel_base_url, username, password, cfg.verify_tls, True)
+
+        async def verify_link():
+            try:
+                await panel.reseller_balance()
+                return True
+            finally:
+                await panel.close()
+
+        import asyncio
+        asyncio.run(verify_link())
+        encrypted = SecretBox(cfg.encryption_key).enc(password)
+        with closing(db()) as conn:
+            ensure_schema(conn)
+            if not conn.execute("SELECT 1 FROM representatives WHERE id=?", (rep_id,)).fetchone():
+                abort(404)
+            conn.execute(
+                """INSERT INTO representative_vpnui_links
+                (representative_id,vpnui_username,password_enc,verified_at,updated_at)
+                VALUES(?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+                ON CONFLICT(representative_id) DO UPDATE SET
+                  vpnui_username=excluded.vpnui_username,
+                  password_enc=excluded.password_enc,
+                  verified_at=CURRENT_TIMESTAMP,
+                  updated_at=CURRENT_TIMESTAMP""",
+                (rep_id, username, encrypted),
+            )
+            conn.commit()
+        flash("حساب نمایندگی VPN-UI با موفقیت اعتبارسنجی و متصل شد.")
+    except Exception as exc:
+        flash("اتصال انجام نشد: " + str(exc)[:220])
     return redirect("/representatives")
 
 
