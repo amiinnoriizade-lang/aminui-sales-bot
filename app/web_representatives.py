@@ -115,6 +115,7 @@ def representative_contract_plans_admin():
         bounds = "—" if p["plan_type"] == "monthly" else f'{p["min_accounts"]} تا {p["max_accounts"]}'
         body += (f'<tr><td>{escape(p["name"])}</td><td>{"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</td>'
           f'<td>{p["duration_months"]} ماه</td><td>{amount}</td><td>{bounds}</td><td>{"فعال" if p["enabled"] else "غیرفعال"}</td><td>'
+          f'<a class="pill" href="/representative-contract-plans/{p["id"]}/edit">ویرایش</a> '
           f'<form method="post" action="/representative-contract-plans/{p["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
           f'<button class="btn">{"غیرفعال" if p["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
     body += '</table></section>'
@@ -174,6 +175,68 @@ def representative_contract_plan_create():
     except Exception as exc:
         flash(str(exc)[:250])
     return redirect("/representative-contract-plans")
+
+
+@app.get("/representative-contract-plans/<int:plan_id>/edit")
+@auth
+def representative_contract_plan_edit_page(plan_id):
+    with closing(db()) as conn:
+        row = conn.execute("SELECT * FROM representative_contract_plans WHERE id=?", (plan_id,)).fetchone()
+    if not row:
+        abort(404)
+    body = (
+        '<section class="glass panel"><form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
+        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
+        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>اشتراکی</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
+        f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
+        f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
+        f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
+        f'<div><label>حداقل تعداد</label><input class="field" type="number" name="min_accounts" min="1" value="{row["min_accounts"]}"></div>'
+        f'<div><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="1" value="{row["max_accounts"]}"></div>'
+        '<div><button class="btn">ذخیره</button></div></form></section>'
+    )
+    return page("ویرایش پلن نمایندگی", body)
+
+
+@app.post("/representative-contract-plans/<int:plan_id>/edit")
+@auth
+def representative_contract_plan_edit(plan_id):
+    check()
+    name = " ".join(request.form.get("name", "").split())
+    description = request.form.get("description", "").strip()
+    plan_type = request.form.get("plan_type", "")
+    try:
+        duration = int(request.form.get("duration_months", "1"))
+        price = int(request.form.get("price", "0"))
+        rate = int(request.form.get("price_per_account", "0"))
+        minimum = int(request.form.get("min_accounts", "1"))
+        maximum = int(request.form.get("max_accounts", "1"))
+        if not 2 <= len(name) <= 80 or len(description) > 500 or not 1 <= duration <= 120:
+            raise ValueError("نام، توضیحات یا مدت پلن معتبر نیست.")
+        if plan_type == "monthly":
+            if not 1 <= price <= 10**12:
+                raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
+            rate, minimum, maximum = 0, 1, 1
+        elif plan_type == "per_account":
+            if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
+                raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
+            price = 0
+        else:
+            raise ValueError("نوع پلن نامعتبر است.")
+        with closing(db()) as conn:
+            cur = conn.execute("""UPDATE representative_contract_plans SET
+              name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,
+              min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+              (name,description,plan_type,duration,price,rate,minimum,maximum,plan_id))
+            if cur.rowcount != 1:
+                abort(404)
+            conn.commit()
+        flash("پلن نمایندگی ویرایش شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect(f"/representative-contract-plans/{plan_id}/edit")
 
 
 @app.post("/representative-contract-plans/<int:plan_id>/toggle")
