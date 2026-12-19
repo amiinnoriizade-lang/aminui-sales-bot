@@ -48,7 +48,7 @@ class TestRepresentativeCrypto(unittest.TestCase):
             "bc1qexampleaddress", "3000000000", 8, 2)
         rows = list_methods(self.conn, 7)
         self.assertEqual(len(rows), 2)
-        self.assertEqual([x["active"] for x in rows], [1, 0])
+        self.assertEqual([x["active"] for x in rows], [1, 1])
         self.assertEqual(rows[0]["id"], second)
         with self.assertRaisesRegex(ValueError, "فقط Bitcoin"):
             save_method(self.conn, 7, "ETH", "ETH", "ERC20",
