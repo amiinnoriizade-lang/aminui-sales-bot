@@ -9,7 +9,7 @@ from html import escape
 
 from flask import abort, flash, redirect, request, session
 
-from .web import app, auth, check, db, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds
+from .web import app, auth, check, db, dbpath, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds
 from .web_ops import run_approve_order, run_reject_order
 from .representative_finance import (
     ensure_finance_schema, wallet_balance, available_balance, adjust_wallet,
