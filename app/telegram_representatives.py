@@ -6,10 +6,11 @@ by an administrator. Financial mutations reuse the shared audited ledger helpers
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 from contextlib import closing
 
-from .resellers import ensure_schema
+from .resellers import ensure_schema, hash_password
 from .representative_finance import (
     available_balance,
     process_settlement,
@@ -261,3 +262,91 @@ def representative_list(path: str):
             "FROM representatives ORDER BY id DESC LIMIT 100"
         ).fetchall()
         return [_dict(row) for row in rows]
+
+
+def submit_representative_application(path: str, telegram_id: int, full_name: str,
+                                      contact: str = "", note: str = ""):
+    full_name = " ".join(str(full_name or "").split())
+    contact, note = str(contact or "").strip(), str(note or "").strip()
+    if not 2 <= len(full_name) <= 100 or len(contact) > 120 or len(note) > 1000:
+        raise ValueError("اطلاعات درخواست نمایندگی معتبر نیست.")
+    with closing(_db(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT id FROM representatives WHERE telegram_id=? AND active=1",
+            (int(telegram_id),),
+        ).fetchone()
+        if existing:
+            conn.rollback()
+            raise ValueError("برای حساب شما نمایندگی فعال وجود دارد.")
+        pending = conn.execute(
+            "SELECT id FROM representative_applications WHERE telegram_id=? AND status='pending'",
+            (int(telegram_id),),
+        ).fetchone()
+        if pending:
+            conn.rollback()
+            return int(pending["id"])
+        cur = conn.execute(
+            """INSERT INTO representative_applications
+            (telegram_id,full_name,contact,note) VALUES(?,?,?,?)""",
+            (int(telegram_id), full_name, contact, note),
+        )
+        application_id = int(cur.lastrowid)
+        conn.commit()
+        return application_id
+
+
+def review_representative_application(path: str, application_id: int, approve: bool,
+                                      actor: str):
+    with closing(_db(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        application = conn.execute(
+            "SELECT * FROM representative_applications WHERE id=? AND status='pending'",
+            (int(application_id),),
+        ).fetchone()
+        if not application:
+            conn.rollback()
+            raise ValueError("درخواست پیدا نشد یا قبلاً بررسی شده است.")
+        credentials = None
+        representative_id = None
+        if approve:
+            telegram_id = int(application["telegram_id"])
+            linked = conn.execute(
+                "SELECT id FROM representatives WHERE telegram_id=?",
+                (telegram_id,),
+            ).fetchone()
+            if linked:
+                conn.rollback()
+                raise ValueError("این شناسه تلگرام قبلاً به یک نمایندگی متصل شده است.")
+            username = "tg" + str(telegram_id)
+            password = secrets.token_urlsafe(18)
+            referral_code = secrets.token_urlsafe(9).replace("-", "").replace("_", "").upper()[:12]
+            cur = conn.execute(
+                """INSERT INTO representatives
+                (username,password_hash,display_name,brand_name,telegram_id,referral_code)
+                VALUES(?,?,?,?,?,?)""",
+                (username, hash_password(password), application["full_name"],
+                 application["full_name"], telegram_id, referral_code),
+            )
+            representative_id = int(cur.lastrowid)
+            credentials = {"username": username, "password": password,
+                           "referral_code": referral_code}
+        conn.execute(
+            """UPDATE representative_applications SET status=?,representative_id=?,
+            reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'""",
+            ("approved" if approve else "rejected", representative_id,
+             str(actor)[:120], int(application_id)),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',? ,?,'representative_application',?,?)""",
+            (representative_id, str(actor)[:120],
+             "application_approved" if approve else "application_rejected",
+             str(application_id), "telegram_id=" + str(application["telegram_id"])),
+        )
+        conn.commit()
+        return {"telegram_id": int(application["telegram_id"]),
+                "full_name": application["full_name"],
+                "representative_id": representative_id,
+                "credentials": credentials}
