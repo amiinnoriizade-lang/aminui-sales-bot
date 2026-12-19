@@ -289,8 +289,9 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             self.assertEqual(page.status_code, 200)
             created = self.client.post("/rep/plans", data={
                 "_csrf": "test-csrf", "name": "Custom 10G", "description": "My plan",
-                "protocol": "vless", "inbound_id": "4", "volume_gb": "10",
-                "months": "2", "pricing_mode": "per_gb", "price": "15000",
+                "protocol": "vless", "inbound_id": "4", "volume_gb": "100",
+                "min_gb": "5", "max_gb": "100", "months": "2",
+                "pricing_mode": "per_gb", "price": "15000",
             })
         self.assertEqual(created.status_code, 302)
         with sqlite3.connect(self.path) as conn:
@@ -298,7 +299,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 "SELECT id,price,volume_gb,months,pricing_mode FROM representative_plans WHERE representative_id=?",
                 (self.rep_a,),
             ).fetchone()
-        self.assertEqual(row[1:], (15000, 10, 2, "per_gb"))
+        self.assertEqual(row[1:], (15000, 100, 2, "per_gb"))
         plan_id = row[0]
         with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
             edit_page = self.client.get(f"/rep/plans/{plan_id}/edit")
