@@ -539,7 +539,9 @@ def representative_plans_page():
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
         '<div><label>پروتکل</label><select class="field" name="protocol" required>' + protocol_options + '</select></div>'
         '<div><label>Inbound مجاز</label><select class="field" name="inbound_id" required>' + inbound_options + '</select></div>'
-        '<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
+        '<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
+        '<div><label>حداقل حجم برای قیمت‌گذاری هر گیگ</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="1" required></div>'
+        '<div><label>حداکثر حجم قابل انتخاب مشتری</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="1000" required></div>'
         '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
         '<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed">قیمت ثابت</option><option value="per_gb">قیمت هر گیگ در ماه</option></select></div>'
         '<div><label>مبلغ / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
@@ -549,8 +551,8 @@ def representative_plans_page():
         '<table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for row in rows:
-        volume = "نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'
-        price = f'{row["price"]:,} تومان' + (" / GB / ماه" if row["pricing_mode"] == "per_gb" else "")
+        volume = (f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB' if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
+        price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
         body += (
             f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td>'
             f'<td>{volume}</td><td>{row["months"]}</td><td>{price}</td>'
@@ -577,14 +579,22 @@ def representative_plan_create():
         months = int(request.form.get("months", "1"))
         pricing_mode = request.form.get("pricing_mode", "fixed")
         price = int(request.form.get("price", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "10000"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
         if protocol not in ("vless", "l2tp", "openvpn"):
             raise ValueError("پروتکل پشتیبانی نمی‌شود.")
         if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
             raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
-        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
-            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if pricing_mode not in ("fixed", "per_gb"):
+            raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
+        if pricing_mode == "per_gb":
+            if not 1 <= min_gb <= max_gb <= 10000:
+                raise ValueError("بازه حجم انتخابی باید بین ۱ تا ۱۰۰۰۰ گیگابایت باشد.")
+            volume_gb = max_gb
+        else:
+            min_gb = max_gb = max(1, volume_gb)
         if not 1 <= price <= 10**12:
             raise ValueError("قیمت پلن نامعتبر است.")
         with closing(db()) as conn:
@@ -651,7 +661,9 @@ def representative_plan_edit_page(plan_id):
         f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
         f'<div><label>پروتکل</label><input class="field" value="{escape(row["protocol"].upper())}" disabled></div>'
         f'<div><label>Inbound</label><input class="field" type="number" name="inbound_id" min="0" value="{row["inbound_id"]}" required></div>'
-        f'<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
+        f'<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
+        f'<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="{row["min_gb"]}" required></div>'
+        f'<div><label>حداکثر حجم قابل انتخاب (GB)</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="{row["max_gb"]}" required></div>'
         f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="{row["months"]}" required></div>'
         f'<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed" {"selected" if row["pricing_mode"]=="fixed" else ""}>قیمت ثابت</option><option value="per_gb" {"selected" if row["pricing_mode"]=="per_gb" else ""}>هر گیگ در ماه</option></select></div>'
         f'<div><label>قیمت / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" value="{row["price"]}" required></div>'
@@ -672,12 +684,20 @@ def representative_plan_edit(plan_id):
         months = int(request.form.get("months", "1"))
         pricing_mode = request.form.get("pricing_mode", "fixed")
         price = int(request.form.get("price", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "10000"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
         if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
             raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
-        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
-            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if pricing_mode not in ("fixed", "per_gb"):
+            raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
+        if pricing_mode == "per_gb":
+            if not 1 <= min_gb <= max_gb <= 10000:
+                raise ValueError("بازه حجم انتخابی باید بین ۱ تا ۱۰۰۰۰ گیگابایت باشد.")
+            volume_gb = max_gb
+        else:
+            min_gb = max_gb = max(1, volume_gb)
         if not 1 <= price <= 10**12:
             raise ValueError("قیمت پلن نامعتبر است.")
         with closing(db()) as conn:
@@ -710,9 +730,9 @@ def representative_plan_edit(plan_id):
                     raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             conn.execute(
                 """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
-                volume_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
+                volume_gb=?,min_gb=?,max_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND representative_id=?""",
-                (name, description, inbound_id, volume_gb, months, pricing_mode,
+                (name, description, inbound_id, volume_gb,min_gb,max_gb,months,pricing_mode,
                  price, plan_id, _rep_id()),
             )
             conn.execute(
