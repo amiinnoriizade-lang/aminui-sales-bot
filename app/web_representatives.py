@@ -128,7 +128,11 @@ def representative_contract_plans_admin():
       '<div><button class="btn">اختصاص / تمدید پلن</button></div></form></section>'
       '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
     for x in contracts:
-        body += f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{x["quantity"]}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}</td></tr>'
+        body += (f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{x["quantity"]}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}'
+          f'<form method="post" action="/representative-contracts/{x["id"]}/status" style="display:inline">'
+          f'<input type="hidden" name="_csrf" value="{token()}">'
+          f'<select class="field" name="status"><option value="active">فعال</option><option value="suspended">تعلیق</option><option value="cancelled">لغو</option></select>'
+          '<button class="btn">ثبت وضعیت</button></form></td></tr>')
     return page("پلن‌ها و قراردادهای نمایندگی", body + "</table></section>")
 
 
@@ -249,7 +253,7 @@ def representatives_admin():
         '<div><label>نام نمایشی</label><input class="field" name="display_name" maxlength="100" required></div>'
         '<div><label>رمز اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" required></div>'
         '<div><button class="btn">ساخت نماینده</button></div></form></section>'
-        '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3>'
+        '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
         '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>عملیات</th></tr>'
     )
     bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
@@ -289,6 +293,31 @@ def representatives_admin():
         '<div><button class="btn">انتقال مشتری، سفارش‌ها و اشتراک‌ها</button></div></form></section>'
     )
     return page("مدیریت نمایندگان", html)
+
+
+@app.post("/representative-contracts/<int:contract_id>/status")
+@auth
+def representative_contract_status(contract_id):
+    check()
+    status = request.form.get("status", "")
+    if status not in ("active", "suspended", "cancelled"):
+        flash("وضعیت قرارداد نامعتبر است.")
+        return redirect("/representative-contract-plans")
+    with closing(db()) as conn:
+        row = conn.execute("SELECT representative_id,expires_at FROM representative_contracts WHERE id=?", (contract_id,)).fetchone()
+        if not row:
+            abort(404)
+        if status == "active" and datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
+            status = "expired"
+            flash("اعتبار این قرارداد تمام شده و فعال‌سازی مجدد ممکن نیست؛ پلن را تمدید کنید.")
+        conn.execute("UPDATE representative_contracts SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (status, contract_id))
+        conn.execute("""INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'contract_status_changed','representative_contract',?,?)""",
+            (row["representative_id"],str(session.get("user","admin")),str(contract_id),status))
+        conn.commit()
+    flash("وضعیت قرارداد به‌روزرسانی شد.")
+    return redirect("/representative-contract-plans")
 
 
 @app.post("/representatives/add")
