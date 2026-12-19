@@ -103,6 +103,19 @@ CREATE TABLE IF NOT EXISTS representative_plans(
  UNIQUE(representative_id,name COLLATE NOCASE));
 CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog
  ON representative_plans(representative_id,enabled,id);
+CREATE TABLE IF NOT EXISTS representative_payment_methods(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+ method_type TEXT NOT NULL DEFAULT 'card' CHECK(method_type IN ('card')),
+ label TEXT NOT NULL DEFAULT 'کارت بانکی',
+ card_number TEXT NOT NULL, cardholder TEXT NOT NULL,
+ instructions TEXT NOT NULL DEFAULT '',
+ active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_rep_payment_methods_rep
+ ON representative_payment_methods(representative_id,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_payment_methods_one_active
+ ON representative_payment_methods(representative_id) WHERE active=1;
 CREATE TABLE IF NOT EXISTS representative_applications(
  id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL,
  full_name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
