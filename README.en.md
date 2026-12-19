@@ -387,3 +387,7 @@ Card details are configured in the web payment settings or Telegram admin menu. 
 - Monitoring is read-only and never automatically restarts services or inbounds.
 
 See [Brand Customization and System Health](docs/BRANDING_HEALTH.md).
+
+## Safe recovery of a failed VPN provisioning order
+
+Orders marked `provisioning_unknown` are intentionally blocked from ordinary re-approval because the remote VPN-UI write may have succeeded even when the response was lost or ambiguous. For the specific case where VPN-UI explicitly rejected creation because the representative reseller had insufficient traffic balance, an operator may recover the **same order** after topping up that reseller, verifying in the exact inbound under that reseller account that the requested client does not exist, and confirming that no local account row or `panel_client_id` was recorded. The guarded recovery changes only that matching order back to `review`; it does not create a new order or account. This is currently a manual, database-guarded operation—not an automatic panel button. Follow every check and the SQL guard in [the order recovery guide](docs/ORDER_RECOVERY.md). Never unlock an order when the remote client's existence or the API write outcome is uncertain.
