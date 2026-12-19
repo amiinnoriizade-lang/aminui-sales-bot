@@ -101,7 +101,7 @@ def representatives_admin():
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
             f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
-            + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '
+            + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '+ f'<a class="pill" href="/representatives/{rid}/payments">روش‌های پرداخت</a> '
             + f'<a class="pill" href="/representatives/{rid}/price-book">قیمت‌نامه اختصاصی</a> '
             + f'<a class="pill" href="/representatives/{rid}/performance">عملکرد فروش</a> '
             + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
@@ -744,6 +744,61 @@ def representative_password_change():
         conn.commit()
     flash("رمز عبور تغییر کرد.")
     return redirect("/rep")
+
+
+@app.get("/representatives/<int:rep_id>/payments")
+@auth
+def representative_admin_payments(rep_id):
+    with closing(db()) as conn:
+        rep = conn.execute(
+            "SELECT display_name FROM representatives WHERE id=?", (rep_id,)
+        ).fetchone()
+        if not rep:
+            abort(404)
+        rows = conn.execute(
+            "SELECT * FROM representative_payment_methods WHERE representative_id=? ORDER BY id DESC",
+            (rep_id,),
+        ).fetchall()
+    body = '<section class="glass panel"><h3>روش‌های پرداخت · ' + escape(rep["display_name"]) + '</h3>'
+    body += '<table><tr><th>عنوان</th><th>شماره کارت</th><th>صاحب کارت</th><th>توضیحات</th><th>وضعیت</th><th>عملیات</th></tr>'
+    for row in rows:
+        action = (
+            f'<form method="post" action="/representatives/{rep_id}/payments/{row["id"]}/disable">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">غیرفعال‌کردن</button></form>'
+            if row["active"] else "—"
+        )
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td><code>{escape(row["card_number"])}</code></td>'
+            f'<td>{escape(row["cardholder"])}</td><td>{escape(row["instructions"])}</td>'
+            f'<td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{action}</td></tr>'
+        )
+    return page("روش‌های پرداخت نماینده", body + "</table></section>")
+
+
+@app.post("/representatives/<int:rep_id>/payments/<int:method_id>/disable")
+@auth
+def representative_admin_payment_disable(rep_id, method_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT id,label FROM representative_payment_methods WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "UPDATE representative_payment_methods SET active=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'payment_method_disabled','payment_method',?,?)""",
+            (rep_id, str(session.get("user", "admin")), str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("روش پرداخت نماینده غیرفعال شد.")
+    return redirect(f"/representatives/{rep_id}/payments")
 
 
 @app.get("/representatives/<int:rep_id>/settings")
