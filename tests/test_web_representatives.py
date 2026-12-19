@@ -371,7 +371,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(activate.status_code, 302)
         page = self.client.get("/rep/payments")
         self.assertEqual(page.status_code, 200)
-        self.assertIn(b"روش فعال", page.data)
+        self.assertIn("روش فعال".encode(), page.data)
         self.assertNotIn(b"6037990012345678", page.data)
         with sqlite3.connect(self.path) as conn:
             active = conn.execute(
