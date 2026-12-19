@@ -89,6 +89,14 @@ CREATE TABLE IF NOT EXISTS customer_referrals(invited_telegram_id INTEGER PRIMAR
 CREATE TABLE IF NOT EXISTS customer_wallets(telegram_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS customer_wallet_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, amount INTEGER NOT NULL, reason TEXT NOT NULL, referral_user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(reason,referral_user_id));
 CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(telegram_id);
+CREATE TABLE IF NOT EXISTS representative_applications(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL,
+ full_name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+ representative_id INTEGER, reviewed_by TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_application_pending_user
+ ON representative_applications(telegram_id) WHERE status='pending';
 '''
 @asynccontextmanager
 async def connect(path):
