@@ -138,7 +138,7 @@ async def main():
   contract_amount=int(data.get('rep_contract_unit_price',0))*(1 if data.get('rep_contract_plan_type')=='monthly' else quantity)
   duration=int(data.get('rep_contract_duration',1))
   plan_cost=f" · مبلغ قرارداد {contract_amount:,} تومان / {duration} ماه" if data.get('rep_contract_plan_id') else ''
-  caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nپلن انتخابی: {escape(str(plan_label))} · {plan_type}{plan_cost}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}'
+  caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nپلن انتخابی: {escape(str(plan_label))} · {plan_type}{plan_cost}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}\n\n⚠️ قبل از تأیید، دریافت مبلغ قرارداد را دستی بررسی کنید؛ تأیید درخواست باعث فعال شدن پلن می‌شود.'
   for aid in cfg.admin_ids:
    try: await bot.send_message(aid,caption,reply_markup=markup)
    except Exception: logging.exception('representative application notification failed')
