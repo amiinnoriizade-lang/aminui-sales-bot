@@ -22,6 +22,7 @@ from .resellers import (
     authenticate_representative, create_representative, ensure_schema,
     hash_password, verify_password,
 )
+from .telegram_representatives import review_representative_application
 
 
 def rep_auth(fn):
@@ -307,6 +308,86 @@ def representative_contract_assign():
     return redirect("/representative-contract-plans")
 
 
+@app.get("/representative-applications")
+@auth
+def representative_applications_admin():
+    """Review representative applications submitted through the Telegram bot."""
+    with closing(db()) as conn:
+        ensure_schema(conn)
+        rows = conn.execute("""SELECT a.*,p.name AS plan_name,p.plan_type,
+            p.duration_months,p.price,p.price_per_account
+            FROM representative_applications a
+            LEFT JOIN representative_contract_plans p ON p.id=a.contract_plan_id
+            ORDER BY CASE a.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
+                     a.id DESC LIMIT 300""").fetchall()
+    pending = sum(1 for row in rows if row["status"] == "pending")
+    body = (
+        f'<section class="grid"><article class="glass stat"><small>درخواست‌های در انتظار بررسی</small><strong>{pending}</strong></article>'
+        f'<article class="glass stat"><small>کل درخواست‌های نمایش‌داده‌شده</small><strong>{len(rows)}</strong></article></section>'
+        '<section class="glass panel"><h3>درخواست‌های نمایندگی</h3>'
+        '<p class="muted">درخواست‌هایی که کاربران از ربات تلگرام ارسال کرده‌اند در این صفحه نمایش داده می‌شوند. تأیید درخواست، حساب نمایندگی را ایجاد و پلن انتخاب‌شده را تخصیص می‌دهد.</p>'
+        '<table><tr><th>شناسه</th><th>نام متقاضی</th><th>شناسه تلگرام</th><th>تماس</th><th>پلن انتخابی</th><th>تعداد</th><th>توضیحات</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for row in rows:
+        plan_name = row["plan_name"] or ("بدون پلن" if row["contract_plan_id"] is None else "پلن حذف/غیرفعال")
+        if row["plan_type"] == "monthly":
+            plan_detail = f'{plan_name} · {int(row["price"] or 0):,} تومان / {row["duration_months"]} ماه'
+        elif row["plan_type"] == "per_account":
+            plan_detail = f'{plan_name} · {int(row["price_per_account"] or 0):,} تومان / اکانت · {row["duration_months"]} ماه'
+        else:
+            plan_detail = plan_name
+        status_labels = {"pending": "در انتظار بررسی", "approved": "تأییدشده", "rejected": "ردشده"}
+        actions = "—"
+        if row["status"] == "pending":
+            actions = (
+                f'<form method="post" action="/representative-applications/{int(row["id"])}/review" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}">'
+                '<button class="btn" name="decision" value="approve">تأیید و ساخت نماینده</button>'
+                '<button class="btn" name="decision" value="reject" style="background:#ff6588">رد درخواست</button></form>'
+            )
+        body += (
+            f'<tr><td>#{int(row["id"])}</td><td>{escape(row["full_name"])}</td>'
+            f'<td><code>{int(row["telegram_id"])}</code></td><td>{escape(row["contact"] or "—")}</td>'
+            f'<td>{escape(plan_detail)}</td><td>{int(row["requested_quantity"] or 1)}</td>'
+            f'<td>{escape(row["note"] or "—")}</td><td>{status_labels.get(row["status"], escape(row["status"]))}</td>'
+            f'<td>{actions}</td></tr>'
+        )
+    if not rows:
+        body += '<tr><td colspan="9">هنوز درخواست نمایندگی ثبت نشده است.</td></tr>'
+    body += '</table></section>'
+    return page("درخواست‌های نمایندگی", body)
+
+
+@app.post("/representative-applications/<int:application_id>/review")
+@auth
+def representative_application_review(application_id):
+    check()
+    decision = request.form.get("decision", "").strip().lower()
+    if decision not in ("approve", "reject"):
+        abort(400)
+    try:
+        result = review_representative_application(
+            str(dbpath()), application_id, decision == "approve",
+            str(session.get("user", session.get("staff_username", "admin")))
+        )
+        if decision == "approve":
+            credentials = result.get("credentials") or {}
+            message = (
+                f'درخواست تأیید شد؛ نماینده ساخته شد. نام کاربری: {credentials.get("username", "—")} '
+                f'رمز اولیه: {credentials.get("password", "—")} '
+                f'کد ارجاع: {credentials.get("referral_code", "—")}'
+            )
+            contract = credentials.get("contract")
+            if contract:
+                message += f' | پلن: {contract.get("plan_name", "—")} | مبلغ: {int(contract.get("amount", 0)):,} تومان'
+            flash(message)
+        else:
+            flash("درخواست نمایندگی رد شد.")
+    except Exception as exc:
+        flash(str(exc)[:300])
+    return redirect("/representative-applications")
+
+
 @app.get("/representatives")
 @auth
 def representatives_admin():
@@ -323,7 +404,7 @@ def representatives_admin():
         '<div><label>نام نمایشی</label><input class="field" name="display_name" maxlength="100" required></div>'
         '<div><label>رمز اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" required></div>'
         '<div><button class="btn">ساخت نماینده</button></div></form></section>'
-        '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
+        '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-applications">درخواست‌های نمایندگی</a> <a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
         '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>عملیات</th></tr>'
     )
     bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
