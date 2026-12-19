@@ -400,9 +400,12 @@ def representatives_admin():
             "SELECT * FROM representatives ORDER BY id DESC"
         ).fetchall()
         vpnui_links = {
-            int(row["representative_id"]): row["vpnui_username"]
+            int(row["representative_id"]): {
+                "username": row["vpnui_username"],
+                "verified_at": row["verified_at"],
+            }
             for row in conn.execute(
-                "SELECT representative_id,vpnui_username FROM representative_vpnui_links"
+                "SELECT representative_id,vpnui_username,verified_at FROM representative_vpnui_links"
             ).fetchall()
         }
     html = (
@@ -427,12 +430,8 @@ def representatives_admin():
             f'<td>{status}</td><td>مشتری: {row["max_customers"] or "نامحدود"} · '
             f'اشتراک فعال: {row["max_active_accounts"] or "نامحدود"} · '
             f'اعتبار: {row["credit_limit"]:,}</td><td>'
-            f'<strong>{escape(vpnui_links.get(rid, "متصل نیست"))}</strong>'
-            f'<form method="post" action="/representatives/{rid}/vpnui-link" class="form-grid">'
-            f'<input type="hidden" name="_csrf" value="{token()}">'
-            '<input class="field" name="vpnui_username" placeholder="نام کاربری Reseller در VPN-UI" required>'
-            '<input class="field" type="password" name="vpnui_password" placeholder="رمز VPN-UI" required>'
-            '<button class="btn">اتصال / به‌روزرسانی</button></form></td><td>'
+            + (f'<span class="pill" style="display:inline-flex;padding:8px 12px;color:#7df0b4;border-color:#29966a">متصل · {escape(vpnui_links[rid]["username"])}</span>' if rid in vpnui_links else '<span class="pill" style="display:inline-flex;padding:8px 12px;color:#ffbd83;border-color:#a66a35">متصل نیست</span>')
+            + '</td><td>'
             f'<form method="post" action="/representatives/{rid}/toggle" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
@@ -445,6 +444,35 @@ def representatives_admin():
             f'<button class="btn">بازنشانی رمز</button></form></td></tr>'
         )
     html += "</table></section>"
+    html += (
+        '<section class="glass panel" style="margin-top:22px">'
+        '<h3>اتصال حساب‌های نمایندگی به VPN-UI</h3>'
+        '<p class="muted">برای هر نماینده، نام کاربری و رمز همان حساب دارای نقش Reseller را وارد کنید. رمز ذخیره‌شده نمایش داده نمی‌شود؛ برای تغییر رمز، مقدار جدید را وارد کنید.</p>'
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px">'
+    )
+    for row in rows:
+        rid = int(row["id"])
+        linked = vpnui_links.get(rid)
+        linked_user = linked["username"] if linked else ""
+        status_html = (
+            f'<span class="pill" style="display:inline-flex;padding:9px 13px;color:#7df0b4;border-color:#29966a">● متصل به VPN-UI · {escape(linked_user)}</span>'
+            if linked else
+            '<span class="pill" style="display:inline-flex;padding:9px 13px;color:#ffbd83;border-color:#a66a35">● هنوز متصل نشده</span>'
+        )
+        html += (
+            '<article class="glass" style="padding:20px;min-width:0">'
+            f'<h3 style="margin:0 0 12px">{escape(row["display_name"])}</h3>'
+            f'<div style="margin-bottom:16px">{status_html}</div>'
+            f'<form method="post" action="/representatives/{rid}/vpnui-link" style="display:grid;grid-template-columns:1fr;gap:12px">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            '<label style="display:block;color:#aebbd3;font-size:13px;font-weight:700">نام کاربری Reseller در VPN-UI</label>'
+            f'<input class="field" name="vpnui_username" value="{escape(linked_user, quote=True)}" autocomplete="username" placeholder="نام کاربری پنل نماینده" required style="width:100%;max-width:none;min-height:50px;padding:13px 15px;font-size:15px">'
+            '<label style="display:block;color:#aebbd3;font-size:13px;font-weight:700">رمز عبور Reseller</label>'
+            '<input class="field" type="password" name="vpnui_password" autocomplete="new-password" placeholder="رمز حساب نماینده در VPN-UI" required style="width:100%;max-width:none;min-height:50px;padding:13px 15px;font-size:15px">'
+            '<button class="btn" style="width:100%;min-height:48px;font-size:14px">اتصال و بررسی دسترسی Reseller</button>'
+            '</form></article>'
+        )
+    html += '</div></section>'
     with closing(db()) as conn:
         targets = conn.execute("SELECT id,display_name FROM representatives WHERE active=1 ORDER BY display_name").fetchall()
     target_options = '<option value="">بدون نماینده</option>' + ''.join(
