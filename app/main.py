@@ -1720,11 +1720,11 @@ async def main():
    summary=(f"📋 بررسی نهایی پلن\nنام: {escape(latest['rep_contract_name'])}\n"
     f"توضیحات: {escape(latest.get('rep_contract_description') or '—')}\nنوع: {detail}\n"
     f"مدت: {latest['rep_contract_duration']} ماه\n\nبرای ذخیره، تأیید را بزنید.")
-   return await m.answer(summary,reply_markup=kb([[('✅ تأیید و ذخیره','repcontract:save:yes'),('❌ لغو','repcontract:save:no')]]))
+   return await m.answer(summary,reply_markup=kb([[('✅ تأیید و ذخیره','repcontractplansave:yes'),('❌ لغو','repcontractplansave:no')]]))
   except (ValueError,TypeError) as exc:
    return await m.answer('ورودی معتبر نیست: '+escape(str(exc))+'\nلطفاً همین مرحله را دوباره وارد کنید. لغو: /cancel')
 
- @dp.callback_query(F.data.startswith('repcontract:save:'))
+ @dp.callback_query(F.data.startswith('repcontractplansave:'))
  async def representative_contract_plan_save(c:CallbackQuery,state):
   if not admin(c.from_user.id):
    return await c.answer('دسترسی ندارید.',show_alert=True)
