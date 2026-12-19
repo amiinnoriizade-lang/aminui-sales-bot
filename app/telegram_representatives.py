@@ -309,7 +309,14 @@ def submit_representative_application(path: str, telegram_id: int, full_name: st
             (int(telegram_id),),
         ).fetchone()
         if pending:
-            conn.rollback()
+            conn.execute(
+                """UPDATE representative_applications SET full_name=?,contact=?,note=?,
+                contract_plan_id=?,requested_quantity=? WHERE id=? AND status='pending'""",
+                (full_name, contact, note,
+                 int(contract_plan_id) if contract_plan_id is not None else None,
+                 int(requested_quantity), int(pending["id"])),
+            )
+            conn.commit()
             return int(pending["id"])
         cur = conn.execute(
             """INSERT INTO representative_applications
