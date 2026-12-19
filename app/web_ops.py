@@ -18,6 +18,7 @@ from .service import (
 )
 from .protocols import IDENTITY_FIELD
 from .vpnui import VPNUIClient
+from .representative_panel import panel_for_representative
 
 
 async def _approve_order_async(order_id):
@@ -32,6 +33,10 @@ async def _approve_order_async(order_id):
         order = await get_order(cfg.database_path, order_id)
         if not order:
             raise ValueError("سفارش پیدا نشد.")
+        if order["representative_id"] is not None:
+            await panel.close()
+            panel = panel_for_representative(cfg, int(order["representative_id"]))
+            await panel.reseller_balance()
         async with connect(cfg.database_path) as db:
             crypto_payment = await (await db.execute(
                 "SELECT status FROM representative_crypto_payments WHERE order_id=?",
@@ -191,6 +196,10 @@ async def _account_action_async(account_id, action):
                 "SELECT * FROM accounts WHERE id=?", (account_id,))).fetchone()
         if not account:
             raise ValueError("حساب پیدا نشد.")
+        if account["representative_id"] is not None:
+            await panel.close()
+            panel = panel_for_representative(cfg, int(account["representative_id"]))
+            await panel.reseller_balance()
         if account["status"] == "deleted":
             raise ValueError("این حساب قبلاً حذف شده است.")
         if action == "delete":
