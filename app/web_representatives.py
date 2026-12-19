@@ -31,7 +31,20 @@ def rep_auth(fn):
                 "SELECT active FROM representatives WHERE id=?",
                 (session.get("representative_id"),),
             ).fetchone()
-        if not row or not row["active"]:
+            contract_count = conn.execute(
+                "SELECT COUNT(*) FROM representative_contracts WHERE representative_id=?",
+                (session.get("representative_id"),),
+            ).fetchone()[0]
+            valid_contract = True
+            if contract_count:
+                conn.execute("""UPDATE representative_contracts SET status='expired',updated_at=CURRENT_TIMESTAMP
+                    WHERE representative_id=? AND status='active' AND julianday(expires_at)<=julianday('now')""",
+                    (session.get("representative_id"),))
+                valid_contract = bool(conn.execute("""SELECT 1 FROM representative_contracts
+                    WHERE representative_id=? AND status='active' AND julianday(expires_at)>julianday('now') LIMIT 1""",
+                    (session.get("representative_id"),)).fetchone())
+                conn.commit()
+        if not row or not row["active"] or not valid_contract:
             _revoke_current_security_session("representative disabled")
             session.clear()
             return redirect("/login")
