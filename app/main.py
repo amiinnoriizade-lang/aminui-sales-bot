@@ -512,6 +512,12 @@ async def main():
    # Share the exact provisioning path with web approvals. It selects the linked
    # VPN-UI Reseller session, claims the order once, and saves only after success.
    result=await _approve_order_async(oid)
+   async with connect(cfg.database_path) as db:
+    await db.execute(
+     "UPDATE representative_crypto_payments SET reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='verified'",
+     (str(c.from_user.id),oid)
+    )
+    await db.commit()
    if o['representative_id'] is not None:
     async with connect(cfg.database_path) as db:
      await db.execute(
