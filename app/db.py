@@ -334,7 +334,7 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
  except (TypeError,ValueError): inbounds=[]
  if protocols and str(protocol).lower() not in {str(x).lower() for x in protocols}:
   raise ValueError('این پروتکل در دسترسی نماینده مجاز نیست.')
- if inbounds and int(inbound_id) not in {int(x) for x in inbounds}:
+ if inbounds and not (str(protocol).lower() == 'openvpn' and int(inbound_id) == 0) and int(inbound_id) not in {int(x) for x in inbounds}:
   raise ValueError('این Inbound در دسترسی نماینده مجاز نیست.')
  if rep['max_customers'] is not None:
   n=(await (await db.execute('SELECT COUNT(*) n FROM users WHERE representative_id=?',(rid,))).fetchone())['n']
