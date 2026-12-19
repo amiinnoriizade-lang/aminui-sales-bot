@@ -2,6 +2,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from cryptography.fernet import Fernet
 
@@ -68,16 +69,17 @@ class TestRepresentativeVpnUiLink(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        class Config:
-            database_path = self.path
-            encryption_key = self.key
-            panel_base_url = "https://vpn.example.invalid/amin"
-            panel_username = "panel-admin"
-            panel_password = "admin-password"
-            verify_tls = True
-            dry_run = False
+        config = SimpleNamespace(
+            database_path=self.path,
+            encryption_key=self.key,
+            panel_base_url="https://vpn.example.invalid/amin",
+            panel_username="panel-admin",
+            panel_password="admin-password",
+            verify_tls=True,
+            dry_run=False,
+        )
 
-        panel = panel_for_representative(Config, 1)
+        panel = panel_for_representative(config, 1)
         try:
             self.assertEqual(panel.username, "reseller_amin")
             self.assertEqual(panel.password, "reseller-password")
