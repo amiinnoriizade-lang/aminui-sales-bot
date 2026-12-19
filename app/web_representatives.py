@@ -1081,6 +1081,13 @@ def representative_admin_payments(rep_id):
             "SELECT * FROM representative_payment_methods WHERE representative_id=? ORDER BY id DESC",
             (rep_id,),
         ).fetchall()
+        ensure_rep_crypto_schema(conn)
+        crypto_methods = list_rep_crypto_methods(conn, rep_id)
+        crypto_payments = conn.execute(
+            """SELECT p.*,o.username,o.amount AS order_amount
+            FROM representative_crypto_payments p JOIN orders o ON o.id=p.order_id
+            WHERE p.representative_id=? ORDER BY p.id DESC LIMIT 200""", (rep_id,)
+        ).fetchall()
     body = '<section class="glass panel"><h3>روش‌های پرداخت · ' + escape(rep["display_name"]) + '</h3>'
     body += '<table><tr><th>عنوان</th><th>شماره کارت</th><th>صاحب کارت</th><th>توضیحات</th><th>وضعیت</th><th>عملیات</th></tr>'
     for row in rows:
@@ -1094,7 +1101,56 @@ def representative_admin_payments(rep_id):
             f'<td>{escape(row["cardholder"])}</td><td>{escape(row["instructions"])}</td>'
             f'<td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{action}</td></tr>'
         )
+    body += '</table></section><section class="glass panel"><h3>کیف پول‌های رمزارزی نماینده</h3>'
+    body += '<table><tr><th>عنوان</th><th>ارز/شبکه</th><th>آدرس دریافت</th><th>نرخ</th><th>تأیید لازم</th><th>وضعیت</th><th>عملیات</th></tr>'
+    for row in crypto_methods:
+        action = (
+            f'<form method="post" action="/representatives/{rep_id}/crypto-payments/{row["id"]}/disable">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">غیرفعال‌کردن</button></form>'
+            if row["active"] else "—"
+        )
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td>'
+            f'<td><code>{escape(row["wallet_address"])}</code></td><td>{escape(row["toman_per_coin"])}</td>'
+            f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{action}</td></tr>'
+        )
+    body += '</table></section><section class="glass panel"><h3>پرداخت‌های رمزارزی و وضعیت بررسی</h3>'
+    body += '<table><tr><th>سفارش</th><th>مشتری</th><th>مبلغ تومان</th><th>TXID</th><th>مقدار دریافت‌شده</th><th>تأییدها</th><th>وضعیت</th><th>بررسی‌کننده</th></tr>'
+    for row in crypto_payments:
+        body += (
+            f'<tr><td>#{int(row["order_id"])}</td><td>{escape(row["username"])}</td>'
+            f'<td>{int(row["order_amount"]):,}</td><td><code>{escape(row["txid"])}</code></td>'
+            f'<td>{escape(row["verified_amount"])}</td><td>{int(row["confirmations"])}</td>'
+            f'<td>{escape(row["status"])}</td><td>{escape(row["reviewed_by"] or "—")}</td></tr>'
+        )
     return page("روش‌های پرداخت نماینده", body + "</table></section>")
+
+
+@app.post("/representatives/<int:rep_id>/crypto-payments/<int:method_id>/disable")
+@auth
+def representative_admin_crypto_payment_disable(rep_id, method_id):
+    check()
+    with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
+        row = conn.execute(
+            "SELECT id,label FROM representative_crypto_methods WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "UPDATE representative_crypto_methods SET active=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (method_id, rep_id),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'crypto_method_disabled','crypto_method',?,?)""",
+            (rep_id, str(session.get("user", "admin")), str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("کیف پول رمزارزی نماینده غیرفعال شد.")
+    return redirect(f"/representatives/{rep_id}/payments")
 
 
 @app.post("/representatives/<int:rep_id>/payments/<int:method_id>/disable")
