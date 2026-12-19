@@ -216,6 +216,12 @@ async def main():
     raise ValueError('نماینده شما هنوز کارت پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
 
    if data.get('representative_plan_id'):
+    rep_plans=await representative_catalog(cfg.database_path,m.from_user.id)
+    selected=next((x for x in (rep_plans or []) if int(x['id'])==int(data['representative_plan_id'])),None)
+    if not selected: raise ValueError('پلن نماینده دیگر در دسترس نیست.')
+    remote=await panel.existing_usernames([int(selected['inbound_id'])])
+    if name.casefold() in remote:
+     return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
     oid,plan=await add_representative_plan_order(cfg.database_path,m.from_user.id,
      int(data['representative_plan_id']),name,code or None)
    elif data.get('service_code'):
