@@ -976,6 +976,7 @@ def representative_orders():
     if not _can("orders.view"):
         abort(403)
     with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
         rows = conn.execute(
             """SELECT o.*,cp.status AS crypto_status FROM orders o
             LEFT JOIN representative_crypto_payments cp ON cp.order_id=o.id
