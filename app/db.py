@@ -144,6 +144,26 @@ CREATE TABLE IF NOT EXISTS representative_applications(
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_application_pending_user
  ON representative_applications(telegram_id) WHERE status='pending';
+CREATE TABLE IF NOT EXISTS representative_crypto_methods(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,representative_id INTEGER NOT NULL,
+ label TEXT NOT NULL DEFAULT '',asset TEXT NOT NULL,network TEXT NOT NULL,
+ wallet_address TEXT NOT NULL,token_contract TEXT NOT NULL DEFAULT '',
+ toman_per_coin TEXT NOT NULL,decimals INTEGER NOT NULL,confirmations INTEGER NOT NULL DEFAULT 1,
+ active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_crypto_one_active
+ ON representative_crypto_methods(representative_id) WHERE active=1;
+CREATE TABLE IF NOT EXISTS representative_crypto_payments(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,
+ representative_id INTEGER NOT NULL,method_id INTEGER NOT NULL,txid TEXT NOT NULL UNIQUE,
+ expected_amount TEXT NOT NULL,verified_amount TEXT NOT NULL DEFAULT '',
+ confirmations INTEGER NOT NULL DEFAULT 0,
+ status TEXT NOT NULL DEFAULT 'submitted'
+ CHECK(status IN ('submitted','verified','paid','rejected')),
+ reviewed_by TEXT NOT NULL DEFAULT '',reviewed_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_rep_crypto_payments_rep
+ ON representative_crypto_payments(representative_id,status,id DESC);
 '''
 @asynccontextmanager
 async def connect(path):
