@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS representative_applications(
  full_name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
  representative_id INTEGER, reviewed_by TEXT NOT NULL DEFAULT '',
+ contract_plan_id INTEGER, requested_quantity INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_application_pending_user
  ON representative_applications(telegram_id) WHERE status='pending';
