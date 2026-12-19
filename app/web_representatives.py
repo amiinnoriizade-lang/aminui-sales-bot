@@ -59,7 +59,7 @@ def _can(permission):
 def _rep_page(title, body):
     nav = (
         '<nav style="display:flex;gap:12px;flex-wrap:wrap;margin:15px 0">'
-        '<a href="/rep">داشبورد</a><a href="/rep/orders">سفارش‌های من</a>'
+        '<a href="/rep">داشبورد</a><a href="/rep/plans">پلن‌های من</a><a href="/rep/orders">سفارش‌های من</a>'
         '<a href="/rep/customers">مشتریان من</a><a href="/rep/accounts">اشتراک‌های من</a>'
         '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/performance">عملکرد فروش</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
@@ -216,6 +216,184 @@ def representative_dashboard():
     ) + "</section>"
     body += '<section class="glass panel"><p>فروش از طریق ربات مرکزی با لینک اختصاصی شما ثبت می‌شود. مشتریان و سفارش‌های این بخش فقط متعلق به حساب نمایندگی شما هستند.</p></section>'
     return _rep_page("داشبورد نماینده · " + escape(session.get("representative_name", "")), body)
+
+
+@app.get("/rep/plans")
+@rep_auth
+def representative_plans_page():
+    import json
+    with closing(db()) as conn:
+        rep = conn.execute(
+            "SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?",
+            (_rep_id(),),
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC",
+            (_rep_id(),),
+        ).fetchall()
+    if not rep:
+        abort(403)
+    try:
+        protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+    except (TypeError, ValueError):
+        protocols = []
+    try:
+        allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
+    except (TypeError, ValueError):
+        allowed_inbounds = set()
+    try:
+        live = fetch_live_inbounds() or []
+    except Exception:
+        live = []
+    choices = []
+    for item in live:
+        try:
+            iid = int(item.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if iid <= 0 or (allowed_inbounds and iid not in allowed_inbounds):
+            continue
+        proto = str(item.get("protocol") or "").lower()
+        if protocols and proto not in {str(x).lower() for x in protocols}:
+            continue
+        label = f"#{iid} · {proto.upper()} · {str(item.get('remark') or item.get('tag') or '')}"
+        choices.append(f'<option value="{iid}">{escape(label)}</option>')
+    if not protocols:
+        protocols = ["vless", "l2tp", "openvpn"]
+    protocol_options = "".join(
+        f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>'
+        for p in protocols if str(p).lower() in ("vless", "l2tp", "openvpn")
+    )
+    inbound_options = '<option value="0">پیش‌فرض / بدون شناسه (OpenVPN)</option>' + "".join(choices)
+    body = (
+        '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
+        '<p>قیمت پلن مستقل از تعرفه مدیر است. در حالت قیمت ثابت، مبلغ نهایی همان مبلغ واردشده است؛ '
+        'در حالت هر گیگ، قیمت = نرخ هر گیگ × حجم × ماه.</p>'
+        '<form method="post" action="/rep/plans" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
+        '<div><label>پروتکل</label><select class="field" name="protocol" required>' + protocol_options + '</select></div>'
+        '<div><label>Inbound مجاز</label><select class="field" name="inbound_id" required>' + inbound_options + '</select></div>'
+        '<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
+        '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
+        '<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed">قیمت ثابت</option><option value="per_gb">قیمت هر گیگ در ماه</option></select></div>'
+        '<div><label>مبلغ / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
+        '<div class="wide"><label>توضیحات</label><textarea class="field" name="description" maxlength="500"></textarea></div>'
+        '<div><button class="btn">ساخت پلن</button></div></form></section>'
+        '<section class="glass panel"><h3>پلن‌های ساخته‌شده</h3>'
+        '<table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for row in rows:
+        volume = "نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'
+        price = f'{row["price"]:,} تومان' + (" / GB / ماه" if row["pricing_mode"] == "per_gb" else "")
+        body += (
+            f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td>'
+            f'<td>{volume}</td><td>{row["months"]}</td><td>{price}</td>'
+            f'<td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
+            f'<form method="post" action="/rep/plans/{row["id"]}/toggle">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            f'<button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form></td></tr>'
+        )
+    return _rep_page("پلن‌های اختصاصی من", body + "</table></section>")
+
+
+@app.post("/rep/plans")
+@rep_auth
+def representative_plan_create():
+    check()
+    import json
+    try:
+        name = " ".join(request.form.get("name", "").split())
+        description = request.form.get("description", "").strip()
+        protocol = request.form.get("protocol", "").strip().lower()
+        inbound_id = int(request.form.get("inbound_id", "0"))
+        volume_gb = int(request.form.get("volume_gb", "0"))
+        months = int(request.form.get("months", "1"))
+        pricing_mode = request.form.get("pricing_mode", "fixed")
+        price = int(request.form.get("price", "0"))
+        if not 2 <= len(name) <= 80 or len(description) > 500:
+            raise ValueError("نام یا توضیحات پلن معتبر نیست.")
+        if protocol not in ("vless", "l2tp", "openvpn"):
+            raise ValueError("پروتکل پشتیبانی نمی‌شود.")
+        if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
+            raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
+        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
+            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت پلن نامعتبر است.")
+        with closing(db()) as conn:
+            rep = conn.execute(
+                "SELECT active,allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?",
+                (_rep_id(),),
+            ).fetchone()
+            if not rep or not rep["active"]:
+                abort(403)
+            allowed_protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+            allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
+            if allowed_protocols and protocol not in {str(x).lower() for x in allowed_protocols}:
+                raise ValueError("این پروتکل در دسترسی مدیر برای شما مجاز نیست.")
+            if protocol == "openvpn":
+                if inbound_id != 0:
+                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
+            else:
+                live = fetch_live_inbounds() or []
+                live_by_id = {}
+                for item in live:
+                    try:
+                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
+                    except (TypeError, ValueError):
+                        continue
+                if inbound_id <= 0 or live_by_id.get(inbound_id) != protocol:
+                    raise ValueError("Inbound انتخاب‌شده وجود ندارد یا با پروتکل پلن سازگار نیست.")
+                if allowed_inbounds and inbound_id not in allowed_inbounds:
+                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+            cur = conn.execute(
+                """INSERT INTO representative_plans
+                (representative_id,name,description,protocol,inbound_id,volume_gb,
+                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (_rep_id(), name, description, protocol, inbound_id, volume_gb,
+                 months, pricing_mode, price),
+            )
+            plan_id = int(cur.lastrowid)
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'plan_created','representative_plan',?,?)""",
+                (_rep_id(), str(_rep_id()), str(plan_id), name),
+            )
+            conn.commit()
+        flash("پلن اختصاصی ساخته شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/plans")
+
+
+@app.post("/rep/plans/<int:plan_id>/toggle")
+@rep_auth
+def representative_plan_toggle(plan_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT enabled,name FROM representative_plans WHERE id=? AND representative_id=?",
+            (plan_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        enabled = 0 if row["enabled"] else 1
+        conn.execute(
+            "UPDATE representative_plans SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (enabled, plan_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,?, 'representative_plan',?,?)""",
+            (_rep_id(), str(_rep_id()), "plan_enabled" if enabled else "plan_disabled",
+             str(plan_id), row["name"]),
+        )
+        conn.commit()
+    flash("وضعیت پلن تغییر کرد.")
+    return redirect("/rep/plans")
 
 
 @app.get("/rep/orders")
