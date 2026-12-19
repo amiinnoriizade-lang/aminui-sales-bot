@@ -1033,7 +1033,10 @@ def representative_receipt(order_id):
 @rep_auth
 def representative_order_approve(order_id):
     check()
+    if not _can("orders.view"):
+        abort(403)
     with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
         row = conn.execute(
             "SELECT status,representative_id FROM orders WHERE id=? AND representative_id=?",
             (order_id, _rep_id()),
@@ -1070,6 +1073,8 @@ def representative_order_approve(order_id):
 @rep_auth
 def representative_order_reject(order_id):
     check()
+    if not _can("orders.view"):
+        abort(403)
     with closing(db()) as conn:
         row = conn.execute(
             "SELECT status,representative_id FROM orders WHERE id=? AND representative_id=?",
