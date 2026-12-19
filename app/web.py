@@ -346,7 +346,7 @@ def page(title,body,nav=True):
  '<a href="/welcome">💬 پیام خوش‌آمد</a><a href="/branding">🎨 شخصی‌سازی برند</a>'
  '<a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a>'
  '<a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a>'
- '<a href="/representatives">♙ نمایندگان</a><a href="/admins">🛡 مدیران پنل</a>'
+ '<a href="/representatives">♙ نمایندگان</a><a href="/representative-contract-plans">📑 پلن‌های قرارداد نمایندگی</a><a href="/admins">🛡 مدیران پنل</a>'
  '<a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a>'
  '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>'
  if nav and session.get("ok") else "")
