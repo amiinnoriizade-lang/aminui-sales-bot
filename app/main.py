@@ -15,7 +15,7 @@ from .service import create_panel_account,render_connection,add_months_ms,gb_byt
 from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
-from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application)
+from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 from .host_metrics import get_host_metrics
@@ -26,7 +26,7 @@ from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_per
 from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_application=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -69,8 +69,48 @@ async def main():
   await c.answer()
   if await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id):
    return await c.message.answer('نمایندگی شما از قبل فعال است.')
+  options=await asyncio.to_thread(representative_application_plans,cfg.database_path)
+  if not options:
+   return await c.message.answer('در حال حاضر مدیر هیچ پلن فعالی برای درخواست نمایندگی تعریف نکرده است.')
+  buttons=[]
+  for p in options:
+   if p['plan_type']=='monthly':
+    label=f"{p['name']} | نامحدود | {int(p['price']):,} تومان / {p['duration_months']} ماه"
+   else:
+    label=f"{p['name']} | کاربری | هر اکانت {int(p['price_per_account']):,} تومان / {p['duration_months']} ماه"
+   buttons.append([(label[:64],f"repcontract:{p['id']}")])
+  await state.clear()
+  await c.message.answer('نوع پنل نمایندگی موردنظر را انتخاب کنید:',reply_markup=kb(buttons))
+
+ @dp.callback_query(F.data.startswith('repcontract:'))
+ async def representative_application_choose_contract(c:CallbackQuery,state):
+  await c.answer()
+  try: plan_id=int(c.data.split(':',1)[1])
+  except (TypeError,ValueError): return await c.message.answer('پلن انتخابی معتبر نیست.')
+  options=await asyncio.to_thread(representative_application_plans,cfg.database_path)
+  plan=next((x for x in options if int(x['id'])==plan_id),None)
+  if not plan: return await c.message.answer('این پلن دیگر فعال نیست؛ درخواست را دوباره شروع کنید.')
+  await state.update_data(rep_contract_plan_id=plan_id,rep_contract_plan_name=plan['name'],
+   rep_contract_plan_type=plan['plan_type'],rep_contract_min=int(plan['min_accounts']),
+   rep_contract_max=int(plan['max_accounts']))
+  if plan['plan_type']=='per_account':
+   await state.set_state(Flow.rep_application_quantity)
+   return await c.message.answer(f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\nحداکثر: {plan['max_accounts']}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه.")
+  await state.update_data(rep_contract_quantity=1)
   await state.set_state(Flow.rep_application)
-  await c.message.answer('برای ثبت درخواست، اطلاعات را در یک پیام با این قالب بفرستید:\nنام کامل | شماره تماس (اختیاری) | توضیحات (اختیاری)')
+  await c.message.answer('اطلاعات درخواست را در یک پیام با این قالب بفرستید:\nنام کامل | شماره تماس (اختیاری) | توضیحات (اختیاری)')
+
+ @dp.message(Flow.rep_application_quantity)
+ async def representative_application_quantity(m:Message,state):
+  raw=(m.text or '').strip()
+  if not raw.isdigit(): return await m.answer('تعداد را فقط به‌صورت عدد وارد کنید.')
+  data=await state.get_data()
+  quantity=int(raw)
+  if quantity<int(data.get('rep_contract_min',1)) or quantity>int(data.get('rep_contract_max',1)):
+   return await m.answer(f"تعداد باید بین {data.get('rep_contract_min')} تا {data.get('rep_contract_max')} باشد.")
+  await state.update_data(rep_contract_quantity=quantity)
+  await state.set_state(Flow.rep_application)
+  await m.answer('اطلاعات درخواست را در یک پیام با این قالب بفرستید:\nنام کامل | شماره تماس (اختیاری) | توضیحات (اختیاری)')
 
  @dp.message(Flow.rep_application)
  async def representative_application_submit(m:Message,state):
@@ -80,18 +120,24 @@ async def main():
   full_name=parts[0]
   contact=parts[1] if len(parts)>1 else ''
   note=parts[2] if len(parts)>2 else ''
+  data=await state.get_data()
+  plan_id=data.get('rep_contract_plan_id')
+  quantity=int(data.get('rep_contract_quantity',1))
   try:
-   application_id=await asyncio.to_thread(submit_representative_application,cfg.database_path,m.from_user.id,full_name,contact,note)
+   application_id=await asyncio.to_thread(submit_representative_application,cfg.database_path,
+    m.from_user.id,full_name,contact,note,plan_id,quantity)
   except Exception as exc:
    await state.clear()
    return await m.answer(escape(str(exc)[:250]))
   await state.clear()
   markup=kb([[('✅ تأیید درخواست',f'repapp:approve:{application_id}'),('❌ رد درخواست',f'repapp:reject:{application_id}')]])
-  caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}'
+  plan_label=data.get('rep_contract_plan_name','—')
+  plan_type='نامحدود ماهانه' if data.get('rep_contract_plan_type')=='monthly' else f"کاربری · {quantity} اکانت"
+  caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nپلن انتخابی: {escape(str(plan_label))} · {plan_type}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}'
   for aid in cfg.admin_ids:
    try: await bot.send_message(aid,caption,reply_markup=markup)
    except Exception: logging.exception('representative application notification failed')
-  await m.answer('درخواست شما ثبت شد و برای مدیر ارسال شد. پس از بررسی، نتیجه همین‌جا اعلام می‌شود.')
+  await m.answer('درخواست شما ثبت شد و برای مدیر ارسال شد. پس از بررسی و تأیید، قرارداد انتخابی فعال می‌شود.')
 
  @dp.callback_query(F.data.startswith('repapp:'))
  async def representative_application_review(c:CallbackQuery):
@@ -107,9 +153,13 @@ async def main():
   await c.answer('درخواست بررسی شد.')
   if parts[1]=='approve':
    creds=result['credentials']
+   contract=creds.get('contract')
+   contract_line=(f'\nپلن: {escape(contract["plan_name"])} · {contract["duration_months"]} ماه · '
+    f'{contract["amount"]:,} تومان · انقضا: {escape(contract["expires_at"][:10])}'
+    + (f' · ظرفیت {contract["quantity"]} اکانت' if contract["plan_type"]=="per_account" else ' · ساخت اکانت نامحدود') ) if contract else ''
    message=(f'درخواست نمایندگی شما تأیید شد.\nنام کاربری پنل: <code>{escape(creds["username"])}</code>\n'
-    f'رمز عبور موقت: <code>{escape(creds["password"])}</code>\nکد معرفی: <code>{escape(creds["referral_code"])}</code>\n'
-    'این رمز را در جای امن نگه دارید و پس از ورود تغییر دهید.')
+    f'رمز عبور موقت: <code>{escape(creds["password"])}</code>\nکد معرفی: <code>{escape(creds["referral_code"])}</code>'
+    f'{contract_line}\nاین رمز را در جای امن نگه دارید و پس از ورود تغییر دهید.')
   else:
    message='درخواست نمایندگی شما توسط مدیر رد شد. برای اطلاعات بیشتر با پشتیبانی تماس بگیرید.'
   try: await bot.send_message(result['telegram_id'],message)
