@@ -345,5 +345,64 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+    def test_rep_can_manage_own_card_payment_method(self):
+        first = self.client.post("/rep/payments", data={
+            "_csrf": "test-csrf", "label": "کارت اصلی",
+            "card_number": "6037-9900-1234-5678",
+            "cardholder": "صاحب کارت", "instructions": "مبلغ دقیق واریز شود",
+        })
+        self.assertEqual(first.status_code, 302)
+        second = self.client.post("/rep/payments", data={
+            "_csrf": "test-csrf", "label": "کارت دوم",
+            "card_number": "5892 1000 0000 0000",
+            "cardholder": "صاحب کارت دوم", "instructions": "",
+        })
+        self.assertEqual(second.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            rows = conn.execute(
+                "SELECT id,card_number,active FROM representative_payment_methods WHERE representative_id=? ORDER BY id",
+                (self.rep_a,),
+            ).fetchall()
+        self.assertEqual(rows[0][1:], ("6037990012345678", 1))
+        self.assertEqual(rows[1][1:], ("5892100000000000", 0))
+        activate = self.client.post(
+            f"/rep/payments/{rows[1][0]}/activate", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(activate.status_code, 302)
+        page = self.client.get("/rep/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"روش فعال", page.data)
+        self.assertNotIn(b"6037990012345678", page.data)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT card_number FROM representative_payment_methods WHERE representative_id=? AND active=1",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(active, "5892100000000000")
+
+    def test_rep_cannot_activate_another_representatives_card(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""
+                INSERT INTO representative_payment_methods
+                (representative_id,card_number,cardholder,active)
+                VALUES(?,?,?,1)
+            """, (self.rep_b, "6037990012345678", "Other Rep"))
+            conn.commit()
+            method_id = conn.execute(
+                "SELECT id FROM representative_payment_methods WHERE representative_id=?",
+                (self.rep_b,),
+            ).fetchone()[0]
+        response = self.client.post(
+            f"/rep/payments/{method_id}/activate", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(response.status_code, 404)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_payment_methods WHERE id=?",
+                (method_id,),
+            ).fetchone()[0]
+        self.assertEqual(active, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
