@@ -876,7 +876,8 @@ async def main():
    await state.clear()
    await state.update_data(rep_contract_plan_edit_id=0)
    await state.set_state(Flow.rep_contract_plan_form)
-   return await c.message.answer('اطلاعات پلن را در یک پیام و دقیقاً با ۸ بخش جداشده با | بفرستید:\\nنام | توضیحات | نوع | مدت ماه | قیمت کل | قیمت هر اکانت | حداقل اکانت | حداکثر اکانت\\n\\nنوع: monthly یا per_account\\nنمونه نامحدود: طلایی | قرارداد ماهانه | monthly | 1 | 3000000 | 0 | 1 | 1\\nنمونه تعدادی: اقتصادی | قرارداد ۱۰ اکانت | per_account | 1 | 0 | 150000 | 5 | 50\\nلغو: /cancel')
+   await state.update_data(rep_contract_step='name')
+   return await c.message.answer('➕ ساخت پلن قرارداد نمایندگی\\n\\nمرحله ۱ از ۴: نام پلن را وارد کنید.\\nمثال: طلایی\\nلغو: /cancel')
   if action.startswith('repcontractedit:'):
    try: pid=int(action.split(':',1)[1])
    except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
@@ -886,7 +887,8 @@ async def main():
    await state.clear()
    await state.update_data(rep_contract_plan_edit_id=pid)
    await state.set_state(Flow.rep_contract_plan_form)
-   return await c.message.answer(f"ویرایش پلن «{escape(p['name'])}»\\nقالب ۸ بخشی را ارسال کن:\\nنام | توضیحات | نوع | مدت ماه | قیمت کل | قیمت هر اکانت | حداقل | حداکثر\\nنوع: monthly یا per_account\\nلغو: /cancel")
+   await state.update_data(rep_contract_step='name')
+   return await c.message.answer(f"ویرایش پلن «{escape(p['name'])}»\\n\\nمرحله ۱ از ۴: نام جدید پلن را وارد کنید.\\nلغو: /cancel")
   if action.startswith('repcontracttoggle:'):
    try: pid=int(action.split(':',1)[1])
    except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
@@ -1662,35 +1664,97 @@ async def main():
   if raw=='/cancel':
    await state.clear()
    return await m.answer('عملیات لغو شد.',reply_markup=kb([[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')]]))
-  parts=[x.strip() for x in raw.split('|')]
-  if len(parts)!=8:
-   return await m.answer('باید دقیقاً ۸ بخش با | بفرستی.\\nنام | توضیحات | نوع | مدت ماه | قیمت کل | قیمت هر اکانت | حداقل | حداکثر')
-  name,description,plan_type=parts[:3]
+  data=await state.get_data()
+  step=data.get('rep_contract_step','name')
   try:
-   duration,price,rate,minimum,maximum=map(int,parts[3:])
-   if not 2<=len(name)<=80 or len(description)>500: raise ValueError('نام باید ۲ تا ۸۰ و توضیحات حداکثر ۵۰۰ نویسه باشد.')
-   if not 1<=duration<=120: raise ValueError('مدت باید بین ۱ تا ۱۲۰ ماه باشد.')
-   if plan_type=='monthly':
-    if not 1<=price<=10**12: raise ValueError('قیمت کل پلن ماهانه باید مثبت باشد.')
-    rate,minimum,maximum=0,1,1
-   elif plan_type=='per_account':
-    if not 1<=rate<=10**12 or not 1<=minimum<=maximum<=100000: raise ValueError('قیمت هر اکانت یا محدوده تعداد معتبر نیست.')
-    price=0
-   else: raise ValueError('نوع باید monthly یا per_account باشد.')
-   data=await state.get_data()
+   if step=='name':
+    if not 2<=len(raw)<=80: raise ValueError('نام پلن باید بین ۲ تا ۸۰ نویسه باشد.')
+    await state.update_data(rep_contract_name=raw,rep_contract_step='description')
+    return await m.answer('مرحله ۲ از ۴: توضیحات پلن را وارد کنید.\nحداکثر ۵۰۰ نویسه؛ اگر توضیحی ندارید یک خط تیره - بفرستید.')
+   if step=='description':
+    if len(raw)>500: raise ValueError('توضیحات حداکثر ۵۰۰ نویسه باشد.')
+    await state.update_data(rep_contract_description='' if raw=='-' else raw,rep_contract_step='type')
+    return await m.answer('مرحله ۳ از ۴: نوع قرارداد را انتخاب کنید.\n۱) ماهانه نامحدود\n۲) بر اساس تعداد اکانت\nعدد ۱ یا ۲ را بفرستید.')
+   if step=='type':
+    kind={'1':'monthly','monthly':'monthly','ماهانه':'monthly','ماهانه نامحدود':'monthly','2':'per_account','per_account':'per_account','تعدادی':'per_account','بر اساس تعداد اکانت':'per_account'}.get(raw.lower())
+    if not kind: raise ValueError('فقط عدد ۱ برای ماهانه نامحدود یا عدد ۲ برای بر اساس تعداد اکانت را بفرستید.')
+    await state.update_data(rep_contract_type=kind,rep_contract_step='duration')
+    return await m.answer('مدت قرارداد را به ماه وارد کنید.\nمثال: ۱')
+   if step=='duration':
+    duration=int(raw)
+    if not 1<=duration<=120: raise ValueError('مدت قرارداد باید بین ۱ تا ۱۲۰ ماه باشد.')
+    await state.update_data(rep_contract_duration=duration,rep_contract_step='price' if data.get('rep_contract_type')=='monthly' else 'rate')
+    if data.get('rep_contract_type')=='monthly':
+     return await m.answer('مبلغ کل قرارداد برای این مدت را به تومان وارد کنید.\nمثال: ۳۰۰۰۰۰۰')
+    return await m.answer('قیمت هر اکانت را برای کل مدت قرارداد به تومان وارد کنید.\nمثال: ۱۵۰۰۰۰')
+   if step=='price':
+    price=int(raw)
+    if not 1<=price<=10**12: raise ValueError('قیمت کل باید عددی مثبت باشد.')
+    await state.update_data(rep_contract_price=price,rep_contract_rate=0,rep_contract_min=1,rep_contract_max=1,rep_contract_step='confirm')
+   elif step=='rate':
+    rate=int(raw)
+    if not 1<=rate<=10**12: raise ValueError('قیمت هر اکانت باید عددی مثبت باشد.')
+    await state.update_data(rep_contract_rate=rate,rep_contract_step='minimum')
+    return await m.answer('حداقل تعداد اکانت در قرارداد را وارد کنید.\nمثال: ۵')
+   elif step=='minimum':
+    minimum=int(raw)
+    if not 1<=minimum<=100000: raise ValueError('حداقل تعداد باید بین ۱ تا ۱۰۰۰۰۰ باشد.')
+    await state.update_data(rep_contract_min=minimum,rep_contract_step='maximum')
+    return await m.answer('حداکثر تعداد اکانت در قرارداد را وارد کنید.\nمثال: ۵۰')
+   elif step=='maximum':
+    maximum=int(raw)
+    latest=await state.get_data()
+    minimum=int(latest.get('rep_contract_min',0))
+    if not minimum<=maximum<=100000: raise ValueError('حداکثر باید برابر یا بیشتر از حداقل و حداکثر ۱۰۰۰۰۰ باشد.')
+    await state.update_data(rep_contract_max=maximum,rep_contract_price=0,rep_contract_step='confirm')
+   elif step!='confirm':
+    raise ValueError('مرحله ورود اطلاعات نامعتبر است؛ عملیات را لغو و دوباره شروع کنید.')
+   latest=await state.get_data()
+   if latest.get('rep_contract_step')!='confirm':
+    return
+   if latest.get('rep_contract_type')=='monthly':
+    detail=f"ماهانه نامحدود\nمبلغ کل: {int(latest['rep_contract_price']):,} تومان"
+   else:
+    detail=(f"بر اساس تعداد اکانت\nقیمت هر اکانت: {int(latest['rep_contract_rate']):,} تومان\n"
+     f"حداقل: {latest['rep_contract_min']} اکانت\nحداکثر: {latest['rep_contract_max']} اکانت")
+   summary=(f"📋 بررسی نهایی پلن\nنام: {escape(latest['rep_contract_name'])}\n"
+    f"توضیحات: {escape(latest.get('rep_contract_description') or '—')}\nنوع: {detail}\n"
+    f"مدت: {latest['rep_contract_duration']} ماه\n\nبرای ذخیره، تأیید را بزنید.")
+   return await m.answer(summary,reply_markup=kb([[('✅ تأیید و ذخیره','repcontract:save:yes'),('❌ لغو','repcontract:save:no')]]))
+  except (ValueError,TypeError) as exc:
+   return await m.answer('ورودی معتبر نیست: '+escape(str(exc))+'\nلطفاً همین مرحله را دوباره وارد کنید. لغو: /cancel')
+
+ @dp.callback_query(F.data.startswith('repcontract:save:'))
+ async def representative_contract_plan_save(c:CallbackQuery,state):
+  if not admin(c.from_user.id):
+   return await c.answer('دسترسی ندارید.',show_alert=True)
+  decision=c.data.rsplit(':',1)[-1]
+  if decision!='yes':
+   await state.clear()
+   await c.answer('لغو شد.')
+   return await c.message.answer('ذخیره پلن لغو شد.',reply_markup=kb([[('📑 مدیریت پلن‌های نمایندگی','admin:repcontracts')]]))
+  data=await state.get_data()
+  if data.get('rep_contract_step')!='confirm':
+   return await c.answer('اطلاعات پلن کامل نیست؛ دوباره شروع کنید.',show_alert=True)
+  try:
    pid=int(data.get('rep_contract_plan_edit_id',0))
+   values=(data['rep_contract_name'],data.get('rep_contract_description',''),data['rep_contract_type'],
+    int(data['rep_contract_duration']),int(data.get('rep_contract_price',0)),int(data.get('rep_contract_rate',0)),
+    int(data.get('rep_contract_min',1)),int(data.get('rep_contract_max',1)))
    async with connect(cfg.database_path) as db:
     if pid:
-     cur=await db.execute("UPDATE representative_contract_plans SET name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(name,description,plan_type,duration,price,rate,minimum,maximum,pid))
+     cur=await db.execute("UPDATE representative_contract_plans SET name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(*values,pid))
      if not cur.rowcount: raise ValueError('پلن موردنظر پیدا نشد.')
     else:
-     await db.execute("INSERT INTO representative_contract_plans(name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts) VALUES(?,?,?,?,?,?,?,?)",(name,description,plan_type,duration,price,rate,minimum,maximum))
+     await db.execute("INSERT INTO representative_contract_plans(name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts) VALUES(?,?,?,?,?,?,?,?)",values)
     await db.commit()
    await state.clear()
-   return await m.answer('✅ پلن قرارداد نمایندگی ذخیره شد. در فهرست درخواست نمایندگی کاربران قابل انتخاب است.',reply_markup=kb([[('📑 مدیریت پلن‌های نمایندگی','admin:repcontracts')],[('⚙️ مدیریت ربات','admin:home')]]))
+   await c.answer('پلن ذخیره شد.')
+   return await c.message.answer('✅ پلن قرارداد نمایندگی ذخیره شد و در فهرست درخواست نمایندگی قابل انتخاب است.',
+    reply_markup=kb([[('📑 مدیریت پلن‌های نمایندگی','admin:repcontracts')],[('⚙️ مدیریت ربات','admin:home')]]))
   except Exception as exc:
-   return await m.answer('ذخیره انجام نشد: '+escape(str(exc)[:220]))
- 
+   return await c.answer('ذخیره ناموفق بود: '+str(exc)[:150],show_alert=True)
+
  @dp.callback_query(F.data.startswith('tgadmin:'))
  async def telegram_admin_tools(c:CallbackQuery,state):
   action=c.data.split(':',1)[1]
