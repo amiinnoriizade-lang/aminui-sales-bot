@@ -163,6 +163,9 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
     async def test_custom_plan_inbound_must_be_allowed(self):
         from app.db import add_representative_plan_order
         async with connect(self.path) as db:
+            await db.execute("UPDATE representatives SET allowed_inbounds_json='[5]' WHERE id=1")
+            await db.commit()
+        async with connect(self.path) as db:
             await db.execute("""
                 INSERT INTO representative_plans
                 (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
