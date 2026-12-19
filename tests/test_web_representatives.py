@@ -513,5 +513,45 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(row, ("Updated", "per_account", 6, 150000, 5, 1000))
 
 
+    def test_rep_can_add_and_manage_supported_crypto_wallet(self):
+        response = self.client.post("/rep/crypto-payments", data={
+            "_csrf": "test-csrf", "asset": "USDT", "network": "TRC20",
+            "label": "USDT Wallet", "wallet_address": "TExampleTronAddress123456789012345",
+            "toman_per_coin": "90000", "confirmations": "20",
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT asset,network,decimals,confirmations,active FROM representative_crypto_methods WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row, ("USDT", "TRC20", 6, 20, 1))
+        page = self.client.get("/rep/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"USDT Wallet", page.data)
+
+    def test_admin_can_inspect_and_disable_representative_crypto_wallet(self):
+        from app.representative_crypto import ensure_schema, save_method
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            ensure_schema(conn)
+            method_id = save_method(conn, self.rep_a, "BTC Main", "BTC", "BITCOIN",
+                "bc1qexampleaddress", "3000000000", 8, 2)
+            conn.commit()
+        page = self.client.get(f"/representatives/{self.rep_a}/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"BTC Main", page.data)
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/crypto-payments/{method_id}/disable",
+            data={"_csrf": "test-csrf"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_crypto_methods WHERE id=?", (method_id,)
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
