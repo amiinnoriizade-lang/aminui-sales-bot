@@ -15,6 +15,8 @@ from .representative_finance import (
     request_settlement, process_settlement,
 )
 
+from .representative_crypto import ensure_schema as ensure_rep_crypto_schema, save_method as save_rep_crypto_method, list_methods as list_rep_crypto_methods
+
 from .resellers import (
     authenticate_representative, create_representative, ensure_schema,
     hash_password, verify_password,
@@ -762,6 +764,8 @@ def representative_payments_page():
             "SELECT * FROM representative_payment_methods WHERE representative_id=? ORDER BY id DESC",
             (_rep_id(),),
         ).fetchall()
+        ensure_rep_crypto_schema(conn)
+        crypto_rows = list_rep_crypto_methods(conn, _rep_id())
     body = (
         '<section class="glass panel"><h3>افزودن کارت بانکی</h3>'
         '<p>پرداخت مشتریان ارجاع‌شده به شما مستقیماً به کارت فعال این بخش انجام می‌شود.</p>'
@@ -790,7 +794,63 @@ def representative_payments_page():
             )
             + '</td></tr>'
         )
+    body += (
+        '</table></section>'
+        '<section class="glass panel"><h3>افزودن کیف پول رمزارزی</h3>'
+        '<p>بررسی خودکار زنجیره فعلاً برای Bitcoin و USDT روی شبکه TRC20 فعال است. پس از بررسی تراکنش، تأیید نهایی با نماینده یا مدیر خواهد بود.</p>'
+        '<form method="post" action="/rep/crypto-payments" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>دارایی</label><select class="field" name="asset"><option value="USDT">USDT</option><option value="BTC">BTC</option></select></div>'
+        '<div><label>شبکه</label><select class="field" name="network"><option value="TRC20">TRC20 (TRON)</option><option value="BITCOIN">Bitcoin Mainnet</option></select></div>'
+        '<div><label>عنوان روش</label><input class="field" name="label" maxlength="60" placeholder="کیف پول اصلی"></div>'
+        '<div><label>آدرس دریافت</label><input class="field" name="wallet_address" maxlength="200" required></div>'
+        '<div><label>نرخ هر واحد به تومان</label><input class="field" name="toman_per_coin" inputmode="decimal" required></div>'
+        '<div><label>تعداد تأیید لازم</label><input class="field" name="confirmations" type="number" min="1" max="10000" value="20" required></div>'
+        '<p class="wide">اعشار به‌صورت خودکار بر اساس شبکه تنظیم می‌شود: USDT=۶ و BTC=۸.</p>'
+        '<div><button class="btn">ثبت و فعال‌سازی کیف پول</button></div></form></section>'
+        '<section class="glass panel"><h3>کیف پول‌های رمزارزی</h3>'
+        '<table><tr><th>عنوان</th><th>ارز/شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>تأیید لازم</th><th>وضعیت</th></tr>'
+    )
+    for row in crypto_rows:
+        address = str(row["wallet_address"])
+        masked = address[:7] + "…" + address[-5:] if len(address) > 16 else address
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td>'
+            f'<td><code>{escape(masked)}</code></td><td>{escape(row["toman_per_coin"])}</td>'
+            f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td></tr>'
+        )
     return _rep_page("روش‌های پرداخت من", body + "</table></section>")
+
+
+@app.post("/rep/crypto-payments")
+@rep_auth
+def representative_crypto_method_add():
+    check()
+    asset = request.form.get("asset", "").strip().upper()
+    network = request.form.get("network", "").strip().upper()
+    address = request.form.get("wallet_address", "").strip()
+    label = request.form.get("label", "").strip()
+    rate = request.form.get("toman_per_coin", "").strip()
+    try:
+        confirmations = int(request.form.get("confirmations", "20"))
+        decimals = 6 if asset == "USDT" else 8
+        with closing(db()) as conn:
+            ensure_rep_crypto_schema(conn)
+            method_id = save_rep_crypto_method(
+                conn, _rep_id(), label, asset, network, address, rate,
+                decimals, confirmations
+            )
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'crypto_method_added','crypto_method',?,?)""",
+                (_rep_id(), str(_rep_id()), str(method_id), asset + "/" + network)
+            )
+            conn.commit()
+        flash("کیف پول رمزارزی ثبت و فعال شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/payments")
 
 
 @app.post("/rep/payments")
