@@ -154,6 +154,10 @@ async def _reject_order_async(order_id):
             "UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",
             (order_id,))
         await db.execute(
+            """UPDATE representative_crypto_payments SET status='rejected',
+            updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status IN ('submitted','verified')""",
+            (order_id,))
+        await db.execute(
             "UPDATE sales_automation_jobs SET status='cancelled',updated_at=CURRENT_TIMESTAMP "
             "WHERE order_id=? AND status IN ('pending','sending')", (order_id,))
         await db.commit()
