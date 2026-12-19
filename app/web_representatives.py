@@ -442,9 +442,13 @@ def representatives_admin():
             + f'<form method="post" action="/representatives/{rid}/reset-password" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">بازنشانی رمز</button></form> '
-            f'<form method="post" action="/representatives/{rid}/delete" style="display:inline">'
+            f'<form method="post" action="/representatives/{rid}/delete" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
-            f'<button class="btn" style="border-color:#ff6588">حذف نماینده</button></form></td></tr>'
+            '<select class="field" name="mode" aria-label="نوع حذف نماینده" style="max-width:210px">'
+            '<option value="profile">فقط خود نماینده</option>'
+            '<option value="all">حذف کامل اطلاعات وابسته</option>'
+            '</select>'
+            '<button class="btn" style="border-color:#ff6588" onclick="return confirm(\'حذف نماینده با حالت انتخاب‌شده انجام شود؟ در حذف کامل، اطلاعات مشتریان و سوابق ربات پاک می‌شود اما اکانت‌های VPN-UI باقی می‌مانند.\')">اجرای حذف</button></form></td></tr>'
         )
     html += "</table></section>"
     html += (
@@ -612,6 +616,7 @@ def representative_delete(rep_id):
         return redirect("/representatives")
     with closing(db()) as conn:
         ensure_schema(conn)
+        ensure_rep_crypto_schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         representative = conn.execute(
             "SELECT id,telegram_id,display_name FROM representatives WHERE id=?",
