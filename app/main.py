@@ -168,89 +168,61 @@ async def main():
   await state.clear()
   if not ok: return await m.answer('سفارش در وضعیت مناسب نیست.')
   o=await get_order(cfg.database_path,oid)
+  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {o['protocol']}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
+  markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
+  rep_tid=None
+  if o['representative_id']:
+   async with connect(cfg.database_path) as db:
+    rr=await (await db.execute('SELECT telegram_id FROM representatives WHERE id=? AND active=1',(o['representative_id'],))).fetchone()
+    rep_tid=int(rr['telegram_id']) if rr and rr['telegram_id'] else None
+  if rep_tid:
+   try: await bot.send_photo(rep_tid,m.photo[-1].file_id,caption=caption+'\n\nاین سفارش متعلق به نمایندگی شماست.',reply_markup=markup)
+   except Exception: logging.exception('representative receipt delivery failed')
   for aid in cfg.admin_ids:
-   try: await bot.send_photo(aid,m.photo[-1].file_id,caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {o['protocol']}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان",reply_markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]]))
+   try: await bot.send_photo(aid,m.photo[-1].file_id,caption=caption+'\n\nنسخه نظارتی مدیر',reply_markup=markup)
    except Exception: logging.exception('admin receipt delivery failed')
-  await m.answer('رسید دریافت شد. پس از بررسی مدیر، حساب به‌صورت خودکار تحویل داده می‌شود.')
+  await m.answer('رسید دریافت شد و برای نماینده شما ارسال شد؛ مدیر نیز نسخه نظارتی آن را دریافت کرد.')
  @dp.message(Flow.receipt)
  async def receipt_other(m:Message): await m.answer('لطفاً تصویر رسید را به‌صورت عکس ارسال کنید.')
  @dp.callback_query(F.data.startswith('approve:'))
  async def approve(c:CallbackQuery):
-  if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
   await c.answer()
   try: oid=int(c.data.split(':',1)[1])
   except (ValueError,IndexError): return await c.message.answer('شناسه سفارش نامعتبر است.')
   if oid <= 0: return await c.message.answer('شناسه سفارش نامعتبر است.')
+  o=await get_order(cfg.database_path,oid)
+  if not o: return await c.message.answer('سفارش پیدا نشد.')
+  is_admin=admin(c.from_user.id)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id) if o['representative_id'] else None
+  is_owner=bool(rep and int(rep['id'])==int(o['representative_id']))
+  if not (is_admin or is_owner): return await c.answer('این سفارش متعلق به نمایندگی شما نیست یا دسترسی ندارید.',show_alert=True)
   if cfg.dry_run: return await c.message.answer('ساخت واقعی مسدود است: DRY_RUN=true. ابتدا API نوشتن پنل را با نسخه دقیق بررسی و سپس DRY_RUN را خاموش کنید.')
   if not await claim_order(cfg.database_path,oid): return await c.message.answer('این سفارش قبلاً بررسی شده یا در وضعیت تأیید نیست.')
-  o=await get_order(cfg.database_path,oid)
-  try:
-   connection_file=None
-   connection_filename=None
-   connection_text=""
-   write_started=False
-   if o['renewal_account_id']:
-    async with connect(cfg.database_path) as db:
-     existing=await (await db.execute('SELECT * FROM accounts WHERE id=? AND telegram_id=?',(o['renewal_account_id'],o['telegram_id']))).fetchone()
-    if not existing: raise ValueError('حساب مقصد تمدید پیدا نشد.')
-    inbound_obj=await panel.get_inbound(existing['inbound_id'])
-    if existing['protocol']!='openvpn': render_connection(cfg,existing['protocol'],inbound_obj,existing['username'],'PREFLIGHT')
-    if existing['protocol']=='openvpn':
-     validate_openvpn_transport(inbound_obj,existing['transport'])
-     await panel.download_openvpn_profile(existing['inbound_id'],existing['transport'])
-    write_started=True
-    new_expiry=await renew_panel_account(panel,existing,o['months'],o['volume_gb'])
-    connection_text,connection_filename,connection_file=await get_connection_details(
-     panel,cfg,existing['protocol'],inbound_obj,existing['username'],
-     box.dec(existing['credential_enc']),existing['panel_identity'],existing['transport'])
-    await finish_renewal(cfg.database_path,oid,existing['id'],new_expiry,o['volume_gb'])
-   else:
-    inbound_obj=await panel.get_inbound(o['inbound_id'])
-    if o['protocol']!='openvpn': render_connection(cfg,o['protocol'],inbound_obj,o['username'],'PREFLIGHT')
-    if o['protocol']=='openvpn':
-     validate_openvpn_transport(inbound_obj,o['transport'])
-     await panel.download_openvpn_profile(o['inbound_id'],o['transport'])
-    write_started=True
-    made=await create_panel_account(panel,cfg,o['protocol'],o['inbound_id'],o['username'],o['telegram_id'],o['volume_gb'],o['months'],transport=o['transport'],inbound_obj=inbound_obj)
-    connection_text,connection_filename,connection_file=await get_connection_details(
-     panel,cfg,o['protocol'],inbound_obj,o['username'],made['credential'],
-     made['identity'],o['transport'])
-    account_values=(o['telegram_id'],o['username'],o['protocol'],o['inbound_id'],made['identity'],box.enc(made['credential']),made['email'],o['volume_gb'],made['expiry_ms'],'active',oid,o['transport'])
-    await finish_order(cfg.database_path,oid,made['identity'],account_values)
-  except Exception as e:
-   if write_started:
-    # Once a write may have reached the remote panel, never retry automatically.
-    await mark_order_unknown(cfg.database_path,oid,str(e))
-    logging.exception('order provisioning outcome unknown; manual panel reconciliation required')
-    await c.message.answer('وضعیت ساخت حساب نامشخص است. برای جلوگیری از ساخت حساب تکراری، سفارش قفل شد. پنل را بررسی کنید و قبل از هر تلاش مجدد، وجود حساب را با نام کاربری سفارش تطبیق دهید.')
-   else:
-    await release_order_for_retry(cfg.database_path,oid,str(e))
-    logging.exception('preflight failed before panel write; order returned to review')
-    await c.message.answer('بررسی اولیه پنل ناموفق بود و هنوز ساخت حسابی انجام نشده است. سفارش برای تلاش مجدد به فهرست بررسی مدیر برگشت. خطا: '+escape(str(e)[:250]))
-   return
-  try:
-   if connection_file is not None:
-    await bot.send_document(o['telegram_id'],BufferedInputFile(connection_file,filename=connection_filename or f"{o['username']}-config.txt"),caption=f'پرداخت سفارش #{oid} تأیید شد.\nپروتکل: {escape(o["protocol"].upper())}\nنام کاربری: <code>{escape(o["username"])}</code>')
-   else:
-    await bot.send_message(o['telegram_id'],f'پرداخت سفارش #{oid} تأیید شد.\n{escape(connection_text)}',disable_web_page_preview=True)
-   await c.message.answer('حساب ساخته و برای مشتری ارسال شد.')
-  except Exception:
-   logging.exception('account created but Telegram delivery failed for order %s',oid)
-   await c.message.answer('حساب در پنل ساخته و سفارش ثبت شد، اما ارسال پیام به مشتری ناموفق بود. از منوی «سرویس‌های من» اطلاعات حساب را مشاهده کنید.')
+  async with connect(cfg.database_path) as db:
+   await db.execute("INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) SELECT representative_id,?,?,?,'order',?,'تأیید رسید و شروع ساخت حساب' FROM orders WHERE id=? AND representative_id IS NOT NULL",
+    ('admin' if is_admin else 'representative',str(c.from_user.id),'payment_approved',str(oid),oid))
+   await db.commit()
  @dp.callback_query(F.data.startswith('reject:'))
  async def reject(c:CallbackQuery):
-   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
-   try: oid=int(c.data.split(':',1)[1])
-   except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
-   if oid <= 0: return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
-   async with connect(cfg.database_path) as db:
-    cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
-    await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,))
-    await db.commit()
-   await c.answer('رد شد' if cur.rowcount else 'قبلاً بررسی شده')
+  try: oid=int(c.data.split(':',1)[1])
+  except (ValueError,IndexError): return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
+  if oid <= 0: return await c.answer('شناسه سفارش نامعتبر است.',show_alert=True)
+  o=await get_order(cfg.database_path,oid)
+  if not o: return await c.answer('سفارش پیدا نشد.',show_alert=True)
+  is_admin=admin(c.from_user.id)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id) if o['representative_id'] else None
+  is_owner=bool(rep and int(rep['id'])==int(o['representative_id']))
+  if not (is_admin or is_owner): return await c.answer('این سفارش متعلق به نمایندگی شما نیست یا دسترسی ندارید.',show_alert=True)
+  async with connect(cfg.database_path) as db:
+   cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
    if cur.rowcount:
-    o=await get_order(cfg.database_path,oid)
-    await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
+    await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,))
+    await db.execute("INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?,?)",
+     (o['representative_id'],'admin' if is_admin else 'representative',str(c.from_user.id),'payment_rejected','order',str(oid),'رد رسید پرداخت'))
+   await db.commit()
+  await c.answer('رد شد' if cur.rowcount else 'قبلاً بررسی شده')
+  if cur.rowcount:
+   await bot.send_message(o['telegram_id'],f'رسید سفارش #{oid} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.')
 
  @dp.callback_query(F.data=='trial')
  async def trial(c:CallbackQuery):
