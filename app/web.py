@@ -503,11 +503,13 @@ def delete_order(order_id):
    flash("سفارش در حال پردازش یا دارای نتیجه نامشخص است و برای حفظ امکان پیگیری قابل حذف نیست.")
    return redirect("/orders")
   c.execute("UPDATE accounts SET order_id=NULL WHERE order_id=?",(order_id,))
+  tables={row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
   for table in ("sales_automation_jobs","payment_reconciliations",
                 "telegram_star_payments","promotion_redemptions",
                 "representative_crypto_payments","representative_ledger",
                 "representative_finance_ledger"):
-   c.execute("DELETE FROM %s WHERE order_id=?" % table,(order_id,))
+   if table in tables:
+    c.execute("DELETE FROM %s WHERE order_id=?" % table,(order_id,))
   c.execute("DELETE FROM orders WHERE id=?",(order_id,))
   c.commit()
  flash("سفارش از دیتابیس ربات حذف شد؛ اکانت ساخته‌شده در VPN-UI و رکورد اشتراک آن حفظ شد.")
