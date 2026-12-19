@@ -290,6 +290,7 @@ def representative_plans_page():
             f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td>'
             f'<td>{volume}</td><td>{row["months"]}</td><td>{price}</td>'
             f'<td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
+            f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> '
             f'<form method="post" action="/rep/plans/{row["id"]}/toggle">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form></td></tr>'
@@ -366,6 +367,100 @@ def representative_plan_create():
     except Exception as exc:
         flash(str(exc)[:250])
     return redirect("/rep/plans")
+
+
+@app.get("/rep/plans/<int:plan_id>/edit")
+@rep_auth
+def representative_plan_edit_page(plan_id):
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT * FROM representative_plans WHERE id=? AND representative_id=?",
+            (plan_id, _rep_id()),
+        ).fetchone()
+    if not row:
+        abort(404)
+    body = (
+        '<section class="glass panel"><form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
+        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
+        f'<div><label>پروتکل</label><input class="field" value="{escape(row["protocol"].upper())}" disabled></div>'
+        f'<div><label>Inbound</label><input class="field" type="number" name="inbound_id" min="0" value="{row["inbound_id"]}" required></div>'
+        f'<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
+        f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="{row["months"]}" required></div>'
+        f'<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed" {"selected" if row["pricing_mode"]=="fixed" else ""}>قیمت ثابت</option><option value="per_gb" {"selected" if row["pricing_mode"]=="per_gb" else ""}>هر گیگ در ماه</option></select></div>'
+        f'<div><label>قیمت / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" value="{row["price"]}" required></div>'
+        '<div><button class="btn">ذخیره تغییرات</button></div></form></section>'
+    )
+    return _rep_page("ویرایش پلن اختصاصی", body)
+
+
+@app.post("/rep/plans/<int:plan_id>/edit")
+@rep_auth
+def representative_plan_edit(plan_id):
+    check()
+    try:
+        name = " ".join(request.form.get("name", "").split())
+        description = request.form.get("description", "").strip()
+        inbound_id = int(request.form.get("inbound_id", "0"))
+        volume_gb = int(request.form.get("volume_gb", "0"))
+        months = int(request.form.get("months", "1"))
+        pricing_mode = request.form.get("pricing_mode", "fixed")
+        price = int(request.form.get("price", "0"))
+        if not 2 <= len(name) <= 80 or len(description) > 500:
+            raise ValueError("نام یا توضیحات پلن معتبر نیست.")
+        if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
+            raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
+        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
+            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت پلن نامعتبر است.")
+        with closing(db()) as conn:
+            row = conn.execute(
+                """SELECT p.protocol,r.allowed_inbounds_json FROM representative_plans p
+                JOIN representatives r ON r.id=p.representative_id
+                WHERE p.id=? AND p.representative_id=? AND r.active=1""",
+                (plan_id, _rep_id()),
+            ).fetchone()
+            if not row:
+                abort(404)
+            if row["protocol"] == "openvpn":
+                if inbound_id != 0:
+                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
+            else:
+                live = fetch_live_inbounds() or []
+                live_by_id = {}
+                for item in live:
+                    try:
+                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
+                    except (TypeError, ValueError):
+                        continue
+                if inbound_id <= 0 or live_by_id.get(inbound_id) != row["protocol"]:
+                    raise ValueError("Inbound انتخاب‌شده معتبر نیست.")
+                try:
+                    allowed = {int(x) for x in json.loads(row["allowed_inbounds_json"] or "[]")}
+                except (TypeError, ValueError):
+                    allowed = set()
+                if allowed and inbound_id not in allowed:
+                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+            conn.execute(
+                """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
+                volume_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND representative_id=?""",
+                (name, description, inbound_id, volume_gb, months, pricing_mode,
+                 price, plan_id, _rep_id()),
+            )
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'plan_updated','representative_plan',?,?)""",
+                (_rep_id(), str(_rep_id()), str(plan_id), name),
+            )
+            conn.commit()
+        flash("پلن ویرایش شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect(f"/rep/plans/{plan_id}/edit")
 
 
 @app.post("/rep/plans/<int:plan_id>/toggle")
