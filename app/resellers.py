@@ -163,6 +163,28 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     ).fetchall()}
     if order_columns and "representative_plan_id" not in order_columns:
         conn.execute("ALTER TABLE orders ADD COLUMN representative_plan_id INTEGER")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS representative_payment_methods (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            representative_id INTEGER NOT NULL,
+            method_type TEXT NOT NULL DEFAULT 'card' CHECK(method_type IN ('card')),
+            label TEXT NOT NULL DEFAULT 'کارت بانکی',
+            card_number TEXT NOT NULL,
+            cardholder TEXT NOT NULL,
+            instructions TEXT NOT NULL DEFAULT '',
+            active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_rep_payment_methods_rep
+        ON representative_payment_methods(representative_id,id DESC)
+    """)
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_payment_methods_one_active
+        ON representative_payment_methods(representative_id) WHERE active=1
+    """)
     from .representative_finance import ensure_finance_schema
     ensure_finance_schema(conn)
     conn.commit()
