@@ -224,5 +224,50 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await representative_payment_method(self.path, 999))
 
 
+    async def test_expired_representative_contract_blocks_new_sales(self):
+        from app.db import _validate_representative_sale
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representative_contract_plans
+                (name,plan_type,duration_months,price,min_accounts,max_accounts)
+                VALUES('Monthly','monthly',1,100000,1,1)
+            """)
+            plan_id = (await (await db.execute(
+                "SELECT id FROM representative_contract_plans WHERE name='Monthly'"
+            )).fetchone())["id"]
+            await db.execute("""
+                INSERT INTO representative_contracts
+                (representative_id,plan_id,quantity,amount,status,starts_at,expires_at)
+                VALUES(1,?,1,100000,'active','2020-01-01','2020-02-01')
+            """,(plan_id,))
+            await db.commit()
+            with self.assertRaisesRegex(ValueError, "اعتبار پلن"):
+                await _validate_representative_sale(db,500,"vless",5,amount=10000)
+
+    async def test_per_account_contract_enforces_active_account_capacity(self):
+        from app.db import _validate_representative_sale
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representative_contract_plans
+                (name,plan_type,duration_months,price_per_account,min_accounts,max_accounts)
+                VALUES('Five accounts','per_account',1,100000,1,5)
+            """)
+            plan_id = (await (await db.execute(
+                "SELECT id FROM representative_contract_plans WHERE name='Five accounts'"
+            )).fetchone())["id"]
+            await db.execute("""
+                INSERT INTO representative_contracts
+                (representative_id,plan_id,quantity,amount,status,starts_at,expires_at)
+                VALUES(1,?,1,500000,'active','2026-01-01','2099-01-01')
+            """,(plan_id,))
+            await db.execute("""
+                INSERT INTO accounts(telegram_id,username,protocol,inbound_id,status,representative_id)
+                VALUES(500,'active-a','vless',5,'active',1)
+            """)
+            await db.commit()
+            with self.assertRaisesRegex(ValueError, "ظرفیت اکانت"):
+                await _validate_representative_sale(db,500,"vless",5,amount=10000)
+
+
 if __name__ == "__main__":
     unittest.main()
