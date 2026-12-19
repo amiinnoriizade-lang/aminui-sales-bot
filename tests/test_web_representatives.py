@@ -433,5 +433,59 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(active, 0)
 
 
+    def test_admin_can_create_contract_plans_and_assign_account_quantity(self):
+        self._login_as_admin()
+        created = self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "پایه ماهانه", "description": "تست",
+            "plan_type": "monthly", "duration_months": "3", "price": "3000000",
+            "price_per_account": "0", "min_accounts": "1", "max_accounts": "1",
+        })
+        self.assertEqual(created.status_code, 302)
+        created2 = self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "بسته ۵ تا ۱۰۰۰", "description": "",
+            "plan_type": "per_account", "duration_months": "2", "price": "0",
+            "price_per_account": "150000", "min_accounts": "5", "max_accounts": "1000",
+        })
+        self.assertEqual(created2.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            plan_id = conn.execute(
+                "SELECT id FROM representative_contract_plans WHERE name=?",
+                ("بسته ۵ تا ۱۰۰۰",),
+            ).fetchone()[0]
+        assigned = self.client.post("/representative-contracts/assign", data={
+            "_csrf": "test-csrf", "representative_id": str(self.rep_a),
+            "plan_id": str(plan_id), "quantity": "10", "note": "آزمایشی",
+        })
+        self.assertEqual(assigned.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT quantity,amount,status FROM representative_contracts WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row, (10, 1500000, "active"))
+
+    def test_account_contract_rejects_quantity_outside_plan_bounds(self):
+        self._login_as_admin()
+        self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "محدود", "description": "",
+            "plan_type": "per_account", "duration_months": "1", "price": "0",
+            "price_per_account": "100000", "min_accounts": "5", "max_accounts": "20",
+        })
+        with sqlite3.connect(self.path) as conn:
+            plan_id = conn.execute(
+                "SELECT id FROM representative_contract_plans WHERE name='محدود'"
+            ).fetchone()[0]
+        self.client.post("/representative-contracts/assign", data={
+            "_csrf": "test-csrf", "representative_id": str(self.rep_a),
+            "plan_id": str(plan_id), "quantity": "4",
+        })
+        with sqlite3.connect(self.path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM representative_contracts WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
