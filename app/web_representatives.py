@@ -97,16 +97,16 @@ def representative_contract_plans_admin():
           FROM representative_contracts c JOIN representatives r ON r.id=c.representative_id
           JOIN representative_contract_plans p ON p.id=c.plan_id ORDER BY c.id DESC LIMIT 200""").fetchall()
     rep_options = "".join(f'<option value="{r["id"]}">{escape(r["display_name"])}</option>' for r in reps)
-    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
+    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"ماهانه نامحدود" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
     body = (
         '<section class="glass panel"><h3>ساخت پلن نمایندگی</h3>'
         '<form method="post" action="/representative-contract-plans/create" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
         '<div><label>توضیحات</label><input class="field" name="description" maxlength="500"></div>'
-        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">اشتراکی / ماهانه</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
+        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">ماهانه نامحدود</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="duration_months" min="1" max="120" value="1" required></div>'
-        '<div><label>قیمت کل پلن اشتراکی (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
+        '<div><label>قیمت کل پنل ماهانه نامحدود (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
         '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
         '<div><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
         '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
@@ -192,7 +192,7 @@ def representative_contract_plan_edit_page(plan_id):
         f'<input type="hidden" name="_csrf" value="{token()}">'
         f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
         f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
-        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>اشتراکی</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
+        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
         f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
         f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
         f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
