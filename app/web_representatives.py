@@ -625,9 +625,9 @@ def representative_plan_create():
                     raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             cur = conn.execute(
                 """INSERT INTO representative_plans
-                (representative_id,name,description,protocol,inbound_id,volume_gb,
-                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?)""",
-                (_rep_id(), name, description, protocol, inbound_id, volume_gb,
+                (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
+                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (_rep_id(), name, description, protocol, inbound_id, volume_gb,min_gb,max_gb,
                  months, pricing_mode, price),
             )
             plan_id = int(cur.lastrowid)
