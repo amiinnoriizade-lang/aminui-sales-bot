@@ -339,6 +339,7 @@ async def main():
      (method_id,int(order['representative_id'] or 0)))).fetchone()
    if not method: raise ValueError('روش پرداخت نماینده پیدا نشد.')
    method=dict(method)
+   raw=raw.lower()
    result=await asyncio.to_thread(verify_method_transaction,method,raw,expected)
    if not result['valid']:
     reasons={'unconfirmed':'تراکنش هنوز روی زنجیره تأیید نشده است.',
