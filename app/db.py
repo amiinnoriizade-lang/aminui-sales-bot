@@ -531,7 +531,7 @@ async def representative_catalog(path, uid):
   row=await (await db.execute("""SELECT r.id FROM users u JOIN representatives r
    ON r.id=u.representative_id WHERE u.telegram_id=? AND r.active=1""",(int(uid),))).fetchone()
   if not row: return None
-  rows=await (await db.execute("""SELECT id,name,description,protocol,inbound_id,volume_gb,
+  rows=await (await db.execute("""SELECT id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
    months,pricing_mode,price FROM representative_plans
    WHERE representative_id=? AND enabled=1 ORDER BY id""",(int(row['id']),))).fetchall()
   return [dict(x) for x in rows]
