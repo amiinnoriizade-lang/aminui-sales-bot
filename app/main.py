@@ -131,6 +131,17 @@ async def main():
  @dp.callback_query(F.data=='catalog')
  async def catalog(c:CallbackQuery):
   await c.answer()
+  representative_plans=await representative_catalog(cfg.database_path,c.from_user.id)
+  if representative_plans is not None:
+   rows=[]
+   for p in representative_plans:
+    volume='نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"
+    price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
+    label=f"{p['name']} | {volume} | {p['months']} ماه | {price}"
+    rows.append([(label[:64],f"repbuy:{p['id']}")])
+   if not rows:
+    return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
+   return await c.message.answer('پلن‌های اختصاصی نماینده شما:',reply_markup=kb(rows))
   services=await dynamic_services(cfg.database_path)
   ps=await plans(cfg.database_path)
   rows=[]
@@ -145,6 +156,18 @@ async def main():
     rows.append([(f"{p['protocol'].upper()}{(' '+p['transport'].upper()) if p['protocol']=='openvpn' else ''} | {vol} | {p['months']} ماه | {p['price']:,} تومان",f"buy:{p['code']}")])
   if not rows: return await c.message.answer('فعلاً سرویسی تعریف نشده است.')
   await c.message.answer('سرویس موردنظر را انتخاب کنید:',reply_markup=kb(rows))
+ @dp.callback_query(F.data.startswith('repbuy:'))
+ async def buy_representative_plan(c:CallbackQuery,state):
+  await c.answer()
+  try: plan_id=int(c.data.split(':',1)[1])
+  except (TypeError,ValueError): return await c.message.answer('پلن نامعتبر است.')
+  catalog=await representative_catalog(cfg.database_path,c.from_user.id)
+  plan=next((x for x in (catalog or []) if int(x['id'])==plan_id),None)
+  if not plan: return await c.message.answer('این پلن دیگر در دسترس نیست.')
+  await state.update_data(representative_plan_id=plan_id)
+  await state.set_state(Flow.username)
+  await c.message.answer('نام کاربری دلخواه خود را برای این پلن وارد کنید:')
+
  @dp.callback_query(F.data.startswith('service:'))
  async def choose_service(c:CallbackQuery,state):
   await c.answer(); code=c.data.split(':',1)[1]
@@ -187,7 +210,10 @@ async def main():
   data=await state.get_data()
   name=data.get('username','')
   try:
-   if data.get('service_code'):
+   if data.get('representative_plan_id'):
+    oid,plan=await add_representative_plan_order(cfg.database_path,m.from_user.id,
+     int(data['representative_plan_id']),name,code or None)
+   elif data.get('service_code'):
     svc=next((x for x in await dynamic_services(cfg.database_path) if x['code']==data['service_code']),None)
     if not svc: raise ValueError('سرویس پیدا نشد')
     iid=int(svc['inbound_id'] or inbound(svc['protocol'])); remote=await panel.existing_usernames([iid])
