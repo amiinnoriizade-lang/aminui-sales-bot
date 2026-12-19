@@ -151,8 +151,6 @@ CREATE TABLE IF NOT EXISTS representative_crypto_methods(
  toman_per_coin TEXT NOT NULL,decimals INTEGER NOT NULL,confirmations INTEGER NOT NULL DEFAULT 1,
  active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1)),
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_crypto_one_active
- ON representative_crypto_methods(representative_id) WHERE active=1;
 CREATE TABLE IF NOT EXISTS representative_crypto_payments(
  id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,
  representative_id INTEGER NOT NULL,method_id INTEGER NOT NULL,txid TEXT NOT NULL UNIQUE,
