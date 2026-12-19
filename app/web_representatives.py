@@ -626,6 +626,9 @@ def representative_delete(rep_id):
             conn.rollback()
             abort(404)
         if mode == "all":
+            tables = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()}
             telegram_ids = set()
             for table in ("users", "orders", "accounts"):
                 columns = {row[1] for row in conn.execute(
@@ -653,24 +656,33 @@ def representative_delete(rep_id):
             conn.execute("DELETE FROM accounts WHERE representative_id=?", (rep_id,))
             conn.execute("DELETE FROM users WHERE representative_id=?", (rep_id,))
             for telegram_id in telegram_ids:
+                if "support_replies" in tables and "support_messages" in tables:
+                    conn.execute(
+                        "DELETE FROM support_replies WHERE ticket_id IN "
+                        "(SELECT id FROM support_messages WHERE telegram_id=?)",
+                        (telegram_id,),
+                    )
                 for table in (
                     "customer_portal_tokens", "customer_referral_codes",
                     "customer_wallets", "customer_wallet_ledger", "test_claims",
                     "support_messages",
                 ):
-                    conn.execute("DELETE FROM %s WHERE telegram_id=?" % table, (telegram_id,))
-                conn.execute(
-                    "DELETE FROM customer_referrals WHERE invited_telegram_id=? OR referrer_telegram_id=?",
-                    (telegram_id, telegram_id),
-                )
+                    if table in tables:
+                        conn.execute("DELETE FROM %s WHERE telegram_id=?" % table, (telegram_id,))
+                if "customer_referrals" in tables:
+                    conn.execute(
+                        "DELETE FROM customer_referrals WHERE invited_telegram_id=? OR referrer_telegram_id=?",
+                        (telegram_id, telegram_id),
+                    )
             conn.execute("DELETE FROM representative_applications WHERE telegram_id=?",
                          (representative["telegram_id"],))
             for table in (
                 "representative_audit", "representative_ledger",
                 "representative_finance_ledger", "representative_settlements",
-                "representative_contracts",
+                "representative_contracts", "representative_crypto_payments",
             ):
-                conn.execute("DELETE FROM %s WHERE representative_id=?" % table, (rep_id,))
+                if table in tables:
+                    conn.execute("DELETE FROM %s WHERE representative_id=?" % table, (rep_id,))
         # Neither deletion mode calls VPN-UI. Only local representative credentials
         # and active configuration are removed here.
         for table in (
