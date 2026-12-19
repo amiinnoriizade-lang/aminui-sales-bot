@@ -466,6 +466,16 @@ async def representative_catalog(path, uid):
   return [dict(x) for x in rows]
 
 
+async def representative_payment_method(path, uid):
+ async with connect(path) as db:
+  row=await (await db.execute("""SELECT pm.id,pm.label,pm.card_number,pm.cardholder,
+   pm.instructions,pm.active,r.id AS representative_id
+   FROM users u JOIN representatives r ON r.id=u.representative_id
+   JOIN representative_payment_methods pm ON pm.representative_id=r.id
+   WHERE u.telegram_id=? AND r.active=1 AND pm.active=1""",(int(uid),))).fetchone()
+  return dict(row) if row else None
+
+
 async def add_representative_plan_order(path, uid, plan_id, username, promotion_code=None):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')
