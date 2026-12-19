@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import hashlib
 from decimal import Decimal, InvalidOperation, ROUND_UP
 
 import httpx
@@ -15,6 +16,29 @@ TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 BTC_TXID = re.compile(r"^[0-9a-fA-F]{64}$")
 TRON_TXID = re.compile(r"^[0-9a-fA-F]{64}$")
 USDT_TRC20_CONTRACT = "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj"
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _tron_address_hex(value):
+    value = str(value or "").strip()
+    if re.fullmatch(r"41[0-9a-fA-F]{40}", value):
+        return value.lower()
+    if not value.startswith("T") or len(value) != 34:
+        return ""
+    number = 0
+    try:
+        for char in value:
+            number = number * 58 + _BASE58.index(char)
+        raw = number.to_bytes((number.bit_length() + 7) // 8, "big")
+        raw = (b"\x00" * (len(value) - len(value.lstrip("1")))) + raw
+        if len(raw) != 25 or raw[0] != 0x41:
+            return ""
+        checksum = hashlib.sha256(hashlib.sha256(raw[:-4]).digest()).digest()[:4]
+        if checksum != raw[-4:]:
+            return ""
+        return raw[:-4].hex()
+    except (ValueError, OverflowError):
+        return ""
 
 
 def ensure_schema(conn):
@@ -82,12 +106,17 @@ def save_method(conn, representative_id, label, asset, network, address,
             raise ValueError("قرارداد توکن USDT روی شبکه TRON معتبر نیست.")
         token_contract = USDT_TRC20_CONTRACT
         network = "TRC20"
-        if not address.startswith("T") or len(address) != 34:
-            raise ValueError("آدرس کیف پول TRON معتبر نیست.")
+        if not _tron_address_hex(address):
+            raise ValueError("آدرس کیف پول TRON معتبر نیست یا checksum آن صحیح نیست.")
     else:
         raise ValueError("فعلاً فقط Bitcoin و USDT روی شبکه TRC20 با بررسی زنجیره پشتیبانی می‌شوند.")
     if not address or len(address) > 200 or any(ch.isspace() for ch in address):
         raise ValueError("آدرس کیف پول نامعتبر است.")
+    if asset == "BTC" and not (
+        re.fullmatch(r"[13][a-km-zA-HJ-NP-Z1-9]{25,34}", address)
+        or re.fullmatch(r"bc1[ac-hj-np-z02-9]{11,71}", address)
+    ):
+        raise ValueError("آدرس Bitcoin mainnet معتبر به نظر نمی‌رسد.")
     cur = conn.execute(
         """INSERT INTO representative_crypto_methods
         (representative_id,label,asset,network,wallet_address,token_contract,
@@ -180,8 +209,8 @@ def verify_usdt_trc20(txid, address, expected_amount, required_confirmations=20,
     for event in events:
         result = event.get("result") or {}
         if (event.get("event_name") == "Transfer"
-                and str(event.get("contract_address", "")).lower() == str(token_contract).lower()
-                and str(result.get("to", "")).lower() == str(address).lower()):
+                and _tron_address_hex(event.get("contract_address")) == _tron_address_hex(token_contract)
+                and _tron_address_hex(result.get("to")) == _tron_address_hex(address)):
             try:
                 received += Decimal(str(result.get("value", "0"))) / Decimal(10 ** 6)
             except InvalidOperation:
