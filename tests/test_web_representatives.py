@@ -163,6 +163,42 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             self.assertIn(visible, response.data)
             self.assertNotIn(hidden, response.data)
 
+    def test_rep_orders_show_receipt_preview_and_web_review_actions(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE orders SET receipt_file_id='photo-file' WHERE id=11")
+            conn.commit()
+        response = self.client.get("/rep/orders")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'/rep/orders/11/receipt', response.data)
+        self.assertIn(b'/rep/orders/11/approve', response.data)
+        self.assertIn(b'/rep/orders/11/reject', response.data)
+
+    def test_rep_can_approve_own_order_from_web_panel(self):
+        from unittest.mock import patch
+        with patch("app.web_representatives.run_approve_order", return_value="اکانت ساخته شد") as approve:
+            response = self.client.post("/rep/orders/11/approve", data={"_csrf": "test-csrf"})
+        self.assertEqual(response.status_code, 302)
+        approve.assert_called_once_with(11)
+        with sqlite3.connect(self.path) as conn:
+            audit = conn.execute(
+                "SELECT COUNT(*) FROM representative_audit WHERE action='payment_approved_web' AND entity_id='11'"
+            ).fetchone()[0]
+        self.assertEqual(audit, 1)
+
+    def test_rep_cannot_approve_another_representatives_order(self):
+        from unittest.mock import patch
+        with patch("app.web_representatives.run_approve_order") as approve:
+            response = self.client.post("/rep/orders/22/approve", data={"_csrf": "test-csrf"})
+        self.assertEqual(response.status_code, 404)
+        approve.assert_not_called()
+
+    def test_rep_can_reject_own_order_from_web_panel(self):
+        from unittest.mock import patch
+        with patch("app.web_representatives.run_reject_order", return_value="رسید رد شد") as reject:
+            response = self.client.post("/rep/orders/11/reject", data={"_csrf": "test-csrf"})
+        self.assertEqual(response.status_code, 302)
+        reject.assert_called_once_with(11)
+
     def test_rep_cannot_operate_on_another_representatives_account(self):
         response = self.client.post(
             "/rep/accounts/202/disable", data={"_csrf": "test-csrf"}
