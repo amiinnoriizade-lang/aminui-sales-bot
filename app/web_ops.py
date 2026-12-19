@@ -29,6 +29,16 @@ async def _approve_order_async(order_id):
     try:
         if cfg.dry_run:
             raise RuntimeError("ساخت واقعی به دلیل DRY_RUN متوقف شد.")
+        order = await get_order(cfg.database_path, order_id)
+        if not order:
+            raise ValueError("سفارش پیدا نشد.")
+        async with connect(cfg.database_path) as db:
+            crypto_payment = await (await db.execute(
+                "SELECT status FROM representative_crypto_payments WHERE order_id=?",
+                (int(order_id),),
+            )).fetchone()
+        if crypto_payment and crypto_payment["status"] != "verified":
+            raise ValueError("پرداخت رمزارزی هنوز تأیید زنجیره‌ای معتبر ندارد.")
         if not await claim_order(cfg.database_path, order_id):
             raise ValueError("این سفارش قبلاً بررسی شده یا در وضعیت بررسی نیست.")
         order = await get_order(cfg.database_path, order_id)
