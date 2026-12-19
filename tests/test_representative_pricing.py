@@ -163,15 +163,16 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
     async def test_customer_can_choose_volume_for_representative_per_gb_plan(self):
         from app.db import add_representative_plan_order
         async with connect(self.path) as db:
-            await db.execute("""
+            cur = await db.execute("""
                 INSERT INTO representative_plans
                 (representative_id,name,protocol,inbound_id,volume_gb,min_gb,max_gb,
                  months,pricing_mode,price)
                 VALUES(1,'Choose Volume','vless',5,100,5,100,2,'per_gb',15000)
             """)
+            plan_id = int(cur.lastrowid)
             await db.commit()
         order_id, plan = await add_representative_plan_order(
-            self.path, 500, 3, "volume-customer", volume_gb=10
+            self.path, 500, plan_id, "volume-customer", volume_gb=10
         )
         self.assertEqual(plan["volume_gb"], 10)
         self.assertEqual(plan["price"], 300000)
@@ -182,7 +183,7 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row["volume_gb"], row["amount"]), (10, 300000))
         with self.assertRaisesRegex(ValueError, "حجم باید بین"):
             await add_representative_plan_order(
-                self.path, 500, 3, "too-small-volume", volume_gb=2
+                self.path, 500, plan_id, "too-small-volume", volume_gb=2
             )
 
     async def test_custom_plan_inbound_must_be_allowed(self):
