@@ -644,6 +644,7 @@ async def finish_order(path,oid,identity,account_values):
    FROM orders WHERE id=? AND representative_id IS NOT NULL
    ON CONFLICT(order_id) DO UPDATE SET representative_id=excluded.representative_id,
    base_amount=excluded.base_amount,sale_amount=excluded.sale_amount,profit=excluded.profit,status='paid'""",(oid,))
+  await db.execute("UPDATE representative_crypto_payments SET status='paid',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='verified'",(oid,))
   await db.commit()
 async def release_order_for_retry(path,oid,err):
  async with connect(path) as db:
