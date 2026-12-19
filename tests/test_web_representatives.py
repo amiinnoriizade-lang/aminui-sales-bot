@@ -281,5 +281,69 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(row, (50000, 100000, 500000, 4, 75000, 5.0))
 
 
+    def test_rep_can_create_edit_and_toggle_own_custom_plan(self):
+        from unittest.mock import patch
+        inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed"}]
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+            page = self.client.get("/rep/plans")
+            self.assertEqual(page.status_code, 200)
+            created = self.client.post("/rep/plans", data={
+                "_csrf": "test-csrf", "name": "Custom 10G", "description": "My plan",
+                "protocol": "vless", "inbound_id": "4", "volume_gb": "10",
+                "months": "2", "pricing_mode": "per_gb", "price": "15000",
+            })
+        self.assertEqual(created.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT id,price,volume_gb,months,pricing_mode FROM representative_plans WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row[1:], (15000, 10, 2, "per_gb"))
+        plan_id = row[0]
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+            edit_page = self.client.get(f"/rep/plans/{plan_id}/edit")
+            self.assertEqual(edit_page.status_code, 200)
+            updated = self.client.post(f"/rep/plans/{plan_id}/edit", data={
+                "_csrf": "test-csrf", "name": "Custom 20G", "description": "Updated",
+                "inbound_id": "4", "volume_gb": "20", "months": "3",
+                "pricing_mode": "fixed", "price": "120000",
+            })
+        self.assertEqual(updated.status_code, 302)
+        toggled = self.client.post(
+            f"/rep/plans/{plan_id}/toggle", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(toggled.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT name,price,volume_gb,months,enabled FROM representative_plans WHERE id=?",
+                (plan_id,),
+            ).fetchone()
+        self.assertEqual(row, ("Custom 20G", 120000, 20, 3, 0))
+
+    def test_rep_cannot_create_plan_on_inbound_not_allowed_by_admin(self):
+        from unittest.mock import patch
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                "UPDATE representatives SET allowed_inbounds_json='[9]' WHERE id=?",
+                (self.rep_a,),
+            )
+            conn.commit()
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[
+            {"id": 4, "protocol": "vless"},
+        ]):
+            response = self.client.post("/rep/plans", data={
+                "_csrf": "test-csrf", "name": "Forbidden", "description": "",
+                "protocol": "vless", "inbound_id": "4", "volume_gb": "10",
+                "months": "1", "pricing_mode": "fixed", "price": "10000",
+            })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM representative_plans WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
