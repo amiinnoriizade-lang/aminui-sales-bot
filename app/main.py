@@ -26,7 +26,7 @@ from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_per
 from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -787,7 +787,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('💸 درخواست‌های تسویه','admin:settlements'),('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives'),('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts'),('💸 درخواست‌های تسویه','admin:settlements'),('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -860,6 +860,41 @@ async def main():
     await asyncio.to_thread(unlink_staff_telegram,cfg.database_path,sid,str(c.from_user.id))
     return await c.message.answer('اتصال تلگرام اپراتور قطع شد؛ دسترسی او از این لحظه لغو است.',reply_markup=kb([[('فهرست اپراتورها','admin:staff')]]))
    except Exception as e: return await c.message.answer('قطع اتصال ناموفق بود: '+escape(str(e)[:200]))
+  if action=='repcontracts':
+   async with connect(cfg.database_path) as db:
+    plans=await (await db.execute("SELECT * FROM representative_contract_plans ORDER BY id DESC")).fetchall()
+   buttons=[]
+   for p in plans:
+    kind='ماهانه نامحدود' if p['plan_type']=='monthly' else f"هر اکانت {int(p['price_per_account']):,} تومان"
+    price=f"{int(p['price']):,} تومان" if p['plan_type']=='monthly' else f"{p['min_accounts']} تا {p['max_accounts']} اکانت"
+    status='🟢 فعال' if p['enabled'] else '🔴 غیرفعال'
+    buttons.append([(f"{status} | {p['name']} | {kind} | {price}"[:64],f"admin:repcontractedit:{p['id']}")])
+    buttons.append([('🔁 فعال/غیرفعال',f"admin:repcontracttoggle:{p['id']}")])
+   buttons.extend([[('➕ ساخت پلن جدید','admin:repcontractadd')],[('⬅️ بازگشت','admin:home')]])
+   return await c.message.answer('📑 مدیریت پلن‌های قرارداد نمایندگی\\n\\nهر پلن فعال در فرم درخواست نمایندگی کاربران نمایش داده می‌شود.',reply_markup=kb(buttons))
+  if action=='repcontractadd':
+   await state.clear()
+   await state.update_data(rep_contract_plan_edit_id=0)
+   await state.set_state(Flow.rep_contract_plan_form)
+   return await c.message.answer('اطلاعات پلن را در یک پیام و دقیقاً با ۸ بخش جداشده با | بفرستید:\\nنام | توضیحات | نوع | مدت ماه | قیمت کل | قیمت هر اکانت | حداقل اکانت | حداکثر اکانت\\n\\nنوع: monthly یا per_account\\nنمونه نامحدود: طلایی | قرارداد ماهانه | monthly | 1 | 3000000 | 0 | 1 | 1\\nنمونه تعدادی: اقتصادی | قرارداد ۱۰ اکانت | per_account | 1 | 0 | 150000 | 5 | 50\\nلغو: /cancel')
+  if action.startswith('repcontractedit:'):
+   try: pid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    p=await (await db.execute("SELECT * FROM representative_contract_plans WHERE id=?",(pid,))).fetchone()
+   if not p: return await c.message.answer('پلن پیدا نشد.')
+   await state.clear()
+   await state.update_data(rep_contract_plan_edit_id=pid)
+   await state.set_state(Flow.rep_contract_plan_form)
+   return await c.message.answer(f"ویرایش پلن «{escape(p['name'])}»\\nقالب ۸ بخشی را ارسال کن:\\nنام | توضیحات | نوع | مدت ماه | قیمت کل | قیمت هر اکانت | حداقل | حداکثر\\nنوع: monthly یا per_account\\nلغو: /cancel")
+  if action.startswith('repcontracttoggle:'):
+   try: pid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    cur=await db.execute("UPDATE representative_contract_plans SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END,updated_at=CURRENT_TIMESTAMP WHERE id=?",(pid,))
+    await db.commit()
+   if not cur.rowcount: return await c.message.answer('پلن پیدا نشد.')
+   return await c.message.answer('وضعیت پلن تغییر کرد.',reply_markup=kb([[('📑 بازگشت به پلن‌های نمایندگی','admin:repcontracts')],[('⚙️ مدیریت ربات','admin:home')]]))
   if action=='representatives':
    reps=await asyncio.to_thread(representative_list,cfg.database_path); buttons=[]
    for r in reps:
@@ -1618,6 +1653,44 @@ async def main():
   except Exception as e:
    await state.clear(); await m.answer('اتصال ناموفق بود: '+escape(str(e)[:250]))
 
+ @dp.message(Flow.rep_contract_plan_form)
+ async def representative_contract_plan_form(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear()
+   return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear()
+   return await m.answer('عملیات لغو شد.',reply_markup=kb([[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')]]))
+  parts=[x.strip() for x in raw.split('|')]
+  if len(parts)!=8:
+   return await m.answer('باید دقیقاً ۸ بخش با | بفرستی.\\nنام | توضیحات | نوع | مدت ماه | قیمت کل | قیمت هر اکانت | حداقل | حداکثر')
+  name,description,plan_type=parts[:3]
+  try:
+   duration,price,rate,minimum,maximum=map(int,parts[3:])
+   if not 2<=len(name)<=80 or len(description)>500: raise ValueError('نام باید ۲ تا ۸۰ و توضیحات حداکثر ۵۰۰ نویسه باشد.')
+   if not 1<=duration<=120: raise ValueError('مدت باید بین ۱ تا ۱۲۰ ماه باشد.')
+   if plan_type=='monthly':
+    if not 1<=price<=10**12: raise ValueError('قیمت کل پلن ماهانه باید مثبت باشد.')
+    rate,minimum,maximum=0,1,1
+   elif plan_type=='per_account':
+    if not 1<=rate<=10**12 or not 1<=minimum<=maximum<=100000: raise ValueError('قیمت هر اکانت یا محدوده تعداد معتبر نیست.')
+    price=0
+   else: raise ValueError('نوع باید monthly یا per_account باشد.')
+   data=await state.get_data()
+   pid=int(data.get('rep_contract_plan_edit_id',0))
+   async with connect(cfg.database_path) as db:
+    if pid:
+     cur=await db.execute("UPDATE representative_contract_plans SET name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(name,description,plan_type,duration,price,rate,minimum,maximum,pid))
+     if not cur.rowcount: raise ValueError('پلن موردنظر پیدا نشد.')
+    else:
+     await db.execute("INSERT INTO representative_contract_plans(name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts) VALUES(?,?,?,?,?,?,?,?)",(name,description,plan_type,duration,price,rate,minimum,maximum))
+    await db.commit()
+   await state.clear()
+   return await m.answer('✅ پلن قرارداد نمایندگی ذخیره شد. در فهرست درخواست نمایندگی کاربران قابل انتخاب است.',reply_markup=kb([[('📑 مدیریت پلن‌های نمایندگی','admin:repcontracts')],[('⚙️ مدیریت ربات','admin:home')]]))
+  except Exception as exc:
+   return await m.answer('ذخیره انجام نشد: '+escape(str(exc)[:220]))
+ 
  @dp.callback_query(F.data.startswith('tgadmin:'))
  async def telegram_admin_tools(c:CallbackQuery,state):
   action=c.data.split(':',1)[1]
