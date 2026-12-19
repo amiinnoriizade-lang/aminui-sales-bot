@@ -261,8 +261,10 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
                 VALUES(1,?,1,500000,'active','2026-01-01','2099-01-01')
             """,(plan_id,))
             await db.execute("""
-                INSERT INTO accounts(telegram_id,username,protocol,inbound_id,status,representative_id)
-                VALUES(500,'active-a','vless',5,'active',1)
+                INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,
+                  credential_enc,email,volume_gb,expiry_ms,status,representative_id)
+                VALUES(500,'active-a','vless',5,'panel-id','encrypted','active@example.invalid',
+                  10,9999999999999,'active',1)
             """)
             await db.commit()
             with self.assertRaisesRegex(ValueError, "ظرفیت اکانت"):
