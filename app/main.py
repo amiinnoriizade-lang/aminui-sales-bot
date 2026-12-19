@@ -92,7 +92,9 @@ async def main():
   if not plan: return await c.message.answer('این پلن دیگر فعال نیست؛ درخواست را دوباره شروع کنید.')
   await state.update_data(rep_contract_plan_id=plan_id,rep_contract_plan_name=plan['name'],
    rep_contract_plan_type=plan['plan_type'],rep_contract_min=int(plan['min_accounts']),
-   rep_contract_max=int(plan['max_accounts']))
+   rep_contract_max=int(plan['max_accounts']),
+   rep_contract_unit_price=int(plan['price'] if plan['plan_type']=='monthly' else plan['price_per_account']),
+   rep_contract_duration=int(plan['duration_months']))
   if plan['plan_type']=='per_account':
    await state.set_state(Flow.rep_application_quantity)
    return await c.message.answer(f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\nحداکثر: {plan['max_accounts']}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه.")
@@ -133,7 +135,10 @@ async def main():
   markup=kb([[('✅ تأیید درخواست',f'repapp:approve:{application_id}'),('❌ رد درخواست',f'repapp:reject:{application_id}')]])
   plan_label=data.get('rep_contract_plan_name','—')
   plan_type='نامحدود ماهانه' if data.get('rep_contract_plan_type')=='monthly' else f"کاربری · {quantity} اکانت"
-  caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nپلن انتخابی: {escape(str(plan_label))} · {plan_type}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}'
+  contract_amount=int(data.get('rep_contract_unit_price',0))*(1 if data.get('rep_contract_plan_type')=='monthly' else quantity)
+  duration=int(data.get('rep_contract_duration',1))
+  plan_cost=f" · مبلغ قرارداد {contract_amount:,} تومان / {duration} ماه" if data.get('rep_contract_plan_id') else ''
+  caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nپلن انتخابی: {escape(str(plan_label))} · {plan_type}{plan_cost}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}'
   for aid in cfg.admin_ids:
    try: await bot.send_message(aid,caption,reply_markup=markup)
    except Exception: logging.exception('representative application notification failed')
