@@ -531,6 +531,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertIn(b"USDT Wallet", page.data)
 
     def test_admin_can_inspect_and_disable_representative_crypto_wallet(self):
+        self._login_as_admin()
         from app.representative_crypto import ensure_schema, save_method
         with sqlite3.connect(self.path) as conn:
             conn.row_factory = sqlite3.Row
