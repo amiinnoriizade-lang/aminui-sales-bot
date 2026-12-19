@@ -33,9 +33,7 @@ def ensure_schema(conn):
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )""")
-    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_crypto_one_active
-        ON representative_crypto_methods(representative_id)
-        WHERE active=1""")
+    conn.execute("DROP INDEX IF EXISTS idx_rep_crypto_one_active")
     conn.execute("""CREATE TABLE IF NOT EXISTS representative_crypto_payments(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id INTEGER NOT NULL UNIQUE,
@@ -90,10 +88,6 @@ def save_method(conn, representative_id, label, asset, network, address,
         raise ValueError("فعلاً فقط Bitcoin و USDT روی شبکه TRC20 با بررسی زنجیره پشتیبانی می‌شوند.")
     if not address or len(address) > 200 or any(ch.isspace() for ch in address):
         raise ValueError("آدرس کیف پول نامعتبر است.")
-    conn.execute(
-        """UPDATE representative_crypto_methods SET active=0,updated_at=CURRENT_TIMESTAMP
-        WHERE representative_id=?""", (int(representative_id),)
-    )
     cur = conn.execute(
         """INSERT INTO representative_crypto_methods
         (representative_id,label,asset,network,wallet_address,token_contract,
