@@ -209,7 +209,12 @@ async def main():
   if code.lower() in ('بدون کد','ندارم','skip','-','/skip'): code=''
   data=await state.get_data()
   name=data.get('username','')
+  rep_context=await get_user_representative(cfg.database_path,m.from_user.id)
+  rep_payment=await representative_payment_method(cfg.database_path,m.from_user.id)
   try:
+   if rep_context and not rep_payment:
+    raise ValueError('نماینده شما هنوز کارت پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
+
    if data.get('representative_plan_id'):
     oid,plan=await add_representative_plan_order(cfg.database_path,m.from_user.id,
      int(data['representative_plan_id']),name,code or None)
@@ -227,13 +232,18 @@ async def main():
     oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid,code or None)
   except Exception as e:
    return await m.answer('ثبت سفارش انجام نشد: '+escape(str(e)[:250])+'\nاگر کد تخفیف اشتباه است، کد صحیح یا «بدون کد» را وارد کنید.')
-  card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
-  cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
-  paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
+  if rep_context:
+   card_number=rep_payment['card_number']
+   cardholder=rep_payment['cardholder']
+   paytext=rep_payment['instructions']
+  else:
+   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+   cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+   paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
   digits=''.join(ch for ch in str(card_number) if ch.isdigit())
   if len(digits)!=16 or not str(cardholder).strip():
    await state.clear()
-   return await m.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت ۱۶ رقمی و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
+   return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه یا نماینده تکمیل شود.')
   discount=int(plan.get('discount_amount') or 0)
   discount_line=(f'\nتخفیف اعمال‌شده: <b>{discount:,} تومان</b>' if discount else '')
   await state.update_data(order_id=oid)
