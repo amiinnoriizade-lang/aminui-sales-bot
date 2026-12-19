@@ -186,7 +186,6 @@ async def main():
  async def receipt_other(m:Message): await m.answer('لطفاً تصویر رسید را به‌صورت عکس ارسال کنید.')
  @dp.callback_query(F.data.startswith('approve:'))
  async def approve(c:CallbackQuery):
-  await c.answer()
   try: oid=int(c.data.split(':',1)[1])
   except (ValueError,IndexError): return await c.message.answer('شناسه سفارش نامعتبر است.')
   if oid <= 0: return await c.message.answer('شناسه سفارش نامعتبر است.')
@@ -196,6 +195,7 @@ async def main():
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id) if o['representative_id'] else None
   is_owner=bool(rep and int(rep['id'])==int(o['representative_id']))
   if not (is_admin or is_owner): return await c.answer('این سفارش متعلق به نمایندگی شما نیست یا دسترسی ندارید.',show_alert=True)
+  await c.answer()
   if cfg.dry_run: return await c.message.answer('ساخت واقعی مسدود است: DRY_RUN=true. ابتدا API نوشتن پنل را با نسخه دقیق بررسی و سپس DRY_RUN را خاموش کنید.')
   if not await claim_order(cfg.database_path,oid): return await c.message.answer('این سفارش قبلاً بررسی شده یا در وضعیت تأیید نیست.')
   async with connect(cfg.database_path) as db:
