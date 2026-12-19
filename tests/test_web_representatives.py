@@ -487,5 +487,31 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+    def test_admin_can_edit_representative_contract_plan(self):
+        self._login_as_admin()
+        self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "Original", "description": "Old",
+            "plan_type": "monthly", "duration_months": "1", "price": "100000",
+        })
+        with sqlite3.connect(self.path) as conn:
+            plan_id = conn.execute(
+                "SELECT id FROM representative_contract_plans WHERE name='Original'"
+            ).fetchone()[0]
+        page = self.client.get(f"/representative-contract-plans/{plan_id}/edit")
+        self.assertEqual(page.status_code, 200)
+        response = self.client.post(f"/representative-contract-plans/{plan_id}/edit", data={
+            "_csrf": "test-csrf", "name": "Updated", "description": "New",
+            "plan_type": "per_account", "duration_months": "6", "price": "0",
+            "price_per_account": "150000", "min_accounts": "5", "max_accounts": "1000",
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT name,plan_type,duration_months,price_per_account,min_accounts,max_accounts FROM representative_contract_plans WHERE id=?",
+                (plan_id,),
+            ).fetchone()
+        self.assertEqual(row, ("Updated", "per_account", 6, 150000, 5, 1000))
+
+
 if __name__ == "__main__":
     unittest.main()
