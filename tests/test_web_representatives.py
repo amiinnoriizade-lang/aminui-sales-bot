@@ -185,6 +185,65 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertTrue(response.headers.get("Content-Disposition", "").startswith("inline;"))
         fetch.assert_called_once_with("photo-file")
 
+    def test_admin_sidebar_has_representative_management_links(self):
+        self._login_as_admin()
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'href="/representatives"', response.data)
+        self.assertIn(b'href="/representative-applications"', response.data)
+        self.assertIn(b'href="/representative-contract-plans"', response.data)
+
+    def test_admin_can_review_representative_application_from_web(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                """INSERT INTO representative_applications
+                (telegram_id,full_name,contact,note) VALUES(9001,'Applicant Web','09120000000','test request')"""
+            )
+            application_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.commit()
+        listing = self.client.get("/representative-applications")
+        self.assertEqual(listing.status_code, 200)
+        self.assertIn(b"Applicant Web", listing.data)
+        response = self.client.post(
+            f"/representative-applications/{application_id}/review",
+            data={"_csrf": "test-csrf", "decision": "approve"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            app_row = conn.execute(
+                "SELECT status,representative_id FROM representative_applications WHERE id=?",
+                (application_id,),
+            ).fetchone()
+            rep_row = conn.execute(
+                "SELECT username,telegram_id FROM representatives WHERE id=?",
+                (app_row[1],),
+            ).fetchone()
+        self.assertEqual(app_row[0], "approved")
+        self.assertIsNotNone(rep_row)
+        self.assertEqual(rep_row[1], 9001)
+        self.assertTrue(rep_row[0].startswith("tg9001"))
+
+    def test_admin_can_reject_representative_application_from_web(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                "INSERT INTO representative_applications(telegram_id,full_name) VALUES(9002,'Reject Me')"
+            )
+            application_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.commit()
+        response = self.client.post(
+            f"/representative-applications/{application_id}/review",
+            data={"_csrf": "test-csrf", "decision": "reject"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            status = conn.execute(
+                "SELECT status FROM representative_applications WHERE id=?",
+                (application_id,),
+            ).fetchone()[0]
+        self.assertEqual(status, "rejected")
+
     def test_admin_can_open_representative_contract_plan_management_from_representatives(self):
         self._login_as_admin()
         listing = self.client.get("/representatives")
