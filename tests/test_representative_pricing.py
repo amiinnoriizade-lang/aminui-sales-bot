@@ -209,5 +209,20 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(commissions, 0)
 
 
+    async def test_active_representative_card_is_returned_for_referred_customer(self):
+        from app.db import representative_payment_method
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representative_payment_methods
+                (representative_id,label,card_number,cardholder,active)
+                VALUES(1,'Main Card','6037990012345678','Rep One',1)
+            """)
+            await db.commit()
+        method = await representative_payment_method(self.path, 500)
+        self.assertEqual(method["representative_id"], 1)
+        self.assertEqual(method["card_number"], "6037990012345678")
+        self.assertIsNone(await representative_payment_method(self.path, 999))
+
+
 if __name__ == "__main__":
     unittest.main()
