@@ -404,5 +404,34 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(active, 1)
 
 
+    def test_admin_can_view_and_disable_representative_payment_method(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""
+                INSERT INTO representative_payment_methods
+                (representative_id,label,card_number,cardholder,active)
+                VALUES(?,?,?,?,1)
+            """, (self.rep_a, "Card", "6037990012345678", "Rep A"))
+            conn.commit()
+            method_id = conn.execute(
+                "SELECT id FROM representative_payment_methods WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
+        page = self.client.get(f"/representatives/{self.rep_a}/payments")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"6037990012345678", page.data)
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/payments/{method_id}/disable",
+            data={"_csrf": "test-csrf"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_payment_methods WHERE id=?",
+                (method_id,),
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
