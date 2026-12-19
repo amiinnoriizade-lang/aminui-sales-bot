@@ -24,6 +24,12 @@ class VPNUIClient:
   if r.status_code==404:
    self._logged_in=False; await self.login(); r=await self.http.request(method,self.base_url+path,**kwargs)
   return await self._json(r)
+ async def reseller_balance(self):
+  d=await self.request('GET','/panel/api/inbounds/resellerBalance')
+  obj=d.get('obj') if isinstance(d,dict) else None
+  if not isinstance(obj,dict) or obj.get('isReseller') is not True:
+   raise VPNUIError('این حساب VPN-UI نماینده فروش فعال نیست؛ حساب Reseller را بررسی کنید.')
+  return obj
  async def list_inbounds(self):
   d=await self.request('GET','/panel/api/inbounds/list'); o=d.get('obj') if isinstance(d,dict) else None
   if not isinstance(o,list): raise VPNUIError('ساختار لیست Inbound نامعتبر است.')
