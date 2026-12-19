@@ -191,6 +191,34 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
         )
         conn.close()
 
+    def test_application_selects_per_account_contract_and_assigns_capacity_on_approval(self):
+        from app.telegram_representatives import (
+            submit_representative_application, review_representative_application,
+        )
+        conn = sqlite3.connect(self.path)
+        conn.execute("""INSERT INTO representative_contract_plans
+            (name,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
+            VALUES('Ten seats','per_account',1,0,150000,5,50)""")
+        plan_id = conn.execute(
+            "SELECT id FROM representative_contract_plans WHERE name='Ten seats'"
+        ).fetchone()[0]
+        conn.commit()
+        conn.close()
+        application_id = submit_representative_application(
+            self.path, 8124, "Applicant Two", "", "", plan_id, 10
+        )
+        result = review_representative_application(
+            self.path, application_id, True, "admin-1"
+        )
+        self.assertEqual(result["credentials"]["contract"]["amount"], 1500000)
+        conn = sqlite3.connect(self.path)
+        contract = conn.execute(
+            """SELECT quantity,amount,status FROM representative_contracts
+            WHERE representative_id=?""", (result["representative_id"],)
+        ).fetchone()
+        self.assertEqual(contract, (10, 1500000, "active"))
+        conn.close()
+
     def test_application_rejection_does_not_create_representative(self):
         from app.telegram_representatives import (
             submit_representative_application, review_representative_application,
