@@ -425,10 +425,15 @@ async def main():
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id) if o['representative_id'] else None
   is_owner=bool(rep and int(rep['id'])==int(o['representative_id']))
   if not (is_admin or is_owner): return await c.answer('این سفارش متعلق به نمایندگی شما نیست یا دسترسی ندارید.',show_alert=True)
+  async with connect(cfg.database_path) as db:
+   crypto_payment=await (await db.execute("SELECT status FROM representative_crypto_payments WHERE order_id=?",(oid,))).fetchone()
+  if crypto_payment and crypto_payment['status']!='verified':
+   return await c.answer('پرداخت رمزارزی هنوز تأیید زنجیره‌ای معتبر ندارد.',show_alert=True)
   await c.answer()
   if cfg.dry_run: return await c.message.answer('ساخت واقعی مسدود است: DRY_RUN=true. ابتدا API نوشتن پنل را با نسخه دقیق بررسی و سپس DRY_RUN را خاموش کنید.')
   if not await claim_order(cfg.database_path,oid): return await c.message.answer('این سفارش قبلاً بررسی شده یا در وضعیت تأیید نیست.')
   async with connect(cfg.database_path) as db:
+   await db.execute("UPDATE representative_crypto_payments SET reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='verified'",(str(c.from_user.id),oid))
    await db.execute("INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) SELECT representative_id,?,?,?,'order',?,'تأیید رسید و شروع ساخت حساب' FROM orders WHERE id=? AND representative_id IS NOT NULL",
     ('admin' if is_admin else 'representative',str(c.from_user.id),'payment_approved',str(oid),oid))
    await db.commit()
@@ -446,6 +451,7 @@ async def main():
   async with connect(cfg.database_path) as db:
    cur=await db.execute("UPDATE orders SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='review'",(oid,))
    if cur.rowcount:
+    await db.execute("UPDATE representative_crypto_payments SET status='rejected',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status IN ('verified','submitted')",(str(c.from_user.id),oid))
     await db.execute("UPDATE promotion_redemptions SET status='released' WHERE order_id=? AND status='reserved'",(oid,))
     await db.execute("INSERT INTO representative_audit(representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?,?)",
      (o['representative_id'],'admin' if is_admin else 'representative',str(c.from_user.id),'payment_rejected','order',str(oid),'رد رسید پرداخت'))
