@@ -1084,8 +1084,9 @@ def representative_admin_payments(rep_id):
         ensure_rep_crypto_schema(conn)
         crypto_methods = list_rep_crypto_methods(conn, rep_id)
         crypto_payments = conn.execute(
-            """SELECT p.*,o.username,o.amount AS order_amount
+            """SELECT p.*,o.username,o.amount AS order_amount,m.asset,m.network
             FROM representative_crypto_payments p JOIN orders o ON o.id=p.order_id
+            JOIN representative_crypto_methods m ON m.id=p.method_id
             WHERE p.representative_id=? ORDER BY p.id DESC LIMIT 200""", (rep_id,)
         ).fetchall()
     body = '<section class="glass panel"><h3>روش‌های پرداخت · ' + escape(rep["display_name"]) + '</h3>'
@@ -1115,11 +1116,11 @@ def representative_admin_payments(rep_id):
             f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td><td>{action}</td></tr>'
         )
     body += '</table></section><section class="glass panel"><h3>پرداخت‌های رمزارزی و وضعیت بررسی</h3>'
-    body += '<table><tr><th>سفارش</th><th>مشتری</th><th>مبلغ تومان</th><th>TXID</th><th>مقدار دریافت‌شده</th><th>تأییدها</th><th>وضعیت</th><th>بررسی‌کننده</th></tr>'
+    body += '<table><tr><th>سفارش</th><th>مشتری</th><th>مبلغ تومان</th><th>ارز/شبکه</th><th>TXID</th><th>مقدار دریافت‌شده</th><th>تأییدها</th><th>وضعیت</th><th>بررسی‌کننده</th></tr>'
     for row in crypto_payments:
         body += (
             f'<tr><td>#{int(row["order_id"])}</td><td>{escape(row["username"])}</td>'
-            f'<td>{int(row["order_amount"]):,}</td><td><code>{escape(row["txid"])}</code></td>'
+            f'<td>{int(row["order_amount"]):,}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td><td><code>{escape(row["txid"])}</code></td>'
             f'<td>{escape(row["verified_amount"])}</td><td>{int(row["confirmations"])}</td>'
             f'<td>{escape(row["status"])}</td><td>{escape(row["reviewed_by"] or "—")}</td></tr>'
         )
