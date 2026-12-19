@@ -24,8 +24,9 @@ from .branding import validate_brand_name, validate_brand_tagline, validate_hex_
 from .telegram_ops import parse_renewal_days, parse_sales_reminder_hours, validate_sales_reminder_template
 from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_permission, staff_list, link_staff_telegram, unlink_staff_telegram
 from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
+from .representative_crypto import quote_crypto, verify_method_transaction
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_application=State(); username=State(); coupon=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_application=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -211,11 +212,17 @@ async def main():
   name=data.get('username','')
   rep_context=None
   rep_payment=None
+  rep_crypto_methods=[]
   try:
    rep_context=await get_user_representative(cfg.database_path,m.from_user.id)
    rep_payment=await representative_payment_method(cfg.database_path,m.from_user.id)
-   if rep_context and not rep_payment:
-    raise ValueError('نماینده شما هنوز کارت پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
+   if rep_context:
+    async with connect(cfg.database_path) as db:
+     rep_crypto_methods=[dict(x) for x in await (await db.execute(
+      "SELECT * FROM representative_crypto_methods WHERE representative_id=? AND active=1 ORDER BY id DESC",
+      (int(rep_context['id']),))).fetchall()]
+    if not rep_payment and not rep_crypto_methods:
+     raise ValueError('نماینده شما هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
 
    if data.get('representative_plan_id'):
     rep_plans=await representative_catalog(cfg.database_path,m.from_user.id)
@@ -240,24 +247,149 @@ async def main():
     oid,plan=await add_order(cfg.database_path,m.from_user.id,p['code'],name,iid,code or None)
   except Exception as e:
    return await m.answer('ثبت سفارش انجام نشد: '+escape(str(e)[:250])+'\nاگر کد تخفیف اشتباه است، کد صحیح یا «بدون کد» را وارد کنید.')
-  if rep_context:
-   card_number=rep_payment['card_number']
-   cardholder=rep_payment['cardholder']
-   paytext=rep_payment['instructions']
-  else:
-   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
-   cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
-   paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
-  digits=''.join(ch for ch in str(card_number) if ch.isdigit())
-  if len(digits)!=16 or not str(cardholder).strip():
-   await state.clear()
-   return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه یا نماینده تکمیل شود.')
   discount=int(plan.get('discount_amount') or 0)
   discount_line=(f'\nتخفیف اعمال‌شده: <b>{discount:,} تومان</b>' if discount else '')
   await state.update_data(order_id=oid)
+  if rep_context:
+   choices=[]
+   if rep_payment:
+    choices.append([('💳 کارت‌به‌کارت',f'reppay:card:{oid}')])
+   for method in rep_crypto_methods:
+    choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
+   await state.set_state(Flow.payment_choice)
+   return await m.answer(
+    f'سفارش #{oid} ثبت شد.\nپروتکل: {plan["protocol"].upper()}\n'
+    f'حجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\n'
+    f'مبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\n'
+    'روش پرداخت را انتخاب کنید:', reply_markup=kb(choices))
+  card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+  cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+  paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
+  digits=''.join(ch for ch in str(card_number) if ch.isdigit())
+  if len(digits)!=16 or not str(cardholder).strip():
+   await state.clear()
+   return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه تکمیل شود.')
   await state.set_state(Flow.receipt)
   card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
   await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {plan["protocol"].upper()}\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+
+ @dp.callback_query(F.data.startswith('reppay:'))
+ async def representative_payment_choice(c:CallbackQuery,state):
+  parts=c.data.split(':')
+  try:
+   oid=int(parts[2])
+   order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt':
+    return await c.answer('این سفارش دیگر در انتظار پرداخت نیست.',show_alert=True)
+   rep=await get_user_representative(cfg.database_path,c.from_user.id)
+   if not rep or int(order['representative_id'] or 0)!=int(rep['id']):
+    return await c.answer('این سفارش متعلق به نمایندگی شما نیست.',show_alert=True)
+   if parts[1]=='card':
+    method=await representative_payment_method(cfg.database_path,c.from_user.id)
+    if not method: return await c.answer('کارت فعال پیدا نشد.',show_alert=True)
+    await c.answer()
+    await state.update_data(order_id=oid)
+    await state.set_state(Flow.receipt)
+    return await c.message.answer(
+     f'پرداخت سفارش #{oid}\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\n'
+     f'شماره کارت: <code>{escape(str(method["card_number"]))}</code>\n'
+     f'به نام: <b>{escape(str(method["cardholder"]))}</b>\n{escape(str(method["instructions"]))}\n\n'
+     'پس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+   if parts[1]=='crypto' and len(parts)==4:
+    method_id=int(parts[3])
+    async with connect(cfg.database_path) as db:
+     method=await (await db.execute(
+      "SELECT * FROM representative_crypto_methods WHERE id=? AND representative_id=? AND active=1",
+      (method_id,int(rep['id'])))).fetchone()
+    if not method: return await c.answer('کیف پول دیگر فعال نیست.',show_alert=True)
+    method=dict(method)
+    expected=quote_crypto(int(order['amount']),method['toman_per_coin'],method['decimals'])
+    await c.answer()
+    await state.update_data(order_id=oid,crypto_method_id=method_id,crypto_expected=expected)
+    await state.set_state(Flow.crypto_txid)
+    return await c.message.answer(
+     f'پرداخت سفارش #{oid}\nارز: <b>{method["asset"]} / {method["network"]}</b>\n'
+     f'مبلغ دقیق: <code>{expected}</code> {method["asset"]}\n'
+     f'آدرس مقصد:\n<code>{escape(method["wallet_address"])}</code>\n\n'
+     'پس از انتقال، شناسه تراکنش (TXID) را ارسال کنید. تراکنش به‌صورت خودکار روی شبکه بررسی می‌شود؛ '
+     'پس از رسیدن به تعداد تأیید لازم، نماینده یا مدیر باید پرداخت را نهایی کند.')
+   return await c.answer('روش پرداخت نامعتبر است.',show_alert=True)
+  except Exception as exc:
+   logging.exception('representative payment choice failed')
+   return await c.answer(str(exc)[:180],show_alert=True)
+
+ @dp.message(Flow.crypto_txid)
+ async def representative_crypto_txid(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear()
+   return await m.answer('ثبت شناسه تراکنش لغو شد؛ سفارش همچنان در انتظار پرداخت است.')
+  data=await state.get_data()
+  try:
+   oid=int(data.get('order_id') or 0)
+   method_id=int(data.get('crypto_method_id') or 0)
+   expected=str(data.get('crypto_expected') or '')
+   order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(m.from_user.id) or order['status']!='awaiting_receipt':
+    await state.clear()
+    return await m.answer('این سفارش دیگر در انتظار پرداخت نیست.')
+   async with connect(cfg.database_path) as db:
+    method=await (await db.execute(
+     "SELECT * FROM representative_crypto_methods WHERE id=? AND representative_id=?",
+     (method_id,int(order['representative_id'] or 0)))).fetchone()
+   if not method: raise ValueError('روش پرداخت نماینده پیدا نشد.')
+   method=dict(method)
+   result=await asyncio.to_thread(verify_method_transaction,method,raw,expected)
+   if not result['valid']:
+    reasons={'unconfirmed':'تراکنش هنوز روی زنجیره تأیید نشده است.',
+     'confirmations':'تعداد تأییدهای شبکه هنوز کافی نیست.',
+     'amount_mismatch':'مبلغ دریافت‌شده با مبلغ فاکتور مطابقت ندارد.',
+     'not_successful':'تراکنش موفق و نهایی نیست.'}
+    return await m.answer(reasons.get(result['reason'],'تراکنش تأیید نشد.')+
+     f'\nتأییدهای فعلی: {result["confirmations"]}\nپس از تکمیل شرایط، همین TXID را دوباره ارسال کنید.')
+   async with connect(cfg.database_path) as db:
+    await db.execute('BEGIN IMMEDIATE')
+    current=await (await db.execute("SELECT status FROM orders WHERE id=? AND telegram_id=?",(oid,int(m.from_user.id)))).fetchone()
+    if not current or current['status']!='awaiting_receipt':
+     await db.rollback()
+     await state.clear()
+     return await m.answer('وضعیت سفارش تغییر کرده است؛ پرداخت دوباره ثبت نشد.')
+    await db.execute("""INSERT INTO representative_crypto_payments
+     (order_id,representative_id,method_id,txid,expected_amount,verified_amount,confirmations,status)
+     VALUES(?,?,?,?,?,?,?,'verified')""",
+     (oid,int(order['representative_id']),method_id,raw,expected,result['amount'],int(result['confirmations'])))
+    await db.execute("UPDATE orders SET status='review',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='awaiting_receipt'",(oid,))
+    await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
+     (order_id,telegram_id,amount,method,reference,status,reconciled_by)
+     VALUES(?,?,?,'representative_crypto',?,'matched','on_chain_verification')""",
+     (oid,int(m.from_user.id),int(order['amount']),raw))
+    await db.execute("""INSERT INTO representative_audit
+     (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+     VALUES(?,'system','blockchain','crypto_tx_verified','order',?,?)""",
+     (int(order['representative_id']),str(oid),f'{method["asset"]}/{method["network"]}; confirmations={result["confirmations"]}'))
+    await db.commit()
+   await state.clear()
+   caption=(f'پرداخت رمزارزی تأیید زنجیره‌ای سفارش #{oid}\n'
+    f'مشتری: {m.from_user.id}\nنام کاربری: {escape(order["username"])}\n'
+    f'مبلغ فاکتور: {int(order["amount"]):,} تومان\n'
+    f'TXID: <code>{escape(raw)}</code>\n'
+    f'مقدار دریافت‌شده: {result["amount"]} {method["asset"]}\n'
+    f'تأییدهای شبکه: {result["confirmations"]}\n'
+    'برای تحویل اکانت، تأیید نهایی لازم است.')
+   markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد پرداخت',f'reject:{oid}')]])
+   async with connect(cfg.database_path) as db:
+    rr=await (await db.execute('SELECT telegram_id FROM representatives WHERE id=? AND active=1',(int(order['representative_id']),))).fetchone()
+   if rr and rr['telegram_id']:
+    try: await bot.send_message(int(rr['telegram_id']),caption,reply_markup=markup)
+    except Exception: logging.exception('crypto payment notification to representative failed')
+   for aid in cfg.admin_ids:
+    try: await bot.send_message(aid,caption+'\nنسخه نظارتی مدیر',reply_markup=markup)
+    except Exception: logging.exception('crypto payment notification to admin failed')
+   await m.answer('تراکنش روی شبکه بررسی شد و تأییدهای لازم را دارد. پرداخت برای تأیید نهایی به نماینده و مدیر ارسال شد.')
+  except Exception as exc:
+   logging.exception('representative crypto payment verification failed')
+   await m.answer('بررسی تراکنش انجام نشد: '+escape(str(exc)[:220])+'\nدر صورت شلوغی API شبکه، کمی بعد دوباره TXID را ارسال کنید.')
+
  @dp.message(Flow.receipt,F.photo)
  async def receipt(m:Message,state):
   d=await state.get_data(); oid=d.get('order_id')
