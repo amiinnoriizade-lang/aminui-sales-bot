@@ -442,6 +442,60 @@ async def add_order(path,uid,plan,username,inbound,promotion_code=None):
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
   await _enqueue_payment_reminders(db,cur.lastrowid,uid)
   await db.commit(); plan_data=dict(p); plan_data['price']=amount; plan_data['discount_amount']=promo[1] if promo else 0; return cur.lastrowid,plan_data
+async def representative_catalog(path, uid):
+ async with connect(path) as db:
+  row=await (await db.execute("""SELECT r.id FROM users u JOIN representatives r
+   ON r.id=u.representative_id WHERE u.telegram_id=? AND r.active=1""",(int(uid),))).fetchone()
+  if not row: return None
+  rows=await (await db.execute("""SELECT id,name,description,protocol,inbound_id,volume_gb,
+   months,pricing_mode,price FROM representative_plans
+   WHERE representative_id=? AND enabled=1 ORDER BY id""",(int(row['id']),))).fetchall()
+  return [dict(x) for x in rows]
+
+
+async def add_representative_plan_order(path, uid, plan_id, username, promotion_code=None):
+ async with connect(path) as db:
+  await db.execute('BEGIN IMMEDIATE')
+  user=await (await db.execute("SELECT representative_id FROM users WHERE telegram_id=?",(int(uid),))).fetchone()
+  rid=int(user['representative_id']) if user and user['representative_id'] is not None else None
+  if not rid: raise ValueError('این حساب به نمایندگی متصل نیست.')
+  plan=await (await db.execute("""SELECT * FROM representative_plans
+   WHERE id=? AND representative_id=? AND enabled=1""",(int(plan_id),rid))).fetchone()
+  if not plan: raise ValueError('پلن نماینده دیگر فعال یا در دسترس نیست.')
+  protocol=str(plan['protocol']).lower()
+  inbound=int(plan['inbound_id'])
+  volume=int(plan['volume_gb'])
+  months=int(plan['months'])
+  if plan['pricing_mode']=='per_gb':
+   if volume<=0: raise ValueError('پلن قیمت‌گذاری حجمی باید حجم مشخص داشته باشد.')
+   base_amount=volume*int(plan['price'])*months
+  else:
+   base_amount=int(plan['price'])
+  if base_amount<=0 or base_amount>10**12: raise ValueError('قیمت پلن نامعتبر است.')
+  amount,promo=await _promotion_price(db,int(uid),base_amount,promotion_code)
+  await _validate_representative_sale(db,int(uid),protocol,inbound,amount=amount)
+  if not await (await db.execute("SELECT 1 FROM representatives WHERE id=? AND active=1",(rid,))).fetchone():
+   raise ValueError('نمایندگی غیرفعال است.')
+  if await (await db.execute("SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE",(username,))).fetchone():
+   raise ValueError('این نام کاربری قبلاً استفاده شده است.')
+  if await (await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))).fetchone():
+   raise ValueError('این نام کاربری در یک سفارش دیگر رزرو شده است.')
+  cur=await db.execute("""INSERT INTO orders
+   (telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,
+    base_amount,transport,representative_id,representative_plan_id)
+   VALUES(?,?,?,?,?,?,?,?,0,?, ?,?)""",
+   (int(uid),f"rep-{int(plan_id)}",username,protocol,inbound,volume,months,
+    amount,'tcp' if protocol=='openvpn' else 'udp',rid,int(plan_id)))
+  oid=int(cur.lastrowid)
+  if promo:
+   await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],int(uid),oid,promo[1]))
+  await _enqueue_payment_reminders(db,oid,int(uid))
+  await db.commit()
+  result=dict(plan)
+  result.update({"price":amount,"discount_amount":promo[1] if promo else 0})
+  return oid,result
+
+
 async def get_user_representative(path,uid):
  async with connect(path) as db:
   return await (await db.execute("""SELECT r.id,r.display_name,r.brand_name,r.support_contact,
