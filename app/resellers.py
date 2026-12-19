@@ -147,10 +147,19 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                 CHECK(status IN ('pending','approved','rejected')),
             representative_id INTEGER,
             reviewed_by TEXT NOT NULL DEFAULT '',
+            contract_plan_id INTEGER,
+            requested_quantity INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             reviewed_at TEXT
         )
     """)
+    application_columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(representative_applications)"
+    ).fetchall()}
+    if "contract_plan_id" not in application_columns:
+        conn.execute("ALTER TABLE representative_applications ADD COLUMN contract_plan_id INTEGER")
+    if "requested_quantity" not in application_columns:
+        conn.execute("ALTER TABLE representative_applications ADD COLUMN requested_quantity INTEGER NOT NULL DEFAULT 1")
     conn.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_application_pending_user
         ON representative_applications(telegram_id) WHERE status='pending'
@@ -165,6 +174,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             inbound_id INTEGER NOT NULL,
             volume_gb INTEGER NOT NULL CHECK(volume_gb >= 0),
             months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
+            min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb >= 1),
+            max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb >= min_gb),
             pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),
             price INTEGER NOT NULL CHECK(price > 0),
             enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
@@ -173,6 +184,15 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             UNIQUE(representative_id,name COLLATE NOCASE)
         )
     """)
+    plan_columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(representative_plans)"
+    ).fetchall()}
+    if "min_gb" not in plan_columns:
+        conn.execute("ALTER TABLE representative_plans ADD COLUMN min_gb INTEGER NOT NULL DEFAULT 1")
+    if "max_gb" not in plan_columns:
+        conn.execute("ALTER TABLE representative_plans ADD COLUMN max_gb INTEGER NOT NULL DEFAULT 10000")
+    conn.execute("UPDATE representative_plans SET min_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 1 END WHERE min_gb=1")
+    conn.execute("UPDATE representative_plans SET max_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 10000 END WHERE max_gb=10000")
     conn.execute("""
         CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog
         ON representative_plans(representative_id,enabled,id)

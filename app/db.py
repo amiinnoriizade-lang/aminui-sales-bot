@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS representative_plans(
  protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL,
  volume_gb INTEGER NOT NULL CHECK(volume_gb>=0),
  months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
+ min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1), max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb>=min_gb),
  pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),
  price INTEGER NOT NULL CHECK(price>0),
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
@@ -141,6 +142,7 @@ CREATE TABLE IF NOT EXISTS representative_applications(
  full_name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
  representative_id INTEGER, reviewed_by TEXT NOT NULL DEFAULT '',
+ contract_plan_id INTEGER, requested_quantity INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_application_pending_user
  ON representative_applications(telegram_id) WHERE status='pending';
@@ -178,6 +180,16 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  # Additive migrations for representative self-service plans and applications.
+  for table, definitions in (
+   ('representative_plans', (('min_gb','INTEGER NOT NULL DEFAULT 1'),('max_gb','INTEGER NOT NULL DEFAULT 10000'))),
+   ('representative_applications', (('contract_plan_id','INTEGER'),('requested_quantity','INTEGER NOT NULL DEFAULT 1'))),
+  ):
+   cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
+   for col,definition in definitions:
+    if col not in cols: await db.execute('ALTER TABLE '+table+' ADD COLUMN '+col+' '+definition)
+  await db.execute("UPDATE representative_plans SET min_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 1 END WHERE min_gb=1")
+  await db.execute("UPDATE representative_plans SET max_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 10000 END WHERE max_gb=10000")
   # Representative tables are local to this installation; no fixed server IDs.
   await db.execute("""CREATE TABLE IF NOT EXISTS representatives(
    id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -519,7 +531,7 @@ async def representative_catalog(path, uid):
   row=await (await db.execute("""SELECT r.id FROM users u JOIN representatives r
    ON r.id=u.representative_id WHERE u.telegram_id=? AND r.active=1""",(int(uid),))).fetchone()
   if not row: return None
-  rows=await (await db.execute("""SELECT id,name,description,protocol,inbound_id,volume_gb,
+  rows=await (await db.execute("""SELECT id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
    months,pricing_mode,price FROM representative_plans
    WHERE representative_id=? AND enabled=1 ORDER BY id""",(int(row['id']),))).fetchall()
   return [dict(x) for x in rows]
@@ -535,7 +547,7 @@ async def representative_payment_method(path, uid):
   return dict(row) if row else None
 
 
-async def add_representative_plan_order(path, uid, plan_id, username, promotion_code=None):
+async def add_representative_plan_order(path, uid, plan_id, username, promotion_code=None, volume_gb=None):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')
   user=await (await db.execute("SELECT representative_id FROM users WHERE telegram_id=?",(int(uid),))).fetchone()
@@ -549,7 +561,10 @@ async def add_representative_plan_order(path, uid, plan_id, username, promotion_
   volume=int(plan['volume_gb'])
   months=int(plan['months'])
   if plan['pricing_mode']=='per_gb':
-   if volume<=0: raise ValueError('پلن قیمت‌گذاری حجمی باید حجم مشخص داشته باشد.')
+   try: volume=int(volume_gb if volume_gb is not None else plan['volume_gb'])
+   except (TypeError,ValueError): raise ValueError('حجم انتخابی معتبر نیست.')
+   minimum=int(plan['min_gb'] or 1); maximum=int(plan['max_gb'] or 10000)
+   if not minimum<=volume<=maximum: raise ValueError(f'حجم باید بین {minimum} تا {maximum} گیگابایت باشد.')
    base_amount=volume*int(plan['price'])*months
   else:
    base_amount=int(plan['price'])
@@ -574,7 +589,7 @@ async def add_representative_plan_order(path, uid, plan_id, username, promotion_
   await _enqueue_payment_reminders(db,oid,int(uid))
   await db.commit()
   result=dict(plan)
-  result.update({"price":amount,"discount_amount":promo[1] if promo else 0})
+  result.update({"volume_gb":volume,"price":amount,"discount_amount":promo[1] if promo else 0})
   return oid,result
 
 

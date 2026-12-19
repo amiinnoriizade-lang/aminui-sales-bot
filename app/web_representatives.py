@@ -10,6 +10,7 @@ from html import escape
 from flask import abort, flash, redirect, request, session
 
 from .web import app, auth, check, db, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds
+from .web_ops import run_approve_order, run_reject_order
 from .representative_finance import (
     ensure_finance_schema, wallet_balance, available_balance, adjust_wallet,
     request_settlement, process_settlement,
@@ -96,16 +97,16 @@ def representative_contract_plans_admin():
           FROM representative_contracts c JOIN representatives r ON r.id=c.representative_id
           JOIN representative_contract_plans p ON p.id=c.plan_id ORDER BY c.id DESC LIMIT 200""").fetchall()
     rep_options = "".join(f'<option value="{r["id"]}">{escape(r["display_name"])}</option>' for r in reps)
-    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
+    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"ماهانه نامحدود" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
     body = (
         '<section class="glass panel"><h3>ساخت پلن نمایندگی</h3>'
         '<form method="post" action="/representative-contract-plans/create" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
         '<div><label>توضیحات</label><input class="field" name="description" maxlength="500"></div>'
-        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">اشتراکی / ماهانه</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
+        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">ماهانه نامحدود</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="duration_months" min="1" max="120" value="1" required></div>'
-        '<div><label>قیمت کل پلن اشتراکی (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
+        '<div><label>قیمت کل پنل ماهانه نامحدود (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
         '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
         '<div><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
         '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
@@ -191,7 +192,7 @@ def representative_contract_plan_edit_page(plan_id):
         f'<input type="hidden" name="_csrf" value="{token()}">'
         f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
         f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
-        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>اشتراکی</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
+        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
         f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
         f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
         f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
@@ -539,7 +540,9 @@ def representative_plans_page():
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
         '<div><label>پروتکل</label><select class="field" name="protocol" required>' + protocol_options + '</select></div>'
         '<div><label>Inbound مجاز</label><select class="field" name="inbound_id" required>' + inbound_options + '</select></div>'
-        '<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
+        '<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
+        '<div><label>حداقل حجم برای قیمت‌گذاری هر گیگ</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="1" required></div>'
+        '<div><label>حداکثر حجم قابل انتخاب مشتری</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="1000" required></div>'
         '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
         '<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed">قیمت ثابت</option><option value="per_gb">قیمت هر گیگ در ماه</option></select></div>'
         '<div><label>مبلغ / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
@@ -549,8 +552,8 @@ def representative_plans_page():
         '<table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for row in rows:
-        volume = "نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'
-        price = f'{row["price"]:,} تومان' + (" / GB / ماه" if row["pricing_mode"] == "per_gb" else "")
+        volume = (f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB' if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
+        price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
         body += (
             f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td>'
             f'<td>{volume}</td><td>{row["months"]}</td><td>{price}</td>'
@@ -577,14 +580,22 @@ def representative_plan_create():
         months = int(request.form.get("months", "1"))
         pricing_mode = request.form.get("pricing_mode", "fixed")
         price = int(request.form.get("price", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "10000"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
         if protocol not in ("vless", "l2tp", "openvpn"):
             raise ValueError("پروتکل پشتیبانی نمی‌شود.")
         if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
             raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
-        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
-            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if pricing_mode not in ("fixed", "per_gb"):
+            raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
+        if pricing_mode == "per_gb":
+            if not 1 <= min_gb <= max_gb <= 10000:
+                raise ValueError("بازه حجم انتخابی باید بین ۱ تا ۱۰۰۰۰ گیگابایت باشد.")
+            volume_gb = max_gb
+        else:
+            min_gb = max_gb = max(1, volume_gb)
         if not 1 <= price <= 10**12:
             raise ValueError("قیمت پلن نامعتبر است.")
         with closing(db()) as conn:
@@ -615,9 +626,9 @@ def representative_plan_create():
                     raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             cur = conn.execute(
                 """INSERT INTO representative_plans
-                (representative_id,name,description,protocol,inbound_id,volume_gb,
-                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?)""",
-                (_rep_id(), name, description, protocol, inbound_id, volume_gb,
+                (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
+                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (_rep_id(), name, description, protocol, inbound_id, volume_gb,min_gb,max_gb,
                  months, pricing_mode, price),
             )
             plan_id = int(cur.lastrowid)
@@ -651,7 +662,9 @@ def representative_plan_edit_page(plan_id):
         f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
         f'<div><label>پروتکل</label><input class="field" value="{escape(row["protocol"].upper())}" disabled></div>'
         f'<div><label>Inbound</label><input class="field" type="number" name="inbound_id" min="0" value="{row["inbound_id"]}" required></div>'
-        f'<div><label>حجم (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
+        f'<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
+        f'<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="{row["min_gb"]}" required></div>'
+        f'<div><label>حداکثر حجم قابل انتخاب (GB)</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="{row["max_gb"]}" required></div>'
         f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="{row["months"]}" required></div>'
         f'<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed" {"selected" if row["pricing_mode"]=="fixed" else ""}>قیمت ثابت</option><option value="per_gb" {"selected" if row["pricing_mode"]=="per_gb" else ""}>هر گیگ در ماه</option></select></div>'
         f'<div><label>قیمت / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" value="{row["price"]}" required></div>'
@@ -672,12 +685,20 @@ def representative_plan_edit(plan_id):
         months = int(request.form.get("months", "1"))
         pricing_mode = request.form.get("pricing_mode", "fixed")
         price = int(request.form.get("price", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "10000"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
         if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
             raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
-        if pricing_mode not in ("fixed", "per_gb") or (pricing_mode == "per_gb" and volume_gb <= 0):
-            raise ValueError("نوع قیمت‌گذاری با حجم انتخابی سازگار نیست.")
+        if pricing_mode not in ("fixed", "per_gb"):
+            raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
+        if pricing_mode == "per_gb":
+            if not 1 <= min_gb <= max_gb <= 10000:
+                raise ValueError("بازه حجم انتخابی باید بین ۱ تا ۱۰۰۰۰ گیگابایت باشد.")
+            volume_gb = max_gb
+        else:
+            min_gb = max_gb = max(1, volume_gb)
         if not 1 <= price <= 10**12:
             raise ValueError("قیمت پلن نامعتبر است.")
         with closing(db()) as conn:
@@ -710,9 +731,9 @@ def representative_plan_edit(plan_id):
                     raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             conn.execute(
                 """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
-                volume_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
+                volume_gb=?,min_gb=?,max_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND representative_id=?""",
-                (name, description, inbound_id, volume_gb, months, pricing_mode,
+                (name, description, inbound_id, volume_gb,min_gb,max_gb,months,pricing_mode,
                  price, plan_id, _rep_id()),
             )
             conn.execute(
@@ -955,17 +976,38 @@ def representative_orders():
     if not _can("orders.view"):
         abort(403)
     with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
         rows = conn.execute(
-            "SELECT * FROM orders WHERE representative_id=? ORDER BY id DESC LIMIT 300",
+            """SELECT o.*,cp.status AS crypto_status FROM orders o
+            LEFT JOIN representative_crypto_payments cp ON cp.order_id=o.id
+            WHERE o.representative_id=? ORDER BY o.id DESC LIMIT 300""",
             (_rep_id(),),
         ).fetchall()
-    body = '<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th></tr>'
+    body = '<section class="glass panel"><p>رسیدها را از همین صفحه باز کنید و سفارش‌های در انتظار بررسی را تأیید یا رد کنید.</p><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
     for row in rows:
-        receipt = f'<a class="pill" href="/rep/orders/{row["id"]}/receipt">مشاهده رسید</a>' if row["receipt_file_id"] else "—"
+        rid=int(row["id"])
+        receipt = (f'<a href="/rep/orders/{rid}/receipt" target="_blank" rel="noopener">'
+                   f'<img src="/rep/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" '
+                   'style="width:96px;height:72px;object-fit:cover;border-radius:9px;border:1px solid #6f91b5"></a>') if row["receipt_file_id"] else "—"
+        status = str(row["status"])
+        if row["crypto_status"] in ("submitted","verified"):
+            status += " · رمزارز " + str(row["crypto_status"])
+        actions = "—"
+        if row["status"] == "review":
+            actions = (
+                f'<form method="post" action="/rep/orders/{rid}/approve" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت اکانت</button></form> '
+                f'<form method="post" action="/rep/orders/{rid}/reject" style="display:inline">'
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>'
+            )
+        elif row["status"] == "provisioning_unknown":
+            actions = '<span class="pill">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
         body += (
-            f'<tr><td>{row["id"]}</td><td>{row["telegram_id"]}</td>'
-            f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]))}</td>'
-            f'<td>{row["amount"]:,}</td><td>{escape(str(row["status"]))}</td><td>{receipt}</td></tr>'
+            f'<tr><td>{rid}</td><td>{row["telegram_id"]}</td>'
+            f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]).upper())}</td>'
+            f'<td>{"نامحدود" if int(row["volume_gb"] or 0)==0 else str(row["volume_gb"])+" GB"}</td>'
+            f'<td>{row["months"]} ماه</td><td>{row["amount"]:,} تومان</td>'
+            f'<td>{escape(status)}</td><td>{receipt}</td><td>{actions}</td></tr>'
         )
     return _rep_page("سفارش‌های نمایندگی", body + "</table></section>")
 
@@ -983,8 +1025,80 @@ def representative_receipt(order_id):
     data = run_receipt_download(row["receipt_file_id"])
     from io import BytesIO
     from flask import send_file
-    return send_file(BytesIO(data), mimetype="application/octet-stream",
+    return send_file(BytesIO(data), mimetype="image/jpeg",
                      download_name=f"receipt-{order_id}", as_attachment=False)
+
+
+@app.post("/rep/orders/<int:order_id>/approve")
+@rep_auth
+def representative_order_approve(order_id):
+    check()
+    if not _can("orders.view"):
+        abort(403)
+    with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
+        row = conn.execute(
+            "SELECT status,representative_id FROM orders WHERE id=? AND representative_id=?",
+            (order_id, _rep_id()),
+        ).fetchone()
+        crypto = conn.execute(
+            "SELECT status FROM representative_crypto_payments WHERE order_id=?",
+            (order_id,),
+        ).fetchone()
+    if not row:
+        abort(404)
+    if row["status"] != "review":
+        flash("این سفارش در وضعیت انتظار بررسی نیست یا قبلاً بررسی شده است.")
+        return redirect("/rep/orders")
+    if crypto and crypto["status"] != "verified":
+        flash("پرداخت رمزارزی هنوز تأیید زنجیره‌ای معتبر ندارد.")
+        return redirect("/rep/orders")
+    try:
+        result = run_approve_order(order_id)
+        with closing(db()) as conn:
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'payment_approved_web','order',?,'تأیید از وب‌پنل نماینده')""",
+                (_rep_id(), str(_rep_id()), str(order_id)),
+            )
+            conn.commit()
+        flash(result)
+    except Exception as exc:
+        flash(str(exc)[:300])
+    return redirect("/rep/orders")
+
+
+@app.post("/rep/orders/<int:order_id>/reject")
+@rep_auth
+def representative_order_reject(order_id):
+    check()
+    if not _can("orders.view"):
+        abort(403)
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT status,representative_id FROM orders WHERE id=? AND representative_id=?",
+            (order_id, _rep_id()),
+        ).fetchone()
+    if not row:
+        abort(404)
+    if row["status"] != "review":
+        flash("این سفارش در وضعیت انتظار بررسی نیست یا قبلاً بررسی شده است.")
+        return redirect("/rep/orders")
+    try:
+        result = run_reject_order(order_id)
+        with closing(db()) as conn:
+            conn.execute(
+                """INSERT INTO representative_audit
+                (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                VALUES(?,'representative',?,'payment_rejected_web','order',?,'رد از وب‌پنل نماینده')""",
+                (_rep_id(), str(_rep_id()), str(order_id)),
+            )
+            conn.commit()
+        flash(result)
+    except Exception as exc:
+        flash(str(exc)[:300])
+    return redirect("/rep/orders")
 
 
 @app.get("/rep/customers")
