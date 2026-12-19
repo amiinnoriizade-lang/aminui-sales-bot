@@ -5,9 +5,11 @@ by an administrator. Financial mutations reuse the shared audited ledger helpers
 """
 from __future__ import annotations
 
+import calendar
 import json
 import secrets
 import sqlite3
+from datetime import datetime, timezone
 from contextlib import closing
 
 from .resellers import ensure_schema, hash_password
@@ -264,14 +266,37 @@ def representative_list(path: str):
         return [_dict(row) for row in rows]
 
 
+def representative_application_plans(path: str):
+    with closing(_db(path)) as conn:
+        rows = conn.execute(
+            "SELECT id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts "
+            "FROM representative_contract_plans WHERE enabled=1 ORDER BY id"
+        ).fetchall()
+        return [_dict(row) for row in rows]
+
+
 def submit_representative_application(path: str, telegram_id: int, full_name: str,
-                                      contact: str = "", note: str = ""):
+                                      contact: str = "", note: str = "",
+                                      contract_plan_id: int | None = None,
+                                      requested_quantity: int = 1):
     full_name = " ".join(str(full_name or "").split())
     contact, note = str(contact or "").strip(), str(note or "").strip()
     if not 2 <= len(full_name) <= 100 or len(contact) > 120 or len(note) > 1000:
         raise ValueError("اطلاعات درخواست نمایندگی معتبر نیست.")
     with closing(_db(path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        selected_plan = None
+        if contract_plan_id is not None:
+            selected_plan = conn.execute("SELECT * FROM representative_contract_plans WHERE id=? AND enabled=1", (int(contract_plan_id),)).fetchone()
+            if not selected_plan:
+                conn.rollback()
+                raise ValueError("پلن نمایندگی انتخاب‌شده دیگر فعال نیست؛ دوباره درخواست دهید.")
+            if selected_plan["plan_type"] == "per_account":
+                if not int(selected_plan["min_accounts"]) <= int(requested_quantity) <= int(selected_plan["max_accounts"]):
+                    conn.rollback()
+                    raise ValueError("تعداد اکانت در محدوده پلن نمایندگی نیست.")
+            else:
+                requested_quantity = 1
         existing = conn.execute(
             "SELECT id FROM representatives WHERE telegram_id=? AND active=1",
             (int(telegram_id),),
@@ -288,8 +313,11 @@ def submit_representative_application(path: str, telegram_id: int, full_name: st
             return int(pending["id"])
         cur = conn.execute(
             """INSERT INTO representative_applications
-            (telegram_id,full_name,contact,note) VALUES(?,?,?,?)""",
-            (int(telegram_id), full_name, contact, note),
+            (telegram_id,full_name,contact,note,contract_plan_id,requested_quantity)
+            VALUES(?,?,?,?,?,?)""",
+            (int(telegram_id), full_name, contact, note,
+             int(contract_plan_id) if contract_plan_id is not None else None,
+             int(requested_quantity)),
         )
         application_id = int(cur.lastrowid)
         conn.commit()
@@ -331,6 +359,48 @@ def review_representative_application(path: str, application_id: int, approve: b
             representative_id = int(cur.lastrowid)
             credentials = {"username": username, "password": password,
                            "referral_code": referral_code}
+            if application["contract_plan_id"] is not None:
+                plan = conn.execute(
+                    "SELECT * FROM representative_contract_plans WHERE id=? AND enabled=1",
+                    (int(application["contract_plan_id"]),),
+                ).fetchone()
+                if not plan:
+                    conn.rollback()
+                    raise ValueError("پلن انتخابی این درخواست غیرفعال شده است؛ مدیر باید پلن معتبر دیگری اختصاص دهد.")
+                quantity = int(application["requested_quantity"] or 1)
+                if plan["plan_type"] == "monthly":
+                    quantity, amount = 1, int(plan["price"])
+                else:
+                    if not int(plan["min_accounts"]) <= quantity <= int(plan["max_accounts"]):
+                        conn.rollback()
+                        raise ValueError("تعداد درخواستی با محدوده فعلی پلن نمایندگی سازگار نیست.")
+                    amount = int(plan["price_per_account"]) * quantity
+                if amount <= 0 or amount > 10**12:
+                    conn.rollback()
+                    raise ValueError("مبلغ قرارداد نمایندگی نامعتبر است.")
+                starts = datetime.now(timezone.utc)
+                month_index = starts.month - 1 + int(plan["duration_months"])
+                expiry_year = starts.year + month_index // 12
+                expiry_month = month_index % 12 + 1
+                expiry_day = min(starts.day, calendar.monthrange(expiry_year, expiry_month)[1])
+                expires = starts.replace(year=expiry_year, month=expiry_month, day=expiry_day)
+                cur_contract = conn.execute("""INSERT INTO representative_contracts
+                    (representative_id,plan_id,quantity,amount,status,starts_at,expires_at,assigned_by,note)
+                    VALUES(?,?,?,?,'active',?,?,?,?)""",
+                    (representative_id, int(plan["id"]), quantity, amount,
+                     starts.isoformat(), expires.isoformat(), str(actor)[:120],
+                     "تخصیص پلن انتخاب‌شده در درخواست نمایندگی"))
+                conn.execute("""INSERT INTO representative_audit
+                    (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+                    VALUES(?,'admin',?,'contract_assigned','representative_contract',?,?)""",
+                    (representative_id, str(actor)[:120], str(cur_contract.lastrowid),
+                     f'plan={plan["id"]};quantity={quantity};amount={amount};application={application_id}'))
+                credentials["contract"] = {
+                    "plan_name": plan["name"], "plan_type": plan["plan_type"],
+                    "quantity": quantity, "amount": amount,
+                    "duration_months": int(plan["duration_months"]),
+                    "expires_at": expires.isoformat(),
+                }
         conn.execute(
             """UPDATE representative_applications SET status=?,representative_id=?,
             reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'""",
