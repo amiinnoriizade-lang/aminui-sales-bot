@@ -1,4 +1,5 @@
 """Representative administration and tenant-scoped web views."""
+import calendar
 import json
 import secrets
 from datetime import datetime, timezone
@@ -216,9 +217,12 @@ def representative_contract_assign():
                 amount = int(plan["price_per_account"]) * quantity
             if amount <= 0 or amount > 10**12:
                 raise ValueError("مبلغ قرارداد نامعتبر است.")
-            from datetime import timedelta
             starts = datetime.now(timezone.utc)
-            expires = starts + timedelta(days=30 * int(plan["duration_months"]))
+            month_index = starts.month - 1 + int(plan["duration_months"])
+            expiry_year = starts.year + month_index // 12
+            expiry_month = month_index % 12 + 1
+            expiry_day = min(starts.day, calendar.monthrange(expiry_year, expiry_month)[1])
+            expires = starts.replace(year=expiry_year, month=expiry_month, day=expiry_day)
             cur = conn.execute("""INSERT INTO representative_contracts
               (representative_id,plan_id,quantity,amount,status,starts_at,expires_at,assigned_by,note)
               VALUES(?,?,?,?,'active',?,?,?,?)""",
