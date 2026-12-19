@@ -526,9 +526,23 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 (self.rep_a,),
             ).fetchone()
         self.assertEqual(row, ("USDT", "TRC20", 6, 20, 1))
+        with sqlite3.connect(self.path) as conn:
+            method_id = conn.execute(
+                "SELECT id FROM representative_crypto_methods WHERE representative_id=?",
+                (self.rep_a,),
+            ).fetchone()[0]
         page = self.client.get("/rep/payments")
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"USDT Wallet", page.data)
+        toggled = self.client.post(
+            f"/rep/crypto-payments/{method_id}/toggle", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(toggled.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            active = conn.execute(
+                "SELECT active FROM representative_crypto_methods WHERE id=?", (method_id,)
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
 
     def test_admin_can_inspect_and_disable_representative_crypto_wallet(self):
         self._login_as_admin()
