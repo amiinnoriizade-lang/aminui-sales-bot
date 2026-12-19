@@ -809,15 +809,18 @@ def representative_payments_page():
         '<p class="wide">اعشار به‌صورت خودکار بر اساس شبکه تنظیم می‌شود: USDT=۶ و BTC=۸.</p>'
         '<div><button class="btn">ثبت و فعال‌سازی کیف پول</button></div></form></section>'
         '<section class="glass panel"><h3>کیف پول‌های رمزارزی</h3>'
-        '<table><tr><th>عنوان</th><th>ارز/شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>تأیید لازم</th><th>وضعیت</th></tr>'
+        '<table><tr><th>عنوان</th><th>ارز/شبکه</th><th>آدرس</th><th>نرخ تومان</th><th>تأیید لازم</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for row in crypto_rows:
         address = str(row["wallet_address"])
         masked = address[:7] + "…" + address[-5:] if len(address) > 16 else address
+        action_label = "غیرفعال‌کردن" if row["active"] else "فعال‌کردن"
         body += (
             f'<tr><td>{escape(row["label"])}</td><td>{escape(row["asset"])} / {escape(row["network"])}</td>'
             f'<td><code>{escape(masked)}</code></td><td>{escape(row["toman_per_coin"])}</td>'
-            f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td></tr>'
+            f'<td>{int(row["confirmations"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td>'
+            f'<td><form method="post" action="/rep/crypto-payments/{int(row["id"])}/toggle">'
+            f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{action_label}</button></form></td></tr>'
         )
     return _rep_page("روش‌های پرداخت من", body + "</table></section>")
 
@@ -850,6 +853,35 @@ def representative_crypto_method_add():
         flash("کیف پول رمزارزی ثبت و فعال شد.")
     except Exception as exc:
         flash(str(exc)[:250])
+    return redirect("/rep/payments")
+
+
+@app.post("/rep/crypto-payments/<int:method_id>/toggle")
+@rep_auth
+def representative_crypto_method_toggle(method_id):
+    check()
+    with closing(db()) as conn:
+        ensure_rep_crypto_schema(conn)
+        row = conn.execute(
+            "SELECT id,label,active FROM representative_crypto_methods WHERE id=? AND representative_id=?",
+            (method_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        active = 0 if row["active"] else 1
+        conn.execute(
+            "UPDATE representative_crypto_methods SET active=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (active, method_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,?, 'crypto_method',?,?)""",
+            (_rep_id(), str(_rep_id()), "crypto_method_activated" if active else "crypto_method_disabled",
+             str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("وضعیت کیف پول رمزارزی تغییر کرد.")
     return redirect("/rep/payments")
 
 
