@@ -60,7 +60,7 @@ def _can(permission):
 def _rep_page(title, body):
     nav = (
         '<nav style="display:flex;gap:12px;flex-wrap:wrap;margin:15px 0">'
-        '<a href="/rep">داشبورد</a><a href="/rep/plans">پلن‌های من</a><a href="/rep/orders">سفارش‌های من</a>'
+        '<a href="/rep">داشبورد</a><a href="/rep/plans">پلن‌های من</a><a href="/rep/payments">روش پرداخت</a><a href="/rep/orders">سفارش‌های من</a>'
         '<a href="/rep/customers">مشتریان من</a><a href="/rep/accounts">اشتراک‌های من</a>'
         '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/performance">عملکرد فروش</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
@@ -490,6 +490,109 @@ def representative_plan_toggle(plan_id):
         conn.commit()
     flash("وضعیت پلن تغییر کرد.")
     return redirect("/rep/plans")
+
+
+@app.get("/rep/payments")
+@rep_auth
+def representative_payments_page():
+    with closing(db()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM representative_payment_methods WHERE representative_id=? ORDER BY id DESC",
+            (_rep_id(),),
+        ).fetchall()
+    body = (
+        '<section class="glass panel"><h3>افزودن کارت بانکی</h3>'
+        '<p>پرداخت مشتریان ارجاع‌شده به شما مستقیماً به کارت فعال این بخش انجام می‌شود.</p>'
+        '<form method="post" action="/rep/payments" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>عنوان روش</label><input class="field" name="label" maxlength="50" value="کارت بانکی"></div>'
+        '<div><label>شماره کارت ۱۶ رقمی</label><input class="field" name="card_number" inputmode="numeric" maxlength="23" required></div>'
+        '<div><label>نام صاحب کارت</label><input class="field" name="cardholder" maxlength="100" required></div>'
+        '<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="instructions" maxlength="500"></textarea></div>'
+        '<div><button class="btn">ثبت کارت</button></div></form></section>'
+        '<section class="glass panel"><h3>کارت‌های ثبت‌شده</h3>'
+        '<table><tr><th>عنوان</th><th>شماره کارت</th><th>صاحب کارت</th><th>وضعیت</th><th>عملیات</th></tr>'
+    )
+    for row in rows:
+        number = str(row["card_number"])
+        masked = "**** **** **** " + number[-4:]
+        body += (
+            f'<tr><td>{escape(row["label"])}</td><td><code>{escape(masked)}</code></td>'
+            f'<td>{escape(row["cardholder"])}</td><td>{"فعال" if row["active"] else "غیرفعال"}</td><td>'
+            + (
+                "روش فعال"
+                if row["active"] else
+                f'<form method="post" action="/rep/payments/{row["id"]}/activate">'
+                f'<input type="hidden" name="_csrf" value="{token()}">'
+                '<button class="btn">فعال‌کردن</button></form>'
+            )
+            + '</td></tr>'
+        )
+    return _rep_page("روش‌های پرداخت من", body + "</table></section>")
+
+
+@app.post("/rep/payments")
+@rep_auth
+def representative_payment_add():
+    check()
+    label = " ".join(request.form.get("label", "کارت بانکی").split())[:50] or "کارت بانکی"
+    digits = "".join(ch for ch in request.form.get("card_number", "") if ch.isdigit())
+    cardholder = " ".join(request.form.get("cardholder", "").split())
+    instructions = request.form.get("instructions", "").strip()
+    if len(digits) != 16 or not 2 <= len(cardholder) <= 100 or len(instructions) > 500:
+        flash("شماره کارت باید ۱۶ رقم و نام صاحب کارت معتبر باشد.")
+        return redirect("/rep/payments")
+    with closing(db()) as conn:
+        current = conn.execute(
+            "SELECT COUNT(*) FROM representative_payment_methods WHERE representative_id=? AND active=1",
+            (_rep_id(),),
+        ).fetchone()[0]
+        cur = conn.execute(
+            """INSERT INTO representative_payment_methods
+            (representative_id,label,card_number,cardholder,instructions,active)
+            VALUES(?,?,?,?,?,?)""",
+            (_rep_id(), label, digits, cardholder, instructions, 0 if current else 1),
+        )
+        method_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,'payment_method_added','payment_method',?,?)""",
+            (_rep_id(), str(_rep_id()), str(method_id), label),
+        )
+        conn.commit()
+    flash("روش پرداخت ثبت شد.")
+    return redirect("/rep/payments")
+
+
+@app.post("/rep/payments/<int:method_id>/activate")
+@rep_auth
+def representative_payment_activate(method_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT id,label FROM representative_payment_methods WHERE id=? AND representative_id=?",
+            (method_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "UPDATE representative_payment_methods SET active=0,updated_at=CURRENT_TIMESTAMP WHERE representative_id=?",
+            (_rep_id(),),
+        )
+        conn.execute(
+            "UPDATE representative_payment_methods SET active=1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?",
+            (method_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,'payment_method_activated','payment_method',?,?)""",
+            (_rep_id(), str(_rep_id()), str(method_id), row["label"]),
+        )
+        conn.commit()
+    flash("کارت فعال پرداخت تغییر کرد.")
+    return redirect("/rep/payments")
 
 
 @app.get("/rep/orders")
