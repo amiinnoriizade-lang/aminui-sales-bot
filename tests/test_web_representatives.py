@@ -516,7 +516,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
     def test_rep_can_add_and_manage_supported_crypto_wallet(self):
         response = self.client.post("/rep/crypto-payments", data={
             "_csrf": "test-csrf", "asset": "USDT", "network": "TRC20",
-            "label": "USDT Wallet", "wallet_address": "TExampleTronAddress123456789012345",
+            "label": "USDT Wallet", "wallet_address": "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj",
             "toman_per_coin": "90000", "confirmations": "20",
         })
         self.assertEqual(response.status_code, 302)
