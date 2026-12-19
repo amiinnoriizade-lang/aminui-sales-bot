@@ -537,7 +537,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             conn.row_factory = sqlite3.Row
             ensure_schema(conn)
             method_id = save_method(conn, self.rep_a, "BTC Main", "BTC", "BITCOIN",
-                "bc1qexampleaddress", "3000000000", 8, 2)
+                "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", "3000000000", 8, 2)
             conn.commit()
         page = self.client.get(f"/representatives/{self.rep_a}/payments")
         self.assertEqual(page.status_code, 200)
