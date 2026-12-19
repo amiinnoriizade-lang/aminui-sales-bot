@@ -361,6 +361,24 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
  try: permissions=json.loads(rep['permissions_json'] or '{}')
  except (TypeError,ValueError): permissions={}
  if permissions.get('sales') is False: raise ValueError('اجازه ثبت فروش برای این نماینده فعال نیست.')
+ # Legacy representatives without a contract remain unaffected. Once a contract
+ # has been assigned, at least one valid active contract is required for sales.
+ await db.execute("""UPDATE representative_contracts SET status='expired',updated_at=CURRENT_TIMESTAMP
+  WHERE representative_id=? AND status='active' AND expires_at<=datetime('now')""",(rid,))
+ contract_count=(await (await db.execute(
+  "SELECT COUNT(*) n FROM representative_contracts WHERE representative_id=?",(rid,)
+ )).fetchone())['n']
+ if contract_count:
+  contract=await (await db.execute("""SELECT c.quantity,p.plan_type FROM representative_contracts c
+   JOIN representative_contract_plans p ON p.id=c.plan_id
+   WHERE c.representative_id=? AND c.status='active' AND c.expires_at>datetime('now')
+   ORDER BY c.expires_at DESC LIMIT 1""",(rid,))).fetchone()
+  if not contract: raise ValueError('اعتبار پلن نمایندگی پایان یافته یا تعلیق شده است.')
+  if contract['plan_type']=='per_account':
+   used=(await (await db.execute("""SELECT COUNT(*) n FROM accounts
+    WHERE representative_id=? AND status='active'""",(rid,))).fetchone())['n']
+   if int(used)>=int(contract['quantity']):
+    raise ValueError('ظرفیت اکانت‌های پلن نمایندگی تکمیل شده است.')
  try: protocols=json.loads(rep['allowed_protocols_json'] or '[]')
  except (TypeError,ValueError): protocols=[]
  try: inbounds=json.loads(rep['allowed_inbounds_json'] or '[]')
