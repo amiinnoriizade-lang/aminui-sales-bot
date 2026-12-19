@@ -173,6 +173,29 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertIn(b'/rep/orders/11/approve', response.data)
         self.assertIn(b'/rep/orders/11/reject', response.data)
 
+    def test_rep_receipt_route_returns_inline_image_bytes(self):
+        from unittest.mock import patch
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE orders SET receipt_file_id='photo-file' WHERE id=11")
+            conn.commit()
+        with patch("app.web_representatives.run_receipt_download", return_value=b"fake-image-bytes") as fetch:
+            response = self.client.get("/rep/orders/11/receipt")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, b"fake-image-bytes")
+        self.assertTrue(response.headers.get("Content-Disposition", "").startswith("inline;"))
+        fetch.assert_called_once_with("photo-file")
+
+    def test_admin_can_open_representative_contract_plan_management_from_representatives(self):
+        self._login_as_admin()
+        listing = self.client.get("/representatives")
+        self.assertEqual(listing.status_code, 200)
+        self.assertIn(b"/representative-contract-plans", listing.data)
+        page = self.client.get("/representative-contract-plans")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("ساخت پلن نمایندگی".encode(), page.data)
+        self.assertIn("ماهانه نامحدود".encode(), page.data)
+        self.assertIn("بر اساس تعداد اکانت".encode(), page.data)
+
     def test_rep_can_approve_own_order_from_web_panel(self):
         from unittest.mock import patch
         with patch("app.web_representatives.run_approve_order", return_value="اکانت ساخته شد") as approve:
