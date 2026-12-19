@@ -204,6 +204,27 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_payment_methods_one_active
         ON representative_payment_methods(representative_id) WHERE active=1
     """)
+    conn.executescript("""CREATE TABLE IF NOT EXISTS representative_contract_plans(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ description TEXT NOT NULL DEFAULT '', plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account')),
+ duration_months INTEGER NOT NULL DEFAULT 1 CHECK(duration_months BETWEEN 1 AND 120),
+ price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0),
+ price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
+ min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),
+ max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS representative_contracts(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+ plan_id INTEGER NOT NULL, quantity INTEGER NOT NULL DEFAULT 1,
+ amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active'
+ CHECK(status IN ('active','suspended','cancelled','expired')),
+ starts_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,expires_at TEXT NOT NULL,
+ assigned_by TEXT NOT NULL DEFAULT '',note TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_rep_contracts_rep_status
+ ON representative_contracts(representative_id,status,expires_at);
+""")
     from .representative_finance import ensure_finance_schema
     ensure_finance_schema(conn)
     conn.commit()
