@@ -112,5 +112,99 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
             await add_order(self.path, 500, "basic", "buyer-max-order", 5)
 
 
+    async def test_custom_plan_isolated_to_its_representative(self):
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representatives(username,password_hash,display_name,referral_code)
+                VALUES('rep_other','hash','Other Rep','OTHER_REP')
+            """)
+            await db.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(2,'Other Plan','vless',5,10,1,'fixed',50000)
+            """)
+            await db.commit()
+        from app.db import add_representative_plan_order
+        with self.assertRaisesRegex(ValueError, "در دسترس"):
+            await add_representative_plan_order(self.path, 500, 1, "buyer-isolation")
+
+    async def test_representative_plan_fixed_and_per_gb_prices_are_independent(self):
+        from app.db import add_representative_plan_order
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(1,'Fixed Custom','vless',5,10,1,'fixed',100000)
+            """)
+            await db.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(1,'Rate Custom','vless',5,10,2,'per_gb',15000)
+            """)
+            await db.commit()
+        fixed_id, fixed = await add_representative_plan_order(
+            self.path, 500, 1, "fixed-customer"
+        )
+        rate_id, rate = await add_representative_plan_order(
+            self.path, 500, 2, "rate-customer"
+        )
+        self.assertEqual(fixed["price"], 100000)
+        self.assertEqual(rate["price"], 300000)
+        async with connect(self.path) as db:
+            fixed_row = await (await db.execute(
+                "SELECT base_amount,representative_plan_id FROM orders WHERE id=?", (fixed_id,)
+            )).fetchone()
+            self.assertEqual((fixed_row["base_amount"], fixed_row["representative_plan_id"]), (0, 1))
+            self.assertEqual(
+                (await (await db.execute("SELECT representative_plan_id FROM orders WHERE id=?", (rate_id,))).fetchone())[0],
+                2,
+            )
+
+    async def test_custom_plan_inbound_must_be_allowed(self):
+        from app.db import add_representative_plan_order
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(1,'Wrong Inbound','vless',99,10,1,'fixed',100000)
+            """)
+            await db.commit()
+        with self.assertRaisesRegex(ValueError, "Inbound"):
+            await add_representative_plan_order(self.path, 500, 1, "wrong-inbound")
+
+    async def test_custom_plan_sale_has_full_profit_and_no_commission(self):
+        from app.db import add_representative_plan_order, attach_receipt, claim_order, finish_order
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(1,'Full Profit','vless',5,10,1,'fixed',100000)
+            """)
+            await db.commit()
+        order_id, plan = await add_representative_plan_order(
+            self.path, 500, 1, "full-profit-customer"
+        )
+        self.assertTrue(await attach_receipt(self.path, order_id, 500, "receipt"))
+        self.assertTrue(await claim_order(self.path, order_id))
+        account_values = (
+            500, "full-profit-customer", "vless", 5, "remote-id", "encrypted",
+            "full-profit@example.invalid", 10, 9999999999999, "active",
+            order_id, "udp",
+        )
+        await finish_order(self.path, order_id, "remote-id", account_values)
+        async with connect(self.path) as db:
+            ledger = await (await db.execute(
+                "SELECT base_amount,sale_amount,profit FROM representative_ledger WHERE order_id=?",
+                (order_id,),
+            )).fetchone()
+            commissions = (await (await db.execute(
+                "SELECT COUNT(*) n FROM representative_finance_ledger WHERE order_id=? AND entry_type='commission'",
+                (order_id,),
+            )).fetchone())["n"]
+        self.assertEqual((ledger["base_amount"], ledger["sale_amount"], ledger["profit"]),
+                         (0, plan["price"], plan["price"]))
+        self.assertEqual(commissions, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
