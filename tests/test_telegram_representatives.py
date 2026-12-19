@@ -155,5 +155,75 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
         conn.close()
 
 
+    def test_application_approval_creates_linked_representative_and_audit(self):
+        from app.telegram_representatives import (
+            submit_representative_application, review_representative_application,
+        )
+        from app.resellers import verify_password
+        application_id = submit_representative_application(
+            self.path, 8123, "Applicant One", "09120000000", "درخواست تست"
+        )
+        result = review_representative_application(
+            self.path, application_id, True, "admin-1"
+        )
+        self.assertEqual(result["telegram_id"], 8123)
+        self.assertTrue(result["credentials"]["password"])
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        rep = conn.execute(
+            "SELECT * FROM representatives WHERE telegram_id=8123"
+        ).fetchone()
+        self.assertIsNotNone(rep)
+        self.assertEqual(rep["display_name"], "Applicant One")
+        self.assertTrue(verify_password(result["credentials"]["password"], rep["password_hash"]))
+        self.assertEqual(
+            conn.execute(
+                "SELECT status FROM representative_applications WHERE id=?",
+                (application_id,),
+            ).fetchone()["status"],
+            "approved",
+        )
+        self.assertEqual(
+            conn.execute(
+                "SELECT COUNT(*) FROM representative_audit WHERE action='application_approved'"
+            ).fetchone()[0],
+            1,
+        )
+        conn.close()
+
+    def test_application_rejection_does_not_create_representative(self):
+        from app.telegram_representatives import (
+            submit_representative_application, review_representative_application,
+        )
+        application_id = submit_representative_application(
+            self.path, 8124, "Applicant Two"
+        )
+        result = review_representative_application(
+            self.path, application_id, False, "admin-1"
+        )
+        self.assertIsNone(result["credentials"])
+        self.assertIsNone(representative_for_telegram(self.path, 8124))
+        conn = sqlite3.connect(self.path)
+        self.assertEqual(
+            conn.execute(
+                "SELECT status FROM representative_applications WHERE id=?",
+                (application_id,),
+            ).fetchone()[0],
+            "rejected",
+        )
+        conn.close()
+
+    def test_duplicate_pending_application_is_reused_and_second_review_rejected(self):
+        from app.telegram_representatives import (
+            submit_representative_application, review_representative_application,
+        )
+        first = submit_representative_application(self.path, 8125, "Applicant Three")
+        second = submit_representative_application(self.path, 8125, "Applicant Three")
+        self.assertEqual(first, second)
+        review_representative_application(self.path, first, False, "admin-1")
+        with self.assertRaises(ValueError):
+            review_representative_application(self.path, first, True, "admin-1")
+
+
 if __name__ == "__main__":
     unittest.main()
