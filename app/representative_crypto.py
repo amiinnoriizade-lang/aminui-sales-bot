@@ -179,7 +179,7 @@ def verify_bitcoin(txid, address, expected_amount, required_confirmations=1):
 
 def verify_usdt_trc20(txid, address, expected_amount, required_confirmations=20,
                       token_contract=USDT_TRC20_CONTRACT):
-    txid = str(txid or "").strip()
+    txid = str(txid or "").strip().lower()
     if not TRON_TXID.fullmatch(txid):
         raise ValueError("شناسه تراکنش TRON باید ۶۴ کاراکتر hex باشد.")
     headers = {}
