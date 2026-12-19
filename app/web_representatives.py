@@ -1005,7 +1005,7 @@ def representative_orders():
         body += (
             f'<tr><td>{rid}</td><td>{row["telegram_id"]}</td>'
             f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]).upper())}</td>'
-            f'<td>{"نامحدود" if int(row["volume_gb"])==0 else str(row["volume_gb"])+" GB"}</td>'
+            f'<td>{"نامحدود" if int(row["volume_gb"] or 0)==0 else str(row["volume_gb"])+" GB"}</td>'
             f'<td>{row["months"]} ماه</td><td>{row["amount"]:,} تومان</td>'
             f'<td>{escape(status)}</td><td>{receipt}</td><td>{actions}</td></tr>'
         )
