@@ -374,10 +374,13 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
    WHERE c.representative_id=? AND c.status='active' AND julianday(c.expires_at)>julianday('now')
    ORDER BY c.expires_at DESC LIMIT 1""",(rid,))).fetchone()
   if not contract: raise ValueError('اعتبار پلن نمایندگی پایان یافته یا تعلیق شده است.')
-  if contract['plan_type']=='per_account':
-   used=(await (await db.execute("""SELECT COUNT(*) n FROM accounts
+  if contract['plan_type']=='per_account' and not renewal:
+   active_used=(await (await db.execute("""SELECT COUNT(*) n FROM accounts
     WHERE representative_id=? AND status='active'""",(rid,))).fetchone())['n']
-   if int(used)>=int(contract['quantity']):
+   reserved=(await (await db.execute("""SELECT COUNT(*) n FROM orders
+    WHERE representative_id=? AND status IN
+    ('awaiting_receipt','review','processing','provisioning_unknown')""",(rid,))).fetchone())['n']
+   if int(active_used)+int(reserved)>=int(contract['quantity']):
     raise ValueError('ظرفیت اکانت‌های پلن نمایندگی تکمیل شده است.')
  try: protocols=json.loads(rep['allowed_protocols_json'] or '[]')
  except (TypeError,ValueError): protocols=[]
