@@ -6,6 +6,7 @@ by an administrator. Financial mutations reuse the shared audited ledger helpers
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -253,6 +254,109 @@ def link_representative_telegram(path: str, representative_id: int, telegram_id:
             VALUES(?,'admin',?,'telegram_link','representative',?,?)""",
             (int(representative_id), str(actor)[:120], str(representative_id),
              "telegram_id=" + str(telegram_id)),
+        )
+        conn.commit()
+
+
+
+def issue_representative_telegram_token(path: str, representative_id: int, actor: str,
+                                        lifetime_minutes: int = 30) -> str:
+    """Create a short-lived, single-use Telegram deep-link token."""
+    raw = secrets.token_urlsafe(24)
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    with closing(_db(path)) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS representative_telegram_link_tokens (
+            token_hash TEXT PRIMARY KEY,
+            representative_id INTEGER NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TEXT NOT NULL
+        )""")
+        conn.execute("DELETE FROM representative_telegram_link_tokens WHERE expires_at<=?",
+                     (datetime.now(timezone.utc).isoformat(),))
+        rep = conn.execute(
+            "SELECT id FROM representatives WHERE id=? AND active=1",
+            (int(representative_id),),
+        ).fetchone()
+        if not rep:
+            raise ValueError("نماینده فعال پیدا نشد.")
+        expiry = datetime.now(timezone.utc).timestamp() + max(5, min(int(lifetime_minutes), 60)) * 60
+        expires_at = datetime.fromtimestamp(expiry, timezone.utc).isoformat()
+        conn.execute(
+            "INSERT INTO representative_telegram_link_tokens(token_hash,representative_id,created_by,expires_at) VALUES(?,?,?,?)",
+            (digest, int(representative_id), str(actor)[:120], expires_at),
+        )
+        conn.commit()
+    return raw
+
+
+def consume_representative_telegram_token(path: str, raw_token: str, telegram_id: int):
+    """Atomically consume a one-time token and bind the sender's real Telegram ID."""
+    raw_token = str(raw_token or "").strip()
+    telegram_id = int(telegram_id)
+    if not raw_token or len(raw_token) > 128 or telegram_id <= 0:
+        return None
+    digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    with closing(_db(path)) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS representative_telegram_link_tokens (
+            token_hash TEXT PRIMARY KEY,
+            representative_id INTEGER NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TEXT NOT NULL
+        )""")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT t.representative_id,t.created_by,r.display_name
+            FROM representative_telegram_link_tokens t
+            JOIN representatives r ON r.id=t.representative_id
+            WHERE t.token_hash=? AND t.expires_at>? AND r.active=1""",
+            (digest, datetime.now(timezone.utc).isoformat())).fetchone()
+        if not row:
+            conn.rollback()
+            return None
+        duplicate = conn.execute(
+            "SELECT id FROM representatives WHERE telegram_id=? AND id<>?",
+            (telegram_id, int(row["representative_id"])),
+        ).fetchone()
+        if duplicate:
+            conn.rollback()
+            raise ValueError("این حساب تلگرام قبلاً به نماینده دیگری متصل شده است.")
+        conn.execute(
+            "UPDATE representatives SET telegram_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND active=1",
+            (telegram_id, int(row["representative_id"])),
+        )
+        conn.execute("""INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'telegram_link','representative',?,?)""",
+            (int(row["representative_id"]), str(row["created_by"])[:120],
+             str(row["representative_id"]), "telegram_id=" + str(telegram_id) + ";method=deep_link"))
+        conn.execute("DELETE FROM representative_telegram_link_tokens WHERE token_hash=?", (digest,))
+        conn.commit()
+        return {"id": int(row["representative_id"]), "display_name": row["display_name"],
+                "telegram_id": telegram_id}
+
+
+def unlink_representative_telegram(path: str, representative_id: int, actor: str):
+    with closing(_db(path)) as conn:
+        row = conn.execute(
+            "SELECT telegram_id FROM representatives WHERE id=?",
+            (int(representative_id),),
+        ).fetchone()
+        if not row:
+            raise ValueError("نماینده پیدا نشد.")
+        old_id = row["telegram_id"]
+        conn.execute(
+            "UPDATE representatives SET telegram_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (int(representative_id),),
+        )
+        conn.execute("""INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'admin',?,'telegram_unlink','representative',?,?)""",
+            (int(representative_id), str(actor)[:120], str(representative_id),
+             "previous_telegram_id=" + str(old_id or "")))
+        conn.execute(
+            "DELETE FROM representative_telegram_link_tokens WHERE representative_id=?",
+            (int(representative_id),),
         )
         conn.commit()
 

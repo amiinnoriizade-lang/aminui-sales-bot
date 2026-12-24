@@ -15,7 +15,7 @@ from .service import create_panel_account,render_connection,add_months_ms,gb_byt
 from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
-from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans)
+from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 from .host_metrics import get_host_metrics
@@ -58,6 +58,16 @@ async def main():
  async def start(m:Message):
   parts=(m.text or '').split(maxsplit=1)
   payload=parts[1].strip() if len(parts)>1 else ''
+  if payload.startswith('repbind_'):
+   try:
+    linked=await asyncio.to_thread(consume_representative_telegram_token,cfg.database_path,payload[8:],m.from_user.id)
+   except Exception as exc:
+    logging.warning('representative Telegram deep-link binding rejected: %s',exc)
+    return await m.answer(escape(str(exc)[:220]))
+   if not linked:
+    return await m.answer('لینک اتصال نامعتبر یا منقضی شده است. از مدیر نمایندگی لینک جدید بخواهید.')
+   await m.answer(f"✅ حساب تلگرام شما به نمایندگی «{escape(linked['display_name'])}» متصل شد.\nبرای ورود به پنل نمایندگی دستور /rep را بزنید.")
+   return
   referral_code=payload[4:] if payload.startswith('ref_') else None
   friend_code=payload[7:] if payload.startswith('friend_') else None
   await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)

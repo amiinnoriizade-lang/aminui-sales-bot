@@ -118,6 +118,26 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
         )
         conn.close()
 
+    def test_one_time_deep_link_binds_real_sender_and_cannot_be_reused(self):
+        from app.telegram_representatives import (
+            issue_representative_telegram_token, consume_representative_telegram_token,
+        )
+        token = issue_representative_telegram_token(self.path, 1, "admin")
+        result = consume_representative_telegram_token(self.path, token, 7002)
+        self.assertEqual(result["telegram_id"], 7002)
+        self.assertIsNone(consume_representative_telegram_token(self.path, token, 7003))
+        self.assertEqual(representative_for_telegram(self.path, 7002)["id"], 1)
+
+    def test_deep_link_rejects_telegram_id_already_owned_by_another_rep(self):
+        from app.telegram_representatives import (
+            issue_representative_telegram_token, consume_representative_telegram_token,
+        )
+        token = issue_representative_telegram_token(self.path, 1, "admin")
+        with self.assertRaises(ValueError):
+            consume_representative_telegram_token(self.path, token, 7001)
+        # A rejected attempt must not consume the token.
+        self.assertEqual(consume_representative_telegram_token(self.path, token, 7002)["telegram_id"], 7002)
+
     def test_settlement_request_reserves_wallet_and_rejection_releases_it(self):
         conn = sqlite3.connect(self.path)
         conn.execute(

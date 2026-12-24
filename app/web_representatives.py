@@ -22,7 +22,7 @@ from .resellers import (
     authenticate_representative, create_representative, ensure_schema,
     hash_password, verify_password,
 )
-from .telegram_representatives import review_representative_application
+from .telegram_representatives import (review_representative_application, link_representative_telegram, issue_representative_telegram_token, unlink_representative_telegram)
 from .config import load_config
 from .security import SecretBox
 from .vpnui import VPNUIClient
@@ -480,6 +480,24 @@ def representatives_admin():
             '</form></article>'
         )
     html += '</div></section>'
+    html += '<section class="glass panel" style="margin-top:22px"><h3>اتصال تلگرام نمایندگان</h3><p class="muted">اتصال مستقیم با شناسه عددی یا لینک اختصاصی یک‌بارمصرف. لینک ۳۰ دقیقه اعتبار دارد و فقط یک بار قابل استفاده است.</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px">'
+    for row in rows:
+        rid = int(row["id"])
+        current_tid = int(row["telegram_id"]) if row["telegram_id"] else None
+        html += (
+            '<article class="glass" style="padding:18px;min-width:0">'
+            f'<h3 style="margin:0 0 8px">{escape(row["display_name"])}</h3>'
+            + (f'<p>شناسه متصل: <code>{current_tid}</code></p>' if current_tid else '<p class="muted">هنوز به تلگرام متصل نشده</p>')
+            + f'<form method="post" action="/representatives/{rid}/telegram-link" style="display:grid;gap:10px">'
+            + f'<input type="hidden" name="_csrf" value="{token()}">'
+            + f'<label>شناسه عددی تلگرام</label><input class="field" name="telegram_id" type="number" min="1" max="9223372036854775807" placeholder="مثلاً 123456789" required>'
+            + '<button class="btn">ثبت / تغییر شناسه تلگرام</button></form>'
+            + f'<form method="post" action="/representatives/{rid}/telegram-link-token" style="margin-top:10px">'
+            + f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">ساخت لینک اتصال اختصاصی</button></form>'
+            + (f'<form method="post" action="/representatives/{rid}/telegram-unlink" style="margin-top:10px"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">قطع اتصال تلگرام</button></form>' if current_tid else '')
+            + '</article>'
+        )
+    html += '</div></section>'
     with closing(db()) as conn:
         targets = conn.execute("SELECT id,display_name FROM representatives WHERE active=1 ORDER BY display_name").fetchall()
     target_options = '<option value="">بدون نماینده</option>' + ''.join(
@@ -519,6 +537,60 @@ def representative_contract_status(contract_id):
         conn.commit()
     flash("وضعیت قرارداد به‌روزرسانی شد.")
     return redirect("/representative-contract-plans")
+
+
+
+@app.post("/representatives/<int:representative_id>/telegram-link")
+@auth
+def representative_telegram_link_manual(representative_id):
+    check()
+    raw = (request.form.get("telegram_id") or "").strip()
+    if not raw.isdigit() or not 1 <= int(raw) <= 2**63 - 1:
+        flash("شناسه تلگرام باید یک عدد مثبت معتبر باشد.")
+        return redirect("/representatives")
+    try:
+        link_representative_telegram(
+            str(dbpath()), representative_id, int(raw),
+            str(session.get("user", session.get("staff_username", "admin")))
+        )
+        flash("شناسه تلگرام نماینده با موفقیت متصل شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representatives")
+
+
+@app.post("/representatives/<int:representative_id>/telegram-link-token")
+@auth
+def representative_telegram_link_token(representative_id):
+    check()
+    bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+    if not bot_name:
+        flash("ابتدا TELEGRAM_BOT_USERNAME را در تنظیمات ربات وارد کنید.")
+        return redirect("/representatives")
+    try:
+        raw = issue_representative_telegram_token(
+            str(dbpath()), representative_id,
+            str(session.get("user", session.get("staff_username", "admin"))), 30
+        )
+        flash(f"لینک اتصال یک‌بارمصرف (۳۰ دقیقه اعتبار): https://t.me/{bot_name}?start=repbind_{raw}")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representatives")
+
+
+@app.post("/representatives/<int:representative_id>/telegram-unlink")
+@auth
+def representative_telegram_unlink(representative_id):
+    check()
+    try:
+        unlink_representative_telegram(
+            str(dbpath()), representative_id,
+            str(session.get("user", session.get("staff_username", "admin")))
+        )
+        flash("اتصال تلگرام نماینده قطع شد.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representatives")
 
 
 @app.post("/representatives/add")
