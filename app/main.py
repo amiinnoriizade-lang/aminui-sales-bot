@@ -388,7 +388,7 @@ async def main():
    await state.set_state(Flow.payment_choice)
    return await m.answer(
     f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\n'
-    f'حجم: {volume_display_label(plan['volume_gb'])} | مدت: {plan["months"]} ماه\n'
+    f'حجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\n'
     f'مبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\n'
     'روش پرداخت را انتخاب کنید:', reply_markup=kb(choices))
   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
