@@ -77,6 +77,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         ("monthly_sales_amount_limit", "INTEGER"),
         ("max_pending_orders", "INTEGER"),
         ("max_order_amount", "INTEGER"),
+        ("max_total_volume_gb", "INTEGER"),
+        ("monthly_volume_limit_gb", "INTEGER"),
+        ("max_total_accounts", "INTEGER"),
     ):
         if column not in rep_columns:
             conn.execute("ALTER TABLE representatives ADD COLUMN %s %s" % (column, definition))
