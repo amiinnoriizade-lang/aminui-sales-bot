@@ -170,6 +170,8 @@ def _ensure_tables(c):
     account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)").fetchall()}
     if account_columns and "panel_id" not in account_columns:
         c.execute("ALTER TABLE accounts ADD COLUMN panel_id INTEGER")
+    if account_columns and "representative_id" not in account_columns:
+        c.execute("ALTER TABLE accounts ADD COLUMN representative_id INTEGER")
     order_columns={r[1] for r in c.execute("PRAGMA table_info(orders)").fetchall()}
     if order_columns and "panel_id" not in order_columns:
         c.execute("ALTER TABLE orders ADD COLUMN panel_id INTEGER")
