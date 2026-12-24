@@ -956,14 +956,17 @@ def customer_portal(token_value):
     usage_by_account={}
     if accounts:
         async def read_usage():
-            from .config import load_config
-            from .multi_vpnui import panel_client
-            cfg=load_config()
             result={}
             for account in accounts[:100]:
                 client=None
                 try:
-                    client=panel_client(cfg,panel_id=account["panel_id"])
+                    if account["panel_id"] is None:
+                        # Keep the legacy client hook so existing installs/tests retain their behavior.
+                        client=_panel_client()
+                    else:
+                        from .config import load_config
+                        from .multi_vpnui import panel_client
+                        client=panel_client(load_config(),panel_id=account["panel_id"])
                     traffic=await client.get_client_traffic(account["panel_identity"])
                     up=max(0,int(traffic.get("up") or 0))
                     down=max(0,int(traffic.get("down") or 0))
