@@ -79,7 +79,7 @@ def panel_client(cfg,panel_id=None,inbound_id=None):
                 row=conn.execute("SELECT * FROM vpnui_panels WHERE id=?",(int(panel_id),)).fetchone()
             else:
                 matches=[]
-                for candidate in conn.execute("SELECT * FROM vpnui_panels WHERE enabled=1"):
+                for candidate in conn.execute("SELECT * FROM vpnui_panels"):
                     if int(inbound_id) in set(json.loads(candidate["inbound_ids_json"] or "[]")): matches.append(candidate)
                 if len(matches)>1: raise ValueError("Inbound به بیش از یک پنل متصل است؛ نگاشت را اصلاح کنید.")
                 row=matches[0] if matches else None
