@@ -188,6 +188,7 @@ async def init_db(path,plans,inbounds=None):
    daily_sales_limit INTEGER, monthly_sales_limit INTEGER,
    daily_sales_amount_limit INTEGER, monthly_sales_amount_limit INTEGER,
    max_pending_orders INTEGER, max_order_amount INTEGER,
+   max_total_volume_gb INTEGER, monthly_volume_limit_gb INTEGER, max_total_accounts INTEGER,
    wallet_balance INTEGER NOT NULL DEFAULT 0,
    credit_limit INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
    updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
@@ -196,7 +197,7 @@ async def init_db(path,plans,inbounds=None):
    actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
    detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
   repcols={r['name'] for r in await (await db.execute('PRAGMA table_info(representatives)')).fetchall()}
-  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER'),('daily_sales_amount_limit','INTEGER'),('monthly_sales_amount_limit','INTEGER'),('max_pending_orders','INTEGER'),('max_order_amount','INTEGER')):
+  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER'),('daily_sales_amount_limit','INTEGER'),('monthly_sales_amount_limit','INTEGER'),('max_pending_orders','INTEGER'),('max_order_amount','INTEGER'),('max_total_volume_gb','INTEGER'),('monthly_volume_limit_gb','INTEGER'),('max_total_accounts','INTEGER')):
    if col not in repcols: await db.execute('ALTER TABLE representatives ADD COLUMN '+col+' '+definition)
   await db.execute("""CREATE TABLE IF NOT EXISTS representative_ledger(
    id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
