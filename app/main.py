@@ -15,6 +15,7 @@ from .service import create_panel_account,render_connection,add_months_ms,gb_byt
 from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
+from .quota_alerts import run_quota_alert_cycle
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -2234,6 +2235,30 @@ async def main():
     logging.exception('sales automation reminder cycle failed')
    await asyncio.sleep(15*60)
 
+ async def quota_alert_worker():
+  while True:
+   try:
+    raw=await get_setting(cfg.database_path,'quota_alert_thresholds','80,95,100')
+    thresholds=[]
+    for value in raw.split(','):
+     value=value.strip()
+     if value.isdigit() and 1<=int(value)<=100:
+      thresholds.append(int(value))
+    from .multi_vpnui import panel_client
+    async def send_quota_alert(uid,message,account_id,threshold):
+     await bot.send_message(uid,escape(message),reply_markup=kb([[('🔄 تمدید یا افزایش حجم',f'renew:{account_id}')]]))
+    result=await run_quota_alert_cycle(
+     cfg.database_path,lambda account: panel_client(cfg,panel_id=account['panel_id']),
+     send_quota_alert,thresholds=thresholds or (80,95,100)
+    )
+    if result.get('sent') or result.get('failed'):
+     logging.info('quota alert cycle: %s',result)
+   except asyncio.CancelledError:
+    raise
+   except Exception:
+    logging.exception('quota alert cycle failed')
+   await asyncio.sleep(6*60*60)
+
  async def system_health_worker():
   while True:
    try:
@@ -2285,6 +2310,7 @@ async def main():
  reminder_task=asyncio.create_task(renewal_reminder_worker())
  sales_task=asyncio.create_task(sales_automation_worker())
  health_task=asyncio.create_task(system_health_worker())
+ quota_task=asyncio.create_task(quota_alert_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
   await dp.start_polling(bot)
@@ -2292,7 +2318,8 @@ async def main():
   reminder_task.cancel()
   sales_task.cancel()
   health_task.cancel()
-  for task in (reminder_task,sales_task,health_task):
+  quota_task.cancel()
+  for task in (reminder_task,sales_task,health_task,quota_task):
    try:
     await task
    except asyncio.CancelledError:
