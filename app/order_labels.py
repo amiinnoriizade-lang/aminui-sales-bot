@@ -8,9 +8,9 @@ def order_display_label(order):
     except (KeyError, IndexError, TypeError):
         raw_protocol = None
     protocol = str(raw_protocol or "").strip().lower()
-    names = {"vless": "VLESS", "vmess": "VMess", "shadowsocks": "Shadowsocks",
-             "trojan": "Trojan", "wireguard": "WireGuard", "openvpn": "OpenVPN",
-             "l2tp": "L2TP", "ikev2": "IKEv2"}
+    names = {"vless": "V2Ray", "vmess": "V2Ray", "v2ray": "V2Ray",
+             "shadowsocks": "Shadowsocks", "trojan": "Trojan", "wireguard": "WireGuard",
+             "openvpn": "OpenVPN", "l2tp": "L2TP", "ikev2": "IKEv2"}
     if not protocol:
         try:
             return str(order["plan_code"] or "سفارش")
