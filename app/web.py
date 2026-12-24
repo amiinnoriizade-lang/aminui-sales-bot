@@ -501,7 +501,7 @@ def orders():
   if r["status"] not in ("processing","provisioning_unknown"):
    actions += (f'<form method="post" action="/orders/{rid}/delete" style="display:inline" onsubmit="return confirm(\'این سفارش فقط از دیتابیس ربات حذف می‌شود. ادامه می‌دهید؟\')">'
                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف سفارش</button></form>')
-  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["volume_gb"]} GB</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
+  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
  return page("سفارش‌ها و رسیدها",html+'</table></section>')
 
 @app.post("/orders/<int:order_id>/delete")
@@ -535,6 +535,7 @@ def delete_order(order_id):
 @auth
 def customers():
  from .web_crm import render_customers
+from .order_labels import protocol_display_label, volume_display_label
  return render_customers()
 @app.get("/accounts")
 @auth
@@ -549,7 +550,7 @@ def accounts():
    label="غیرفعال‌سازی" if status=="active" else "فعال‌سازی"
    actions=(f'<form method="post" action="/accounts/{aid}/{toggle}" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{label}</button></form> '
             f'<form method="post" action="/accounts/{aid}/delete" style="display:inline" onsubmit="return confirm(\'حذف دائمی از پنل VPN؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف از VPN</button></form>')
-  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{r["volume_gb"]} GB</td><td>{status}</td><td>{expiry}</td><td>{actions}</td></tr>'
+  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{status}</td><td>{expiry}</td><td>{actions}</td></tr>'
  return page("اشتراک‌های VPN",html+'</table></section>')
 @app.get("/plans")
 @auth
@@ -565,7 +566,7 @@ def plans():
  options=''.join(
   f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}" '
   f'{" " if x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS else "disabled "}>'
-  f'#{x["id"]} · {escape(x["protocol"].upper())} · Port {x["port"]} · '
+  f'#{x["id"]} · {escape(protocol_display_label(x["protocol"]))} · Port {x["port"]} · '
   f'{escape(x["remark"] or "بدون توضیح")}'
   f'{" · غیرفعال" if not x["enable"] else ""}'
   f'{" · هنوز قابل فروش نیست" if x["protocol"] not in SUPPORTED_PLAN_PROTOCOLS else ""}</option>'
@@ -589,8 +590,8 @@ def plans():
  html+='<section class="grid plan-cards">'
  for r in rows:
   code=escape(str(r["code"]),quote=True)
-  volume="نامحدود" if int(r["volume_gb"])==0 else f'{r["volume_gb"]} GB'
-  protocol=escape(str(r["protocol"]).upper())
+  volume=volume_display_label(r["volume_gb"])
+  protocol=escape(protocol_display_label(r["protocol"]))
   status="فعال" if r["enabled"] else "غیرفعال"
   description=escape(str(r["description"] or ""))
   description_block=(f'<div class="plan-description">{description}</div>' if description else '<div class="plan-description muted">برای این پلن هنوز توضیحی ثبت نشده است.</div>')
