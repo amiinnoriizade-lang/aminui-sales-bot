@@ -287,11 +287,23 @@ def attribute_customer(
 ) -> Optional[int]:
     """First valid referral wins; subsequent /start links cannot overwrite it."""
     rep = conn.execute(
-        "SELECT id FROM representatives WHERE referral_code=? AND active=1",
+        "SELECT id,max_customers FROM representatives WHERE referral_code=? AND active=1",
         (referral_code,),
     ).fetchone()
     if not rep:
         return None
+    existing = conn.execute(
+        "SELECT representative_id FROM users WHERE telegram_id=?",
+        (int(telegram_id),),
+    ).fetchone()
+    if not existing or existing["representative_id"] is None:
+        if rep["max_customers"] is not None:
+            current = conn.execute(
+                "SELECT COUNT(*) FROM users WHERE representative_id=?",
+                (int(rep["id"]),),
+            ).fetchone()[0]
+            if int(current) >= int(rep["max_customers"]):
+                return None
     cur = conn.execute(
         """UPDATE users SET representative_id=?
         WHERE telegram_id=? AND representative_id IS NULL""",
