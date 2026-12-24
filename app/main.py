@@ -310,6 +310,27 @@ async def main():
       (int(rep_context['id']),))).fetchall()]
     if not rep_payment and not rep_crypto_methods:
      raise ValueError('نماینده شما هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
+    async with connect(cfg.database_path) as db:
+     quota_row=await (await db.execute("SELECT max_actual_usage_gb FROM representatives WHERE id=?",(int(rep_context['id']),))).fetchone()
+     quota_accounts=await (await db.execute("SELECT panel_id,panel_identity FROM accounts WHERE representative_id=? AND status='active'",(int(rep_context['id']),))).fetchall()
+    actual_limit=quota_row['max_actual_usage_gb'] if quota_row else None
+    if actual_limit is not None:
+     from .multi_vpnui import panel_client
+     semaphore=asyncio.Semaphore(5)
+     async def read_rep_usage(account):
+      async with semaphore:
+       client=panel_client(cfg,panel_id=account['panel_id'])
+       try:
+        traffic=await client.get_client_traffic(account['panel_identity'])
+        return max(0,int(traffic.get('up') or 0))+max(0,int(traffic.get('down') or 0))
+       finally:
+        await client.close()
+     usage_results=await asyncio.gather(*(read_rep_usage(a) for a in quota_accounts),return_exceptions=True)
+     if any(isinstance(x,BaseException) for x in usage_results):
+      raise ValueError('استعلام مصرف واقعی اکانت‌های نماینده ناموفق بود؛ برای جلوگیری از عبور از سقف، سفارش جدید ثبت نشد.')
+     actual_used=sum(int(x) for x in usage_results)
+     if actual_used >= int(actual_limit)*1024**3:
+      raise ValueError('سقف مصرف واقعی نماینده تکمیل شده است؛ ثبت سفارش جدید ممکن نیست.')
 
    if data.get('representative_plan_id'):
     rep_plans=await representative_catalog(cfg.database_path,m.from_user.id)
