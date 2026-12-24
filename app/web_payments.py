@@ -8,6 +8,7 @@ from html import escape
 
 from flask import Blueprint, request, redirect, flash, abort
 from .web import app, auth, check, token, db, page, _record_security_event
+from .order_labels import order_display_label
 from .payment_gateways import (ensure_payment_tables, save_provider_config,
     get_provider_config, create_gateway_payment, verify_gateway_payment, new_checkout_token)
 
@@ -145,11 +146,11 @@ def checkout_page(raw_token):
     digest=hashlib.sha256(raw_token.encode()).hexdigest()
     with closing(db()) as c:
         ensure_payment_tables(c)
-        row=c.execute("""SELECT p.provider,p.amount_toman,p.status,o.username,o.plan_code
+        row=c.execute("""SELECT p.provider,p.amount_toman,p.status,o.username,o.plan_code,o.protocol,o.volume_gb,o.months
           FROM gateway_payments p JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
     if not row or row["status"]!="pending": abort(404)
     body=('<section class="glass panel"><h2>پرداخت سفارش AMIN SALES</h2>'
-      f'<p>سفارش: {escape(str(row["plan_code"]))}</p><p>نام کاربری: {escape(str(row["username"]))}</p>'
+      f'<p>سفارش: {escape(order_display_label(row))}</p><p>نام کاربری: {escape(str(row["username"]))}</p>'
       f'<p><strong>مبلغ: {int(row["amount_toman"]):,} تومان</strong></p>'
       '<p>پس از انتقال به درگاه، نتیجه پرداخت از سمت سرور تأیید می‌شود.</p>'
       '<form method="post"><button class="btn">انتقال به درگاه بانکی</button></form></section>')
