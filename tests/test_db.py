@@ -232,7 +232,12 @@ class TestDB(unittest.TestCase):
    with self.assertRaisesRegex(ValueError,'حجم فروخته‌شده'):
     await add_order(f,501,'basic','quota-two',2)
    with sqlite3.connect(f) as raw:
-    raw.execute("UPDATE representatives SET max_total_volume_gb=NULL,monthly_volume_limit_gb=NULL,max_total_accounts=1 WHERE id=?",(rid,))
+    raw.execute("UPDATE representatives SET max_total_volume_gb=NULL,monthly_volume_limit_gb=15,max_total_accounts=3 WHERE id=?",(rid,))
+    raw.commit()
+   with self.assertRaisesRegex(ValueError,'حجم فروش ماهانه'):
+    await add_order(f,501,'basic','quota-monthly',2)
+   with sqlite3.connect(f) as raw:
+    raw.execute("UPDATE representatives SET monthly_volume_limit_gb=NULL,max_total_accounts=1 WHERE id=?",(rid,))
     raw.commit()
    with self.assertRaisesRegex(ValueError,'تعداد کل اکانت'):
     await add_order(f,501,'basic','quota-three',2)
