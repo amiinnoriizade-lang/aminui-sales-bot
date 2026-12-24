@@ -1,7 +1,7 @@
 """Admin UI for encrypted multi VPN-UI connections."""
 from html import escape
+import json
 from flask import request, redirect, flash, abort
-from . import web
 from .web import app, auth, check, page, token, db
 from .config import load_config
 from .multi_vpnui import list_panels, save_panel, set_panel_enabled, delete_panel, test_panel
