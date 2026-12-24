@@ -240,14 +240,15 @@ class TestWebAdmin(unittest.TestCase):
     def test_dynamic_service_update_is_persisted(self, _inbounds):
         response = self.client.post("/services/volume-vless", data={
             "_csrf": self.csrf, "inbound_id": "4", "rate": "9000", "months": "2",
-            "min_gb": "2", "max_gb": "80", "enabled": "0", "transport": "udp"
+            "min_gb": "2", "max_gb": "80", "enabled": "0", "transport": "udp",
+            "description": "مناسب آیفون و روتر"
         })
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
             row = db.execute(
-                "SELECT inbound_id,rate,months,min_gb,max_gb,enabled FROM dynamic_services WHERE code='volume-vless'"
+                "SELECT inbound_id,rate,months,min_gb,max_gb,enabled,description FROM dynamic_services WHERE code='volume-vless'"
             ).fetchone()
-        self.assertEqual(row, (4, 9000, 2, 2, 80, 0))
+        self.assertEqual(row, (4, 9000, 2, 2, 80, 0, "مناسب آیفون و روتر"))
 
     @patch("app.web.live_plan_inbounds", return_value=[
         {"id": 4, "protocol": "vless", "port": 443, "remark": "test", "enable": True}
@@ -256,14 +257,14 @@ class TestWebAdmin(unittest.TestCase):
         response = self.client.post("/services/add", data={
             "_csrf": self.csrf, "code": "volume-vless-new", "inbound_id": "4",
             "rate": "8000", "months": "3", "min_gb": "2", "max_gb": "60",
-            "transport": "udp"
+            "transport": "udp", "description": "مخصوص اندروید"
         })
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
             row = db.execute(
-                "SELECT protocol,inbound_id,months,rate,min_gb,max_gb,enabled FROM dynamic_services WHERE code='volume-vless-new'"
+                "SELECT protocol,inbound_id,months,rate,min_gb,max_gb,enabled,description FROM dynamic_services WHERE code='volume-vless-new'"
             ).fetchone()
-        self.assertEqual(row, ("vless", 4, 3, 8000, 2, 60, 1))
+        self.assertEqual(row, ("vless", 4, 3, 8000, 2, 60, 1, "مخصوص اندروید"))
 
     def test_dynamic_service_delete_disables_and_preserves_record(self):
         response = self.client.post("/services/volume-vless/delete", data={"_csrf": self.csrf})
