@@ -229,7 +229,7 @@ async def main():
      )).fetchone()
      usage_limit=int(quota_row['max_actual_usage_gb']) if quota_row and quota_row['max_actual_usage_gb'] is not None else None
      usage_accounts=await (await db.execute(
-      "SELECT panel_identity FROM accounts WHERE representative_id=? AND panel_identity IS NOT NULL AND panel_identity<>''",
+      "SELECT panel_identity FROM accounts WHERE representative_id=? AND status='active' AND panel_identity IS NOT NULL AND panel_identity<>''",
       (int(rep_context['id']),)
      )).fetchall() if usage_limit is not None else []
     if usage_limit is not None:
