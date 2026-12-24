@@ -335,6 +335,8 @@ def representatives_admin():
             f'<td>{escape(row["username"])}</td><td><code>{escape(link)}</code></td>'
             f'<td>{status}</td><td>مشتری: {row["max_customers"] or "نامحدود"} · '
             f'اشتراک فعال: {row["max_active_accounts"] or "نامحدود"} · '
+            f'حجم کل: {row["max_total_volume_gb"] or "نامحدود"} GB · '
+            f'اکانت کل: {row["max_total_accounts"] or "نامحدود"} · '
             f'اعتبار: {row["credit_limit"]:,}</td><td>'
             f'<form method="post" action="/representatives/{rid}/toggle" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
@@ -1279,6 +1281,9 @@ def representative_settings(rep_id):
     fields = [
         ("حداکثر مشتری", "max_customers", row["max_customers"]),
         ("حداکثر اشتراک فعال", "max_active_accounts", row["max_active_accounts"]),
+        ("حداکثر تعداد کل اکانت‌های فروخته‌شده", "max_total_accounts", row["max_total_accounts"]),
+        ("سقف کل حجم فروخته‌شده (GB)", "max_total_volume_gb", row["max_total_volume_gb"]),
+        ("سقف حجم فروش ماهانه (GB)", "monthly_volume_limit_gb", row["monthly_volume_limit_gb"]),
         ("سقف فروش روزانه (تعداد)", "daily_sales_limit", row["daily_sales_limit"]),
         ("سقف فروش ماهانه (تعداد)", "monthly_sales_limit", row["monthly_sales_limit"]),
         ("سقف مبلغ فروش روزانه (تومان)", "daily_sales_amount_limit", row["daily_sales_amount_limit"]),
@@ -1378,6 +1383,9 @@ def representative_settings_save(rep_id):
             optional_int("monthly_sales_amount_limit"),
             optional_int("max_pending_orders", 10**9),
             optional_int("max_order_amount"),
+            optional_int("max_total_volume_gb", 10**12),
+            optional_int("monthly_volume_limit_gb", 10**12),
+            optional_int("max_total_accounts", 10**9),
             optional_int("credit_limit"),
             float(request.form.get("commission_percent", "0") or 0),
             rep_id,
@@ -1387,7 +1395,8 @@ def representative_settings_save(rep_id):
                 """UPDATE representatives SET permissions_json=?,price_rules_json=?,allowed_protocols_json=?,
                 allowed_inbounds_json=?,max_customers=?,max_active_accounts=?,daily_sales_limit=?,
                 monthly_sales_limit=?,daily_sales_amount_limit=?,monthly_sales_amount_limit=?,
-                max_pending_orders=?,max_order_amount=?,credit_limit=COALESCE(?,credit_limit),
+                max_pending_orders=?,max_order_amount=?,max_total_volume_gb=?,
+                monthly_volume_limit_gb=?,max_total_accounts=?,credit_limit=COALESCE(?,credit_limit),
                 commission_percent=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                 values,
             )
