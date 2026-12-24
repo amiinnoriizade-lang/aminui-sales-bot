@@ -96,7 +96,7 @@ def customer_profile(path: str, telegram_id: int):
         if not user:
             return None
         orders = conn.execute(
-            "SELECT id,username,protocol,amount,status,created_at FROM orders "
+            "SELECT id,username,protocol,volume_gb,months,amount,status,created_at FROM orders "
             "WHERE telegram_id=? ORDER BY id DESC LIMIT 10", (uid,)
         ).fetchall()
         accounts = conn.execute(
