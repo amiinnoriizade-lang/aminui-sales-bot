@@ -238,10 +238,13 @@ class TestDB(unittest.TestCase):
     await add_order(f,501,'basic','quota-three',2)
    with sqlite3.connect(f) as raw:
     raw.execute("UPDATE representatives SET max_total_accounts=NULL,max_customers=1 WHERE id=?",(rid,))
-    raw.execute("INSERT INTO users(telegram_id,username,representative_id) VALUES(502,'buyer-two',?)",(rid,))
     raw.commit()
-   with self.assertRaisesRegex(ValueError,'سقف مشتریان'):
-    await add_order(f,502,'basic','quota-four',2)
+   from types import SimpleNamespace
+   from app.db import save_user,connect
+   await save_user(f,SimpleNamespace(id=502,username='buyer-two'),referral_code='QUOTA')
+   async with connect(f) as db:
+    assigned=await (await db.execute("SELECT representative_id FROM users WHERE telegram_id=502")).fetchone()
+   self.assertIsNone(assigned["representative_id"])
    os.unlink(f)
   asyncio.run(go())
 
