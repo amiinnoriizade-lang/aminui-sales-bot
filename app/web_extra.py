@@ -667,10 +667,18 @@ def inbound_health_api():
                         "error":"VPN-UI API unavailable; inbound state is unknown"}),503
 
 
+def _ensure_dynamic_service_description(conn):
+    columns={row["name"] for row in conn.execute("PRAGMA table_info(dynamic_services)").fetchall()}
+    if "description" not in columns:
+        conn.execute("ALTER TABLE dynamic_services ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+        conn.commit()
+
+
 @bp.get("/services")
 @auth
 def dynamic_service_admin():
     with closing(db()) as c:
+        _ensure_dynamic_service_description(c)
         rows=c.execute("SELECT * FROM dynamic_services ORDER BY protocol,months").fetchall()
     inbound_error=None
     try:
@@ -768,6 +776,7 @@ def dynamic_service_add():
         if not selected: raise ValueError("Inbound انتخابی در پنل فعال نیست یا موتور فروش فعلی از آن پشتیبانی نمی‌کند.")
         if selected["protocol"]!="openvpn": transport="udp"
         with closing(db()) as c:
+            _ensure_dynamic_service_description(c)
             c.execute("INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description) VALUES(?,?,?,?,?,?,?,1,?,?)",
                       (code,selected["protocol"],inbound_id,months,rate,minimum,maximum,transport,description))
             c.commit()
@@ -797,6 +806,7 @@ def dynamic_service_update(code):
             raise ValueError()
         if transport not in ("tcp","udp"): raise ValueError()
         with closing(db()) as c:
+            _ensure_dynamic_service_description(c)
             old=c.execute("SELECT protocol FROM dynamic_services WHERE code=?",(code,)).fetchone()
         if not old: abort(404)
         from .web import live_plan_inbounds, saleable_inbounds
