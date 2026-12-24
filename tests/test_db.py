@@ -212,4 +212,38 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+ def test_representative_volume_customer_and_total_account_quotas(self):
+  async def go():
+   import sqlite3
+   from app.resellers import ensure_schema
+   from app.db import connect
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100}])
+   with sqlite3.connect(f) as raw:
+    ensure_schema(raw)
+    raw.execute("""INSERT INTO representatives
+     (username,password_hash,display_name,referral_code,max_customers,
+      max_total_volume_gb,monthly_volume_limit_gb,max_total_accounts)
+     VALUES('quota_rep','hash','Quota Rep','QUOTA',2,15,15,3)""")
+    rid=raw.execute("SELECT id FROM representatives WHERE username='quota_rep'").fetchone()[0]
+    raw.execute("INSERT INTO users(telegram_id,username,representative_id) VALUES(501,'buyer',?)",(rid,))
+    raw.commit()
+   first,_=await add_order(f,501,'basic','quota-one',2)
+   with self.assertRaisesRegex(ValueError,'حجم فروخته‌شده'):
+    await add_order(f,501,'basic','quota-two',2)
+   with sqlite3.connect(f) as raw:
+    raw.execute("UPDATE representatives SET max_total_volume_gb=NULL,monthly_volume_limit_gb=NULL,max_total_accounts=1 WHERE id=?",(rid,))
+    raw.commit()
+   with self.assertRaisesRegex(ValueError,'تعداد کل اکانت'):
+    await add_order(f,501,'basic','quota-three',2)
+   with sqlite3.connect(f) as raw:
+    raw.execute("UPDATE representatives SET max_total_accounts=NULL,max_customers=1 WHERE id=?",(rid,))
+    raw.execute("INSERT INTO users(telegram_id,username,representative_id) VALUES(502,'buyer-two',?)",(rid,))
+    raw.commit()
+   with self.assertRaisesRegex(ValueError,'سقف مشتریان'):
+    await add_order(f,502,'basic','quota-four',2)
+   os.unlink(f)
+  asyncio.run(go())
+
+
 if __name__=='__main__': unittest.main()
