@@ -63,6 +63,15 @@ def vpnui_panels_add():
         live_ids={int(x.get("id")) for x in live if isinstance(x,dict) and x.get("id") is not None}
         missing=set(ids)-live_ids
         if missing: raise ValueError("این Inboundها در پنل مقصد پیدا نشدند: "+", ".join(map(str,sorted(missing))))
+        # Plan and order schemas address Inbounds by numeric ID; prevent collisions with the legacy panel.
+        legacy=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)
+        async def probe_legacy():
+            try: return await legacy.list_inbounds()
+            finally: await legacy.close()
+        legacy_rows=__import__("asyncio").run(probe_legacy())
+        legacy_ids={int(x.get("id")) for x in legacy_rows if isinstance(x,dict) and x.get("id") is not None}
+        overlap=set(ids)&legacy_ids
+        if overlap: raise ValueError("شناسه Inbound با پنل پیش‌فرض تداخل دارد: "+", ".join(map(str,sorted(overlap))))
         save_panel(cfg.database_path,cfg.encryption_key,name=name,base_url=base,username=username,password=password,verify_tls=verify,inbound_ids=ids)
         flash("پنل ثبت شد و اتصال API و شناسه Inboundها با موفقیت بررسی شد.")
     except Exception as exc:
