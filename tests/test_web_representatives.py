@@ -428,6 +428,9 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             "daily_sales_amount_limit": "100000",
             "monthly_sales_amount_limit": "500000",
             "max_pending_orders": "4", "max_order_amount": "75000",
+            "max_total_accounts": "120", "max_total_volume_gb": "5000",
+            "daily_volume_limit_gb": "300", "monthly_volume_limit_gb": "2000",
+            "max_actual_usage_gb": "800",
         }
         with patch("app.web_representatives.fetch_live_inbounds", return_value=[]):
             response = self.client.post(
@@ -437,10 +440,11 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         with sqlite3.connect(self.path) as conn:
             row = conn.execute("""
                 SELECT credit_limit,daily_sales_amount_limit,monthly_sales_amount_limit,
-                       max_pending_orders,max_order_amount,commission_percent
+                       max_pending_orders,max_order_amount,max_total_accounts,max_total_volume_gb,
+                       daily_volume_limit_gb,monthly_volume_limit_gb,max_actual_usage_gb,commission_percent
                 FROM representatives WHERE id=?
             """, (self.rep_a,)).fetchone()
-        self.assertEqual(row, (50000, 100000, 500000, 4, 75000, 5.0))
+        self.assertEqual(row, (50000, 100000, 500000, 4, 75000, 120, 5000, 300, 2000, 800, 5.0))
 
 
     def test_rep_can_create_edit_and_toggle_own_custom_plan(self):
