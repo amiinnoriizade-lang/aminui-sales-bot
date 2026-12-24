@@ -986,7 +986,7 @@ def customer_portal(token_value):
     if not accounts:
         body+='<div class="empty">هنوز اشتراکی برای این حساب ثبت نشده است.</div>'
     else:
-        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>سهمیه</th><th>مصرف</th><th>باقی‌مانده</th><th>وضعیت</th><th>انقضا</th></tr>'
+        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>سهمیه</th><th>مصرف</th><th>باقی‌مانده</th><th>وضعیت</th><th>انقضا</th><th>تنظیمات اتصال</th></tr>'
         for a in accounts:
             expiry="بدون انقضا" if not a["expiry_ms"] else datetime.fromtimestamp(a["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
             used=usage_by_account.get(int(a["id"]))
@@ -997,9 +997,11 @@ def customer_portal(token_value):
             else:
                 usage=f'{used/1024**3:.2f} GB'
                 remaining="نامحدود" if unlimited else f'{max(0,int(a["volume_gb"])*1024**3-used)/1024**3:.2f} GB'
+            config_link=f'/portal/{escape(token_value,quote=True)}/config/{int(a["id"])}'
             body+=(f'<tr><td>{escape(str(a["username"]))}</td><td>{escape(str(a["protocol"]).upper())}</td>'
                    f'<td>#{a["inbound_id"]}</td><td>{quota}</td><td>{usage}</td><td>{remaining}</td>'
-                   f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td></tr>')
+                   f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td>'
+                   f'<td><a class="btn" href="{config_link}">دریافت تنظیمات</a></td></tr>')
         body+='</table>'
     body+='</section><section class="glass panel"><h3>تاریخچه سفارش‌ها</h3>'
     if not orders:
@@ -1019,6 +1021,47 @@ def customer_portal(token_value):
     response.headers["Referrer-Policy"]="no-referrer"
     response.headers["X-Robots-Tag"]="noindex, nofollow"
     return response
+
+
+@bp.get("/portal/<token_value>/config/<int:account_id>")
+def customer_portal_config(token_value,account_id):
+    import hashlib
+    digest=hashlib.sha256(token_value.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        grant=c.execute("SELECT telegram_id FROM customer_portal_tokens WHERE token_hash=? AND revoked_at IS NULL AND datetime(expires_at)>datetime('now')",(digest,)).fetchone()
+        if not grant: abort(404)
+        account=c.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(int(account_id),int(grant["telegram_id"]))).fetchone()
+    if not account: abort(404)
+    client=None
+    try:
+        from .config import load_config
+        from .multi_vpnui import panel_client
+        from .security import SecretBox
+        from .service import get_connection_details
+        cfg=load_config()
+        client=panel_client(cfg,panel_id=account["panel_id"])
+        async def fetch():
+            inbound=await client.get_inbound(account["inbound_id"])
+            return await get_connection_details(client,cfg,account["protocol"],inbound,
+                account["username"],SecretBox(cfg.encryption_key).dec(account["credential_enc"]),
+                account["panel_identity"],account["transport"])
+        connection,filename,content=asyncio.run(fetch())
+        response=(send_file(BytesIO(content),mimetype="application/octet-stream",
+                  download_name=filename or f'{account["username"]}-config.txt',as_attachment=True)
+                  if content is not None else
+                  app.make_response(page("تنظیمات اتصال",'<section class="glass panel"><h3>تنظیمات اتصال سرویس</h3><pre style="white-space:pre-wrap;direction:ltr;text-align:left;overflow-wrap:anywhere">'+escape(str(connection))+'</pre><p class="muted">این اطلاعات محرمانه است؛ آن را فقط در برنامه اتصال خود وارد کنید.</p></section>',nav=False)))
+        response.headers["Cache-Control"]="no-store, private"
+        response.headers["Pragma"]="no-cache"
+        response.headers["Referrer-Policy"]="no-referrer"
+        response.headers["X-Robots-Tag"]="noindex, nofollow"
+        return response
+    except Exception:
+        app.logger.exception("customer portal config retrieval failed for account %s",account_id)
+        abort(503)
+    finally:
+        if client:
+            asyncio.run(client.close())
 
 
 @bp.get("/support")
