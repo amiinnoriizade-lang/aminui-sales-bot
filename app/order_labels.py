@@ -1,23 +1,42 @@
-"""Human-readable protocol labels for orders; never expose internal dyn-* codes."""
+"""Consistent customer/admin labels for VPN protocols and quotas."""
+
+PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+PROTOCOL_NAMES = {
+    "vless": "V2Ray", "vmess": "V2Ray", "v2ray": "V2Ray",
+    "shadowsocks": "Shadowsocks", "trojan": "Trojan", "wireguard": "WireGuard",
+    "openvpn": "OpenVPN", "l2tp": "L2TP", "ikev2": "IKEv2",
+}
+
+
+def persian_number(value):
+    return str(value).translate(PERSIAN_DIGITS)
+
+
+def protocol_display_label(protocol):
+    raw = str(protocol or "").strip().lower()
+    return PROTOCOL_NAMES.get(raw, raw.upper() or "—")
+
+
+def volume_display_label(volume_gb):
+    try:
+        volume = int(volume_gb or 0)
+    except (TypeError, ValueError):
+        volume = 0
+    return "نامحدود" if volume == 0 else f"{persian_number(volume)} گیگابایت"
 
 
 def order_display_label(order):
-    """Format the order's protocol and purchased limits for admin/customer views."""
+    """Format protocol, volume and duration consistently; hide dyn-* identifiers."""
     try:
-        raw_protocol = order["protocol"]
+        protocol = order["protocol"]
     except (KeyError, IndexError, TypeError):
-        raw_protocol = None
-    protocol = str(raw_protocol or "").strip().lower()
-    names = {"vless": "V2Ray", "vmess": "V2Ray", "v2ray": "V2Ray",
-             "shadowsocks": "Shadowsocks", "trojan": "Trojan", "wireguard": "WireGuard",
-             "openvpn": "OpenVPN", "l2tp": "L2TP", "ikev2": "IKEv2"}
-    if not protocol:
+        protocol = None
+    if not str(protocol or "").strip():
         try:
             return str(order["plan_code"] or "سفارش")
         except (KeyError, IndexError, TypeError):
             return "سفارش"
-    label = names.get(protocol, protocol.upper())
-    details = []
+    parts = [protocol_display_label(protocol)]
     try:
         volume = int(order["volume_gb"] or 0)
     except (KeyError, IndexError, TypeError, ValueError):
@@ -27,7 +46,7 @@ def order_display_label(order):
     except (KeyError, IndexError, TypeError, ValueError):
         months = 0
     if volume:
-        details.append(f"{volume}GB")
+        parts.append(volume_display_label(volume))
     if months:
-        details.append(f"{months} ماه")
-    return label + (" · " + " · ".join(details) if details else "")
+        parts.append(f"{persian_number(months)} ماه")
+    return " · ".join(parts)

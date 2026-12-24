@@ -2,6 +2,7 @@ import os, hmac, secrets, sqlite3, asyncio, json, hashlib, re
 from pathlib import Path
 from contextlib import closing
 from html import escape
+from .order_labels import protocol_display_label, volume_display_label
 from io import BytesIO
 from functools import wraps
 from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file
@@ -501,7 +502,7 @@ def orders():
   if r["status"] not in ("processing","provisioning_unknown"):
    actions += (f'<form method="post" action="/orders/{rid}/delete" style="display:inline" onsubmit="return confirm(\'این سفارش فقط از دیتابیس ربات حذف می‌شود. ادامه می‌دهید؟\')">'
                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف سفارش</button></form>')
-  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["volume_gb"]} GB</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
+  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
  return page("سفارش‌ها و رسیدها",html+'</table></section>')
 
 @app.post("/orders/<int:order_id>/delete")
@@ -549,7 +550,7 @@ def accounts():
    label="غیرفعال‌سازی" if status=="active" else "فعال‌سازی"
    actions=(f'<form method="post" action="/accounts/{aid}/{toggle}" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{label}</button></form> '
             f'<form method="post" action="/accounts/{aid}/delete" style="display:inline" onsubmit="return confirm(\'حذف دائمی از پنل VPN؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف از VPN</button></form>')
-  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(str(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{r["volume_gb"]} GB</td><td>{status}</td><td>{expiry}</td><td>{actions}</td></tr>'
+  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{status}</td><td>{expiry}</td><td>{actions}</td></tr>'
  return page("اشتراک‌های VPN",html+'</table></section>')
 @app.get("/plans")
 @auth
@@ -565,22 +566,22 @@ def plans():
  options=''.join(
   f'<option value="{x["id"]}" data-protocol="{escape(x["protocol"],quote=True)}" '
   f'{" " if x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS else "disabled "}>'
-  f'#{x["id"]} · {escape(x["protocol"].upper())} · Port {x["port"]} · '
+  f'#{x["id"]} · {escape(protocol_display_label(x["protocol"]))} · Port {x["port"]} · '
   f'{escape(x["remark"] or "بدون توضیح")}'
   f'{" · غیرفعال" if not x["enable"] else ""}'
   f'{" · هنوز قابل فروش نیست" if x["protocol"] not in SUPPORTED_PLAN_PROTOCOLS else ""}</option>'
   for x in all_inbounds)
- protocol_options=''.join(f'<option value="{p}">{p.upper()}</option>' for p in sorted({x["protocol"] for x in inbounds}))
+ protocol_options=''.join(f'<option value="{p}">{protocol_display_label(p)}</option>' for p in sorted({x["protocol"] for x in inbounds}))
  state_message=('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else
   ('<p class="muted">تمام Inboundهای واقعی پنل در فهرست زیر نمایش داده شده‌اند. فقط Inboundهای فعال با موتور فروش فعلی قابل انتخاب‌اند.</p>' if all_inbounds else
    '<p class="flash">پنل هیچ Inboundی برنگرداند.</p>'))
- html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل قابل فروش</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inboundهای پنل (همه نمایش داده می‌شوند)</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">انتخاب Inbound</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div class="wide"><label>توضیحات پلن برای مشتری</label><textarea class="field" name="description" rows="3" maxlength="1000" placeholder="مثلاً: مخصوص آیفون و روتر؛ برای اندروید از پلن VLESS استفاده کنید."></textarea></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'</section>'
+ html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل قابل فروش</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inboundهای پنل (همه نمایش داده می‌شوند)</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">انتخاب Inbound</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div class="wide"><label>توضیحات پلن برای مشتری</label><textarea class="field" name="description" rows="3" maxlength="1000" placeholder="مثلاً: مخصوص آیفون و روتر؛ برای اندروید از پلن V2Ray استفاده کنید."></textarea></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'</section>'
  html+='<section class="glass panel"><h3>تمام Inboundهای دریافت‌شده از VPN-UI</h3>'
  if all_inbounds:
   html+='<table><tr><th>ID</th><th>پروتکل واقعی</th><th>پورت</th><th>نام/توضیح</th><th>وضعیت</th><th>فروش</th></tr>'
   for x in all_inbounds:
    can_sell=x["enable"] and x["protocol"] in SUPPORTED_PLAN_PROTOCOLS
-   html+=(f'<tr><td>#{x["id"]}</td><td>{escape(x["protocol"].upper())}</td><td>{x["port"]}</td>'
+   html+=(f'<tr><td>#{x["id"]}</td><td>{escape(protocol_display_label(x["protocol"]))}</td><td>{x["port"]}</td>'
     f'<td>{escape(x["remark"] or "—")}</td><td>{"فعال" if x["enable"] else "غیرفعال"}</td>'
     f'<td>{"قابل انتخاب" if can_sell else "فقط نمایش"}</td></tr>')
   html+='</table>'
@@ -589,8 +590,8 @@ def plans():
  html+='<section class="grid plan-cards">'
  for r in rows:
   code=escape(str(r["code"]),quote=True)
-  volume="نامحدود" if int(r["volume_gb"])==0 else f'{r["volume_gb"]} GB'
-  protocol=escape(str(r["protocol"]).upper())
+  volume=volume_display_label(r["volume_gb"])
+  protocol=escape(protocol_display_label(r["protocol"]))
   status="فعال" if r["enabled"] else "غیرفعال"
   description=escape(str(r["description"] or ""))
   description_block=(f'<div class="plan-description">{description}</div>' if description else '<div class="plan-description muted">برای این پلن هنوز توضیحی ثبت نشده است.</div>')

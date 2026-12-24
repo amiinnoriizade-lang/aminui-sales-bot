@@ -16,7 +16,7 @@ from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
-from .order_labels import order_display_label
+from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -204,9 +204,9 @@ async def main():
   if representative_plans is not None:
    rows=[]
    for p in representative_plans:
-    volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']} گیگ" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"))
+    volume=(f"انتخاب حجم {persian_number(p['min_gb'])} تا {persian_number(p['max_gb'])} گیگابایت" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"))
     price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
-    label=f"{p['name']} | {volume} | {p['months']} ماه | {price}"
+    label=f"{p['name']} | {volume} | {persian_number(p['months'])} ماه | {price}"
     rows.append([(label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
@@ -217,21 +217,21 @@ async def main():
   if services:
    rows.append([('── سرویس‌های انتخاب حجم ──','noop')])
    for x in services:
-    rows.append([(f"{x['protocol'].upper()}{(' '+x['transport'].upper()) if x['protocol']=='openvpn' else ''} | {x['months']} ماه | هر گیگ/ماه {x['rate']:,} تومان",f"service:{x['code']}")])
+    rows.append([(f"{protocol_display_label(x['protocol'])}{(' '+x['transport'].upper()) if x['protocol']=='openvpn' else ''} | {x['months']} ماه | هر گیگ/ماه {x['rate']:,} تومان",f"service:{x['code']}")])
   if ps:
    rows.append([('── پلن‌های آماده ──','noop')])
    for p in ps:
-    vol='نامحدود' if p['volume_gb']==0 else f"{p['volume_gb']} گیگ"
-    rows.append([(f"{p['protocol'].upper()}{(' '+p['transport'].upper()) if p['protocol']=='openvpn' else ''} | {vol} | {p['months']} ماه | {p['price']:,} تومان",f"buy:{p['code']}")])
+    vol='نامحدود' if p['volume_gb']==0 else f"{volume_display_label(p['volume_gb'])}"
+    rows.append([(f"{protocol_display_label(p['protocol'])}{(' '+p['transport'].upper()) if p['protocol']=='openvpn' else ''} | {vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"buy:{p['code']}")])
   if not rows: return await c.message.answer('فعلاً سرویسی تعریف نشده است.')
   guide=[]
   for svc in services:
    description=str(svc['description'] or '').strip()
-   guide.append(f"• <b>{escape(svc['protocol'].upper())}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {svc['months']} ماه</b>\n{escape(description) if description else 'توضیحی برای این سرویس ثبت نشده است.'}")
+   guide.append(f"• <b>{escape(protocol_display_label(svc['protocol']))}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description) if description else 'توضیحی برای این سرویس ثبت نشده است.'}")
   for p in ps:
    description=str(p['description'] or '').strip()
-   volume='نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"
-   guide.append(f"• <b>{escape(p['protocol'].upper())} · {escape(volume)} · {p['months']} ماه · {int(p['price']):,} تومان</b>\n{escape(description) if description else 'توضیحی برای این پلن ثبت نشده است.'}")
+   volume='نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"
+   guide.append(f"• <b>{escape(protocol_display_label(p['protocol']))} · {escape(volume)} · {persian_number(p['months'])} ماه · {int(p['price']):,} تومان</b>\n{escape(description) if description else 'توضیحی برای این پلن ثبت نشده است.'}")
   if guide:
    header='📋 <b>راهنمای سازگاری پلن‌ها</b>\nقبل از انتخاب، توضیحات هر پلن را بررسی کنید.\n\n'
    chunk=''
@@ -254,7 +254,7 @@ async def main():
   if plan['pricing_mode']=='per_gb':
    await state.update_data(rep_volume_min=int(plan['min_gb']),rep_volume_max=int(plan['max_gb']))
    await state.set_state(Flow.rep_volume)
-   return await c.message.answer(f"حجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\nحداکثر: {plan['max_gb']} گیگ\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {plan['months']} ماه")
+   return await c.message.answer(f"حجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\nحداکثر: {plan['max_gb']} گیگ\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {persian_number(plan['months'])} ماه")
   await state.set_state(Flow.username)
   await c.message.answer('نام کاربری دلخواه خود را برای این پلن وارد کنید:')
 
@@ -272,7 +272,7 @@ async def main():
   amount=volume*int(plan['price'])*int(plan['months'])
   await state.update_data(rep_volume_gb=volume)
   await state.set_state(Flow.username)
-  await m.answer(f"حجم انتخابی: {volume} گیگ\nمدت: {plan['months']} ماه\nنرخ هر گیگ در ماه: {int(plan['price']):,} تومان\nمبلغ نهایی: {amount:,} تومان\n\nحالا نام کاربری دلخواه را وارد کنید:")
+  await m.answer(f"حجم انتخابی: {volume_display_label(volume)}\nمدت: {persian_number(plan['months'])} ماه\nنرخ هر گیگ در ماه: {int(plan['price']):,} تومان\nمبلغ نهایی: {amount:,} تومان\n\nحالا نام کاربری دلخواه را وارد کنید:")
 
  @dp.callback_query(F.data.startswith('service:'))
  async def choose_service(c:CallbackQuery,state):
@@ -282,7 +282,7 @@ async def main():
   if not svc: return await c.message.answer('این سرویس در دسترس نیست.')
   await state.update_data(service_code=code)
   await state.set_state(Flow.volume)
-  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} و حداکثر: {svc['max_gb']} گیگابایت\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {svc['months']} ماه"+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
+  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} و حداکثر: {svc['max_gb']} گیگابایت\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {persian_number(svc['months'])} ماه"+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
  @dp.message(Flow.volume)
  async def choose_volume(m:Message,state):
   raw=(m.text or '').strip()
@@ -294,7 +294,7 @@ async def main():
   amount=volume*svc['rate']*svc['months']
   await state.update_data(volume_gb=volume,estimated_amount=amount)
   await state.set_state(Flow.username)
-  await m.answer(f"حجم انتخابی: {volume} گیگ\nمدت: {svc['months']} ماه\nمبلغ: {amount:,} تومان\n\nحالا نام کاربری دلخواه را وارد کنید:")
+  await m.answer(f"حجم انتخابی: {volume_display_label(volume)}\nمدت: {persian_number(svc['months'])} ماه\nمبلغ: {amount:,} تومان\n\nحالا نام کاربری دلخواه را وارد کنید:")
  @dp.callback_query(F.data.startswith('buy:'))
  async def buy(c:CallbackQuery,state):
   await c.answer(); code=c.data[4:]; ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==code),None)
@@ -302,7 +302,7 @@ async def main():
   await state.update_data(plan=code); await state.set_state(Flow.username)
   description=str(p['description'] or '').strip()
   detail=(f'\n\n📝 توضیحات: {escape(description)}' if description else '')
-  await c.message.answer(f"📦 <b>جزئیات پلن {escape(p['protocol'].upper())}</b>\nپروتکل: {escape(p['protocol'].upper())}\nحجم: {'نامحدود' if int(p['volume_gb'])==0 else str(p['volume_gb'])+' گیگ'}\nمدت: {p['months']} ماه\nقیمت: {int(p['price']):,} تومان"+detail+'\n\nاگر مشخصات این پلن مناسب دستگاه شماست، نام کاربری دلخواه را وارد کنید (۳ تا ۳۲ کاراکتر؛ حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط):')
+  await c.message.answer(f"📦 <b>جزئیات پلن {escape(protocol_display_label(p['protocol']))}</b>\nپروتکل: {escape(protocol_display_label(p['protocol']))}\nحجم: {'نامحدود' if int(p['volume_gb'])==0 else volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nقیمت: {int(p['price']):,} تومان"+detail+'\n\nاگر مشخصات این پلن مناسب دستگاه شماست، نام کاربری دلخواه را وارد کنید (۳ تا ۳۲ کاراکتر؛ حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط):')
  @dp.message(Flow.username)
  async def username(m:Message,state):
   name=m.text.strip() if m.text else ''
@@ -387,8 +387,8 @@ async def main():
     choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
    await state.set_state(Flow.payment_choice)
    return await m.answer(
-    f'سفارش #{oid} ثبت شد.\nپروتکل: {plan["protocol"].upper()}\n'
-    f'حجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\n'
+    f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\n'
+    f'حجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\n'
     f'مبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\n'
     'روش پرداخت را انتخاب کنید:', reply_markup=kb(choices))
   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
@@ -400,7 +400,7 @@ async def main():
    return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه تکمیل شود.')
   await state.set_state(Flow.receipt)
   card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {plan["protocol"].upper()}\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
 
  @dp.callback_query(F.data.startswith('reppay:'))
  async def representative_payment_choice(c:CallbackQuery,state):
@@ -528,7 +528,7 @@ async def main():
   await state.clear()
   if not ok: return await m.answer('سفارش در وضعیت مناسب نیست.')
   o=await get_order(cfg.database_path,oid)
-  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {o['protocol']}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
+  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {protocol_display_label(o['protocol'])}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
   markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
   rep_tid=None
   if o['representative_id']:
@@ -697,7 +697,7 @@ async def main():
      usage=f"\nمصرف: {used/1024**3:.2f} GB"
      if a['volume_gb']:
       left=max(0,int(a['volume_gb'])*1024**3-used)
-      usage+=f" از {a['volume_gb']} GB | باقی‌مانده: {left/1024**3:.2f} GB"
+      usage+=f" از {volume_display_label(a['volume_gb'])} | باقی‌مانده: {left/1024**3:.2f} GB"
     finally:
      await account_panel.close()
    except Exception as e: logging.warning('traffic lookup failed for account %s: %s',a['id'],e)
@@ -705,7 +705,7 @@ async def main():
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-   await c.message.answer(f"{a['protocol'].upper()} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else str(a['volume_gb'])+' GB'}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
+   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
  @dp.callback_query(F.data.startswith('getconfig:'))
  async def get_account_config(c:CallbackQuery):
@@ -724,7 +724,7 @@ async def main():
     account_panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
     a['panel_identity'],a['transport'])
    if content is not None:
-    await bot.send_document(c.from_user.id,BufferedInputFile(content,filename=filename or f"{a['username']}-config.txt"),caption=f"{a['protocol'].upper()} | {a['username']}")
+    await bot.send_document(c.from_user.id,BufferedInputFile(content,filename=filename or f"{a['username']}-config.txt"),caption=f"{protocol_display_label(a['protocol'])} | {a['username']}")
    else:
     await c.message.answer(escape(conn),disable_web_page_preview=True)
   except Exception as e:
@@ -760,8 +760,8 @@ async def main():
   if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
   buttons=[]
   for p in ps:
-   vol='نامحدود' if p['volume_gb']==0 else f"{p['volume_gb']} GB"
-   buttons.append([(f"{vol} | {p['months']} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
+   vol='نامحدود' if p['volume_gb']==0 else volume_display_label(p['volume_gb'])
+   buttons.append([(f"{vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
   await c.message.answer('پلن تمدید را انتخاب کنید:',reply_markup=kb(buttons))
 
  @dp.callback_query(F.data.startswith('renewplan:'))
@@ -778,7 +778,7 @@ async def main():
    return await c.message.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
   await state.update_data(order_id=oid)
   await state.set_state(Flow.receipt)
-  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
  @dp.callback_query(F.data.startswith('remindorder:'))
  async def resume_payment_receipt(c:CallbackQuery,state):
   await c.answer()
@@ -877,7 +877,7 @@ async def main():
   if action=='accounts':
    rows=await all_accounts(cfg.database_path); buttons=[]
    for a in rows:
-    buttons.append([(f"{a['username']} | {a['protocol'].upper()} | {a['status']}",f"admin:acc:{a['id']}")])
+    buttons.append([(f"{a['username']} | {protocol_display_label(a['protocol'])} | {a['status']}",f"admin:acc:{a['id']}")])
    buttons.append([('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت حساب‌های VPN:',reply_markup=kb(buttons))
   if action.startswith('acc:'):
@@ -890,7 +890,7 @@ async def main():
    if a['status']!='deleted':
     buttons.append([('⛔ غیرفعال‌سازی' if a['status']=='active' else '🟢 فعال‌سازی',f"admin:acctoggle:{aid}")])
     buttons.append([('🗑 حذف از پنل VPN',f"admin:accdelete:{aid}")])
-   return await c.message.answer(f"حساب {a['username']} | {a['protocol'].upper()}\nکاربر: {a['telegram_id']}\nوضعیت: {a['status']}\nInbound: {a['inbound_id']}",reply_markup=kb(buttons+[[('⬅️ بازگشت','admin:accounts')]]))
+   return await c.message.answer(f"حساب {a['username']} | {protocol_display_label(a['protocol'])}\nکاربر: {a['telegram_id']}\nوضعیت: {a['status']}\nInbound: {a['inbound_id']}",reply_markup=kb(buttons+[[('⬅️ بازگشت','admin:accounts')]]))
   if action.startswith('accdelete:'):
    try: aid=int(action.split(':',1)[1])
    except Exception: return await c.message.answer('شناسه حساب نامعتبر است.')
@@ -1052,7 +1052,7 @@ async def main():
    await state.set_state(Flow.welcome_text); return await c.message.answer('متن جدید خوش‌آمدگویی را ارسال کنید. برای لغو /cancel را بفرستید.\n\nمتن فعلی:\n'+escape(current))
   if action=='services':
    rows=await dynamic_services(cfg.database_path,False); buttons=[]
-   for x in rows: buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {x['protocol'].upper()}{(' '+x['transport'].upper()) if x['protocol']=='openvpn' else ''} / Inbound #{x['inbound_id']} | {x['months']} ماه | {x['rate']:,} تومان/گیگ",f"admin:svc:{x['code']}")])
+   for x in rows: buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {protocol_display_label(x['protocol'])}{(' '+x['transport'].upper()) if x['protocol']=='openvpn' else ''} / Inbound #{x['inbound_id']} | {x['months']} ماه | {x['rate']:,} تومان/گیگ",f"admin:svc:{x['code']}")])
    buttons.append([('➕ افزودن سرویس','admin:svcadd'),('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت سرویس‌های قیمت‌گذاری حجمی:',reply_markup=kb(buttons))
   if action=='svcadd':
@@ -1089,7 +1089,7 @@ async def main():
   if action.startswith('svc:'):
    code=action.split(':',1)[1]; rows=await dynamic_services(cfg.database_path,False); x=next((z for z in rows if z['code']==code),None)
    if not x: return await c.message.answer('سرویس پیدا نشد.')
-   return await c.message.answer(f"{x['protocol'].upper()} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
+   return await c.message.answer(f"{protocol_display_label(x['protocol'])} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگابایت\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
   if action.startswith('svcrate:'):
    code=action.split(':',1)[1]; await state.update_data(edit_service=code); await state.set_state(Flow.svc_rate); return await c.message.answer('قیمت جدید هر گیگابایت برای هر ماه را به تومان وارد کنید:')
   if action.startswith('svcedit:'):
@@ -1322,7 +1322,7 @@ async def main():
   if action.startswith('plan:'):
    code=action[5:]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
    if not p: return await c.message.answer('پلن پیدا نشد.')
-   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {p['volume_gb']}GB\nمدت: {p['months']} ماه\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
   if action.startswith('price:'):
    code=action[6:]; await state.update_data(plan_code=code); await state.set_state(Flow.plan_price); return await c.message.answer('قیمت جدید را فقط به تومان و به‌صورت عدد ارسال کنید:')
   if action.startswith('toggle:'):
@@ -1378,8 +1378,8 @@ async def main():
    await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?)',(code,x['protocol'],x['inbound_id'],x['volume_gb'],x['months'],int(t),x.get('transport','udp')))
    await db.commit()
   await state.clear()
-  volume='نامحدود' if x['volume_gb']==0 else f"{x['volume_gb']} گیگ"
-  await m.answer(f"پلن ثابت ساخته شد.\nکد: {code}\nInbound: #{x['inbound_id']}\nپروتکل: {x['protocol'].upper()}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nحجم: {volume}\nمدت: {x['months']} ماه\nقیمت: {int(t):,} تومان",reply_markup=kb([[('📦 مدیریت پلن‌های ثابت','admin:plans')],[('⚙️ منوی مدیریت','admin:home')]]))
+  volume='نامحدود' if x['volume_gb']==0 else f"{volume_display_label(x['volume_gb'])}"
+  await m.answer(f"پلن ثابت ساخته شد.\nکد: {code}\nInbound: #{x['inbound_id']}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nحجم: {volume}\nمدت: {x['months']} ماه\nقیمت: {int(t):,} تومان",reply_markup=kb([[('📦 مدیریت پلن‌های ثابت','admin:plans')],[('⚙️ منوی مدیریت','admin:home')]]))
 
  @dp.message(Flow.svc_months)
  async def svc_months(m:Message,state):
@@ -1428,7 +1428,7 @@ async def main():
   import secrets
   code='svc'+secrets.token_hex(4)
   await add_dynamic_service(cfg.database_path,code,x['protocol'],x['months'],x['rate'],x['min_gb'],x['max_gb'],x.get('inbound_id',0),x.get('transport','udp'),description); await state.clear()
-  await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {x['protocol'].upper()}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
+  await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگابایت",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
 
  @dp.message(Flow.svc_edit_description)
  async def save_service_description(m:Message,state):
@@ -1685,7 +1685,7 @@ async def main():
    if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
    from datetime import datetime
    items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
-   lines=[f"#{x['id']} {escape(x['username'])} | {escape(x['protocol'])} | {x['volume_gb']}GB | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
+   lines=[f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {volume_display_label(x['volume_gb'])} | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
    return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
   if action=='finance':
    if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
@@ -2225,7 +2225,7 @@ async def main():
  @dp.message(Command('plans'))
  async def admin_plans(m:Message):
   if not admin(m.from_user.id): return
-  ps=await plans(cfg.database_path); await m.answer('\n'.join(f"{p['code']} | {p['protocol']} | {p['volume_gb']}GB | {p['months']} ماه | {p['price']} تومان" for p in ps) or 'بدون پلن')
+  ps=await plans(cfg.database_path); await m.answer('\n'.join(f"{p['code']} | {protocol_display_label(p['protocol'])} | {volume_display_label(p['volume_gb'])} | {persian_number(p['months'])} ماه | {p['price']} تومان" for p in ps) or 'بدون پلن')
  @dp.message(Command('setprice'))
  async def admin_price(m:Message):
   if not admin(m.from_user.id): return
