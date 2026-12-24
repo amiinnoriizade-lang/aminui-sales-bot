@@ -2258,10 +2258,15 @@ async def main():
      if value.isdigit() and 1<=int(value)<=100:
       thresholds.append(int(value))
     from .multi_vpnui import panel_client
+    from .representative_panel import panel_for_representative
+    def quota_panel(account):
+     if account['representative_id'] is not None:
+      return panel_for_representative(cfg,int(account['representative_id']))
+     return panel_client(cfg,panel_id=account['panel_id'])
     async def send_quota_alert(uid,message,account_id,threshold):
      await bot.send_message(uid,escape(message),reply_markup=kb([[('🔄 تمدید یا افزایش حجم',f'renew:{account_id}')]]))
     result=await run_quota_alert_cycle(
-     cfg.database_path,lambda account: panel_client(cfg,panel_id=account['panel_id']),
+     cfg.database_path,quota_panel,
      send_quota_alert,thresholds=thresholds or (80,95,100)
     )
     if result.get('sent') or result.get('failed'):
