@@ -166,6 +166,13 @@ def _ensure_tables(c):
         id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )""")
+    # Keep the web service compatible when it starts before the bot's additive DB migration.
+    account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)").fetchall()}
+    if account_columns and "panel_id" not in account_columns:
+        c.execute("ALTER TABLE accounts ADD COLUMN panel_id INTEGER")
+    order_columns={r[1] for r in c.execute("PRAGMA table_info(orders)").fetchall()}
+    if order_columns and "panel_id" not in order_columns:
+        c.execute("ALTER TABLE orders ADD COLUMN panel_id INTEGER")
     cols={r[1] for r in c.execute("PRAGMA table_info(support_messages)").fetchall()}
     if "admin_reply" not in cols:
         c.execute("ALTER TABLE support_messages ADD COLUMN admin_reply TEXT")
