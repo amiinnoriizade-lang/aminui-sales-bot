@@ -946,7 +946,7 @@ def customer_portal(token_value):
         uid=int(grant["telegram_id"])
         user=c.execute("SELECT username,first_seen FROM users WHERE telegram_id=?",(uid,)).fetchone()
         accounts=c.execute(
-            "SELECT id,username,protocol,inbound_id,panel_identity,volume_gb,expiry_ms,status,created_at,panel_id "
+            "SELECT id,username,protocol,inbound_id,panel_identity,volume_gb,expiry_ms,status,created_at,panel_id,representative_id "
             "FROM accounts WHERE telegram_id=? ORDER BY id DESC",(uid,)
         ).fetchall()
         orders=c.execute(
@@ -960,7 +960,11 @@ def customer_portal(token_value):
             for account in accounts[:100]:
                 client=None
                 try:
-                    if account["panel_id"] is None:
+                    if account["representative_id"] is not None:
+                        from .config import load_config
+                        from .representative_panel import panel_for_representative
+                        client=panel_for_representative(load_config(),int(account["representative_id"]))
+                    elif account["panel_id"] is None:
                         # Keep the legacy client hook so existing installs/tests retain their behavior.
                         client=_panel_client()
                     else:
