@@ -16,6 +16,7 @@ from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
+from .order_labels import order_display_label
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -815,7 +816,7 @@ async def main():
   if not rows: return await c.message.answer('سفارشی ثبت نشده است.')
   buttons=[]
   for x in rows:
-   label=f"#{x['id']} | {x['amount']:,} تومان | {x['status']}"
+   label=f"#{x['id']} | {order_display_label(x)} | {x['amount']:,} تومان | {x['status']}"
    buttons.append([(label,f"remindorder:{x['id']}")]) if x['status']=='awaiting_receipt' else buttons.append([(label,'myorders')])
   await c.message.answer('سفارش‌های شما؛ برای سفارش‌های در انتظار، اطلاعات کارت و ارسال رسید را دوباره ببینید:',reply_markup=kb(buttons))
  @dp.callback_query(F.data=='support')
@@ -1298,7 +1299,7 @@ async def main():
    rows=await orders_review(cfg.database_path)
    if not rows: return await c.message.answer('سفارش در انتظار بررسی وجود ندارد.')
    for o in rows:
-    text=f"سفارش #{o['id']}\nکاربر: {o['telegram_id']}\nنام: {o['username']}\nمبلغ: {o['amount']:,} تومان"
+    text=f"سفارش #{o['id']}\nکاربر: {o['telegram_id']}\nنام: {o['username']}\nپروتکل: {order_display_label(o)}\nمبلغ: {o['amount']:,} تومان"
     if o['status']=='provisioning_unknown':
      text += "\n⚠️ وضعیت ساخت در پنل نامشخص است؛ ابتدا وجود حساب را در پنل بررسی کنید."
      markup=None
@@ -1664,7 +1665,7 @@ async def main():
    items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
    lines=[]; buttons=[]
    for x in items:
-    lines.append(f"#{x['id']} {escape(x['username'])} | {x['amount']:,} تومان | {escape(x['status'])}")
+    lines.append(f"#{x['id']} {escape(x['username'])} | {order_display_label(x)} | {x['amount']:,} تومان | {escape(x['status'])}")
     if x['receipt_file_id']: buttons.append([(f"🧾 رسید #{x['id']}",f"repbot:receipt:{x['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>سفارش‌های نمایندگی</b>\n'+('\n'.join(lines) if lines else 'سفارشی وجود ندارد.'),reply_markup=kb(buttons))
@@ -1877,7 +1878,7 @@ async def main():
    x=await asyncio.to_thread(customer_profile,cfg.database_path,uid)
    if not x: return await c.message.answer('مشتری پیدا نشد.')
    u=x['user']; tags=', '.join(v['name'] for v in x['tags']) or 'بدون برچسب'
-   orders='\n'.join(f"#{v['id']} | {v['amount']:,} | {escape(v['status'])}" for v in x['orders']) or 'بدون سفارش'
+   orders='\n'.join(f"#{v['id']} | {order_display_label(v)} | {v['amount']:,} | {escape(v['status'])}" for v in x['orders']) or 'بدون سفارش'
    notes='\n'.join(f"{escape(v['created_at'])} | {escape(v['note'])}" for v in x['notes']) or 'بدون یادداشت'
    buttons=[[('➕ یادداشت داخلی','tgadmin:note:'+str(uid)),('🏷 افزودن برچسب','tgadmin:tags:'+str(uid))]]
    for tag in x['tags']: buttons.append([(f"حذف برچسب: {tag['name']}",f"tgadmin:tagremove:{uid}:{tag['id']}")])
@@ -2216,7 +2217,7 @@ async def main():
  async def admin_orders(m:Message):
   if not admin(m.from_user.id): return
   rows=await orders_review(cfg.database_path)
-  await m.answer('\n'.join(f"#{x['id']} {x['username']} {x['amount']} تومان" for x in rows) or 'سفارش در انتظار بررسی وجود ندارد.')
+  await m.answer('\n'.join(f"#{x['id']} {x['username']} | {order_display_label(x)} | {x['amount']} تومان" for x in rows) or 'سفارش در انتظار بررسی وجود ندارد.')
  @dp.message(Command('stats'))
  async def admin_stats(m:Message):
   if not admin(m.from_user.id): return
