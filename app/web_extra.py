@@ -1033,19 +1033,21 @@ def customer_portal_config(token_value,account_id):
         if not grant: abort(404)
         account=c.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(int(account_id),int(grant["telegram_id"]))).fetchone()
     if not account: abort(404)
-    client=None
     try:
         from .config import load_config
         from .multi_vpnui import panel_client
         from .security import SecretBox
         from .service import get_connection_details
         cfg=load_config()
-        client=panel_client(cfg,panel_id=account["panel_id"])
         async def fetch():
-            inbound=await client.get_inbound(account["inbound_id"])
-            return await get_connection_details(client,cfg,account["protocol"],inbound,
-                account["username"],SecretBox(cfg.encryption_key).dec(account["credential_enc"]),
-                account["panel_identity"],account["transport"])
+            client=panel_client(cfg,panel_id=account["panel_id"])
+            try:
+                inbound=await client.get_inbound(account["inbound_id"])
+                return await get_connection_details(client,cfg,account["protocol"],inbound,
+                    account["username"],SecretBox(cfg.encryption_key).dec(account["credential_enc"]),
+                    account["panel_identity"],account["transport"])
+            finally:
+                await client.close()
         connection,filename,content=asyncio.run(fetch())
         response=(send_file(BytesIO(content),mimetype="application/octet-stream",
                   download_name=filename or f'{account["username"]}-config.txt',as_attachment=True)
@@ -1059,9 +1061,6 @@ def customer_portal_config(token_value,account_id):
     except Exception:
         app.logger.exception("customer portal config retrieval failed for account %s",account_id)
         abort(503)
-    finally:
-        if client:
-            asyncio.run(client.close())
 
 
 @bp.get("/support")
