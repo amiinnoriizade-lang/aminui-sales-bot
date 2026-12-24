@@ -528,7 +528,7 @@ async def main():
   await state.clear()
   if not ok: return await m.answer('سفارش در وضعیت مناسب نیست.')
   o=await get_order(cfg.database_path,oid)
-  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {o['protocol']}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
+  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {protocol_display_label(o['protocol'])}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
   markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
   rep_tid=None
   if o['representative_id']:
@@ -778,7 +778,7 @@ async def main():
    return await c.message.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
   await state.update_data(order_id=oid)
   await state.set_state(Flow.receipt)
-  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {plan["volume_gb"]} GB | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {volume_display_label(plan['volume_gb'])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
  @dp.callback_query(F.data.startswith('remindorder:'))
  async def resume_payment_receipt(c:CallbackQuery,state):
   await c.answer()
@@ -1428,7 +1428,7 @@ async def main():
   import secrets
   code='svc'+secrets.token_hex(4)
   await add_dynamic_service(cfg.database_path,code,x['protocol'],x['months'],x['rate'],x['min_gb'],x['max_gb'],x.get('inbound_id',0),x.get('transport','udp'),description); await state.clear()
-  await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
+  await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگابایت",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
 
  @dp.message(Flow.svc_edit_description)
  async def save_service_description(m:Message,state):
@@ -1685,7 +1685,7 @@ async def main():
    if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
    from datetime import datetime
    items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
-   lines=[f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {x['volume_gb']}GB | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
+   lines=[f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {volume_display_label(x['volume_gb'])} | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
    return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
   if action=='finance':
    if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
