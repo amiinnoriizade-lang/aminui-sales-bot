@@ -12,9 +12,13 @@ class TestOrderDisplayLabel(unittest.TestCase):
         order = {"plan_code": "dyn-7-10-3", "protocol": "vmess", "volume_gb": 10, "months": 3}
         self.assertEqual(order_display_label(order), "VMess · 10GB · 3 ماه")
 
-    def test_regular_plan_code_remains_unchanged(self):
+    def test_fixed_plan_also_shows_protocol_name(self):
         order = {"plan_code": "gold-30", "protocol": "vless", "volume_gb": 30, "months": 1}
-        self.assertEqual(order_display_label(order), "gold-30")
+        self.assertEqual(order_display_label(order), "VLESS · 30GB · 1 ماه")
+
+
+    def test_missing_protocol_falls_back_to_plan_code(self):
+        self.assertEqual(order_display_label({"plan_code": "legacy-code"}), "legacy-code")
 
 
 if __name__ == "__main__":
