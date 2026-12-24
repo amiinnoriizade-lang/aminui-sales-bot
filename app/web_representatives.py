@@ -563,9 +563,12 @@ def representative_telegram_link_manual(representative_id):
 @auth
 def representative_telegram_link_token(representative_id):
     check()
-    bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+    # Resolve the username from the configured bot token. This also supports
+    # older installations whose .env predates TELEGRAM_BOT_USERNAME.
+    from .telegram_identity import resolve_bot_username
+    bot_name = resolve_bot_username()
     if not bot_name:
-        flash("ابتدا TELEGRAM_BOT_USERNAME را در تنظیمات ربات وارد کنید.")
+        flash("نام کاربری ربات از تلگرام دریافت نشد؛ اتصال اینترنت و توکن BOT_TOKEN را بررسی کنید.")
         return redirect("/representatives")
     try:
         raw = issue_representative_telegram_token(
