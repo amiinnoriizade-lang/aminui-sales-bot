@@ -15,6 +15,7 @@ from .service import create_panel_account,render_connection,add_months_ms,gb_byt
 from .protocols import SUPPORTED_PROTOCOLS
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
+from .quota_alerts import run_quota_alert_cycle
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -646,10 +647,18 @@ async def main():
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
    try:
-    tr=await panel.get_client_traffic(a['panel_identity'])
-    up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
-    usage=f"\nمصرف: {(up+down)/1024**3:.2f} GB"
-    if a['volume_gb']: usage+=f" از {a['volume_gb']} GB"
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=a['panel_id'])
+    try:
+     tr=await account_panel.get_client_traffic(a['panel_identity'])
+     up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
+     used=up+down
+     usage=f"\nمصرف: {used/1024**3:.2f} GB"
+     if a['volume_gb']:
+      left=max(0,int(a['volume_gb'])*1024**3-used)
+      usage+=f" از {a['volume_gb']} GB | باقی‌مانده: {left/1024**3:.2f} GB"
+    finally:
+     await account_panel.close()
    except Exception as e: logging.warning('traffic lookup failed for account %s: %s',a['id'],e)
    buttons=[]
    if a['status']=='active':
@@ -665,10 +674,13 @@ async def main():
   async with connect(cfg.database_path) as db:
    a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
   if not a: return await c.message.answer('حساب فعال پیدا نشد.')
+  account_panel=None
   try:
-   inbound_obj=await panel.get_inbound(a['inbound_id'])
+   from .multi_vpnui import panel_client
+   account_panel=panel_client(cfg,panel_id=a['panel_id'])
+   inbound_obj=await account_panel.get_inbound(a['inbound_id'])
    conn,filename,content=await get_connection_details(
-    panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
+    account_panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
     a['panel_identity'],a['transport'])
    if content is not None:
     await bot.send_document(c.from_user.id,BufferedInputFile(content,filename=filename or f"{a['username']}-config.txt"),caption=f"{a['protocol'].upper()} | {a['username']}")
@@ -677,6 +689,8 @@ async def main():
   except Exception as e:
    logging.exception('connection config retrieval failed for account %s',aid)
    await c.message.answer('دریافت تنظیمات اتصال از پنل ناموفق بود: '+escape(str(e)[:250]))
+  finally:
+   if account_panel: await account_panel.close()
 
  @dp.callback_query(F.data.startswith('getovpn:'))
  async def get_openvpn_profile(c:CallbackQuery):
@@ -2234,6 +2248,35 @@ async def main():
     logging.exception('sales automation reminder cycle failed')
    await asyncio.sleep(15*60)
 
+ async def quota_alert_worker():
+  while True:
+   try:
+    raw=await get_setting(cfg.database_path,'quota_alert_thresholds','80,95,100')
+    thresholds=[]
+    for value in raw.split(','):
+     value=value.strip()
+     if value.isdigit() and 1<=int(value)<=100:
+      thresholds.append(int(value))
+    from .multi_vpnui import panel_client
+    from .representative_panel import panel_for_representative
+    def quota_panel(account):
+     if account['representative_id'] is not None:
+      return panel_for_representative(cfg,int(account['representative_id']))
+     return panel_client(cfg,panel_id=account['panel_id'])
+    async def send_quota_alert(uid,message,account_id,threshold):
+     await bot.send_message(uid,escape(message),reply_markup=kb([[('🔄 تمدید یا افزایش حجم',f'renew:{account_id}')]]))
+    result=await run_quota_alert_cycle(
+     cfg.database_path,quota_panel,
+     send_quota_alert,thresholds=thresholds or (80,95,100)
+    )
+    if result.get('sent') or result.get('failed'):
+     logging.info('quota alert cycle: %s',result)
+   except asyncio.CancelledError:
+    raise
+   except Exception:
+    logging.exception('quota alert cycle failed')
+   await asyncio.sleep(6*60*60)
+
  async def system_health_worker():
   while True:
    try:
@@ -2285,6 +2328,7 @@ async def main():
  reminder_task=asyncio.create_task(renewal_reminder_worker())
  sales_task=asyncio.create_task(sales_automation_worker())
  health_task=asyncio.create_task(system_health_worker())
+ quota_task=asyncio.create_task(quota_alert_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
   await dp.start_polling(bot)
@@ -2292,7 +2336,8 @@ async def main():
   reminder_task.cancel()
   sales_task.cancel()
   health_task.cancel()
-  for task in (reminder_task,sales_task,health_task):
+  quota_task.cancel()
+  for task in (reminder_task,sales_task,health_task,quota_task):
    try:
     await task
    except asyncio.CancelledError:

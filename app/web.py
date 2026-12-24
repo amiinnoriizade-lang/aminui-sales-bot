@@ -196,14 +196,28 @@ from .protocols import SUPPORTED_PROTOCOLS
 SUPPORTED_PLAN_PROTOCOLS=SUPPORTED_PROTOCOLS
 
 def fetch_live_inbounds():
- """Fetch Inbounds from the configured VPN-UI instance for this request."""
+ """Fetch Inbounds from the legacy VPN-UI and every enabled registered panel."""
  from .config import load_config
  from .vpnui import VPNUIClient
+ from .multi_vpnui import panel_client, list_panels
  cfg=load_config()
- client=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)
  async def fetch():
-  try: return await client.list_inbounds()
-  finally: await client.close()
+  rows=[]
+  clients=[VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)]
+  clients.extend(panel_client(cfg,panel_id=int(item["id"])) for item in list_panels(cfg.database_path) if item["enabled"])
+  try:
+   seen={}
+   for client in clients:
+    for row in await client.list_inbounds():
+     if not isinstance(row,dict): continue
+     iid=int(row.get("id") or 0)
+     if iid in seen:
+      raise RuntimeError(f"Inbound ID {iid} is duplicated across VPN-UI panels; assign unique IDs before creating plans.")
+     seen[iid]=True
+     rows.append(row)
+   return rows
+  finally:
+   await asyncio.gather(*(client.close() for client in clients),return_exceptions=True)
  return asyncio.run(fetch())
 
 def live_plan_inbounds():
@@ -346,6 +360,7 @@ def page(title,body,nav=True):
  '<a href="/welcome">💬 پیام خوش‌آمد</a><a href="/branding">🎨 شخصی‌سازی برند</a>'
  '<a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a>'
  '<a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a>'
+ '<a href="/vpnui-panels">🌐 مدیریت چند پنل VPN-UI</a>'
  '<a href="/representatives">♙ مدیریت نمایندگان</a><a href="/representative-applications">📨 درخواست‌های نمایندگی</a><a href="/representative-contract-plans">📑 پلن‌های قرارداد نمایندگی</a><a href="/admins">🛡 مدیران پنل</a>'
  '<a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a>'
  '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>'
@@ -717,4 +732,5 @@ from . import web_representatives  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
 from . import web_security  # noqa: E402,F401
+from . import web_multi_vpnui  # noqa: E402,F401
 from . import web_branding  # noqa: E402,F401

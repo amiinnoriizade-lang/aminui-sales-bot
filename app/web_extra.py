@@ -166,6 +166,15 @@ def _ensure_tables(c):
         id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )""")
+    # Keep the web service compatible when it starts before the bot's additive DB migration.
+    account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)").fetchall()}
+    if account_columns and "panel_id" not in account_columns:
+        c.execute("ALTER TABLE accounts ADD COLUMN panel_id INTEGER")
+    if account_columns and "representative_id" not in account_columns:
+        c.execute("ALTER TABLE accounts ADD COLUMN representative_id INTEGER")
+    order_columns={r[1] for r in c.execute("PRAGMA table_info(orders)").fetchall()}
+    if order_columns and "panel_id" not in order_columns:
+        c.execute("ALTER TABLE orders ADD COLUMN panel_id INTEGER")
     cols={r[1] for r in c.execute("PRAGMA table_info(support_messages)").fetchall()}
     if "admin_reply" not in cols:
         c.execute("ALTER TABLE support_messages ADD COLUMN admin_reply TEXT")
@@ -939,7 +948,7 @@ def customer_portal(token_value):
         uid=int(grant["telegram_id"])
         user=c.execute("SELECT username,first_seen FROM users WHERE telegram_id=?",(uid,)).fetchone()
         accounts=c.execute(
-            "SELECT id,username,protocol,inbound_id,panel_identity,volume_gb,expiry_ms,status,created_at "
+            "SELECT id,username,protocol,inbound_id,panel_identity,volume_gb,expiry_ms,status,created_at,panel_id,representative_id "
             "FROM accounts WHERE telegram_id=? ORDER BY id DESC",(uid,)
         ).fetchall()
         orders=c.execute(
@@ -948,22 +957,33 @@ def customer_portal(token_value):
         ).fetchall()
     usage_by_account={}
     if accounts:
-        try:
-            client=_panel_client()
-            async def read_usage():
-                result={}
+        async def read_usage():
+            result={}
+            for account in accounts[:100]:
+                client=None
                 try:
-                    for account in accounts[:100]:
-                        try:
-                            traffic=await client.get_client_traffic(account["panel_identity"])
-                            up=max(0,int(traffic.get("up") or 0))
-                            down=max(0,int(traffic.get("down") or 0))
-                            result[int(account["id"])]=up+down
-                        except Exception:
-                            app.logger.warning("customer portal traffic unavailable for account %s",account["id"])
-                    return result
+                    if account["representative_id"] is not None:
+                        from .config import load_config
+                        from .representative_panel import panel_for_representative
+                        client=panel_for_representative(load_config(),int(account["representative_id"]))
+                    elif account["panel_id"] is None:
+                        # Keep the legacy client hook so existing installs/tests retain their behavior.
+                        client=_panel_client()
+                    else:
+                        from .config import load_config
+                        from .multi_vpnui import panel_client
+                        client=panel_client(load_config(),panel_id=account["panel_id"])
+                    traffic=await client.get_client_traffic(account["panel_identity"])
+                    up=max(0,int(traffic.get("up") or 0))
+                    down=max(0,int(traffic.get("down") or 0))
+                    result[int(account["id"])]=up+down
+                except Exception:
+                    app.logger.warning("customer portal traffic unavailable for account %s",account["id"])
                 finally:
-                    await client.close()
+                    if client:
+                        await client.close()
+            return result
+        try:
             usage_by_account=asyncio.run(read_usage())
         except Exception:
             app.logger.exception("customer portal traffic query failed")
@@ -975,14 +995,22 @@ def customer_portal(token_value):
     if not accounts:
         body+='<div class="empty">هنوز اشتراکی برای این حساب ثبت نشده است.</div>'
     else:
-        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>مصرف</th><th>وضعیت</th><th>انقضا</th></tr>'
+        body+='<table><tr><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>سهمیه</th><th>مصرف</th><th>باقی‌مانده</th><th>وضعیت</th><th>انقضا</th><th>تنظیمات اتصال</th></tr>'
         for a in accounts:
             expiry="بدون انقضا" if not a["expiry_ms"] else datetime.fromtimestamp(a["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
             used=usage_by_account.get(int(a["id"]))
-            usage=(f'{used/1024**3:.2f} GB' if used is not None else 'نامشخص')
+            unlimited=int(a["volume_gb"] or 0)==0
+            quota="نامحدود" if unlimited else f'{int(a["volume_gb"])} GB'
+            if used is None:
+                usage="نامشخص"; remaining="نامشخص"
+            else:
+                usage=f'{used/1024**3:.2f} GB'
+                remaining="نامحدود" if unlimited else f'{max(0,int(a["volume_gb"])*1024**3-used)/1024**3:.2f} GB'
+            config_link=f'/portal/{escape(token_value,quote=True)}/config/{int(a["id"])}'
             body+=(f'<tr><td>{escape(str(a["username"]))}</td><td>{escape(str(a["protocol"]).upper())}</td>'
-                   f'<td>#{a["inbound_id"]}</td><td>{a["volume_gb"]} GB</td><td>{usage}</td>'
-                   f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td></tr>')
+                   f'<td>#{a["inbound_id"]}</td><td>{quota}</td><td>{usage}</td><td>{remaining}</td>'
+                   f'<td>{escape(str(a["status"]))}</td><td>{escape(expiry)}</td>'
+                   f'<td><a class="btn" href="{config_link}">دریافت تنظیمات</a></td></tr>')
         body+='</table>'
     body+='</section><section class="glass panel"><h3>تاریخچه سفارش‌ها</h3>'
     if not orders:
@@ -1002,6 +1030,49 @@ def customer_portal(token_value):
     response.headers["Referrer-Policy"]="no-referrer"
     response.headers["X-Robots-Tag"]="noindex, nofollow"
     return response
+
+
+@bp.get("/portal/<token_value>/config/<int:account_id>")
+def customer_portal_config(token_value,account_id):
+    import hashlib
+    digest=hashlib.sha256(token_value.encode("utf-8")).hexdigest()
+    with closing(db()) as c:
+        _ensure_tables(c)
+        grant=c.execute("SELECT telegram_id FROM customer_portal_tokens WHERE token_hash=? AND revoked_at IS NULL AND datetime(expires_at)>datetime('now')",(digest,)).fetchone()
+        if not grant: abort(404)
+        account=c.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(int(account_id),int(grant["telegram_id"]))).fetchone()
+    if not account: abort(404)
+    try:
+        from .config import load_config
+        from .multi_vpnui import panel_client
+        from .representative_panel import panel_for_representative
+        from .security import SecretBox
+        from .service import get_connection_details
+        cfg=load_config()
+        async def fetch():
+            client=(panel_for_representative(cfg,int(account["representative_id"]))
+                    if account["representative_id"] is not None
+                    else panel_client(cfg,panel_id=account["panel_id"]))
+            try:
+                inbound=await client.get_inbound(account["inbound_id"])
+                return await get_connection_details(client,cfg,account["protocol"],inbound,
+                    account["username"],SecretBox(cfg.encryption_key).dec(account["credential_enc"]),
+                    account["panel_identity"],account["transport"])
+            finally:
+                await client.close()
+        connection,filename,content=asyncio.run(fetch())
+        response=(send_file(BytesIO(content),mimetype="application/octet-stream",
+                  download_name=filename or f'{account["username"]}-config.txt',as_attachment=True)
+                  if content is not None else
+                  app.make_response(page("تنظیمات اتصال",'<section class="glass panel"><h3>تنظیمات اتصال سرویس</h3><pre style="white-space:pre-wrap;direction:ltr;text-align:left;overflow-wrap:anywhere">'+escape(str(connection))+'</pre><p class="muted">این اطلاعات محرمانه است؛ آن را فقط در برنامه اتصال خود وارد کنید.</p></section>',nav=False)))
+        response.headers["Cache-Control"]="no-store, private"
+        response.headers["Pragma"]="no-cache"
+        response.headers["Referrer-Policy"]="no-referrer"
+        response.headers["X-Robots-Tag"]="noindex, nofollow"
+        return response
+    except Exception:
+        app.logger.exception("customer portal config retrieval failed for account %s",account_id)
+        abort(503)
 
 
 @bp.get("/support")
@@ -1553,6 +1624,8 @@ def sales_automation_settings():
         enabled = _setting(c, "sales_reminders_enabled", "1")
         hours = _setting(c, "sales_reminder_hours", "2,24")
         template = _setting(c, "sales_reminder_template", DEFAULT_TEMPLATE)
+        quota_enabled = _setting(c, "quota_alerts_enabled", "1")
+        quota_thresholds = _setting(c, "quota_alert_thresholds", "80,95,100")
     body = (
         '<section class="glass panel"><h3>پیگیری خودکار سفارش‌های بدون رسید</h3>'
         '<p class="muted">برای سفارش‌هایی که هنوز تصویر رسید ندارند، پیام پیگیری زمان‌بندی‌شده ارسال می‌شود. '
@@ -1564,6 +1637,9 @@ def sales_automation_settings():
         '<div class="wide"><label>متن پیام یادآوری</label>'
         f'<textarea class="field" name="template" rows="5" maxlength="1000" required>{escape(template)}</textarea>'
         '<p class="muted">متغیرهای مجاز: {order_id} ، {username} ، {amount}</p></div>'
+        f'<div class="wide"><hr><h3>اعلان هوشمند مصرف حجم</h3><label><input type="checkbox" name="quota_enabled" value="1" {"checked" if quota_enabled == "1" else ""}> اعلان مصرف حجم برای مشتریان فعال باشد</label>'
+        f'<label>آستانه‌های اعلان درصدی (مثلاً 80,95,100)</label><input class="field" name="quota_thresholds" value="{escape(quota_thresholds, quote=True)}" required>'
+        '<p class="muted">مصرف از ترافیک زنده پنل VPN-UI خوانده می‌شود؛ هر آستانه برای هر دوره سهمیه فقط یک‌بار ارسال می‌شود. حساب‌های نامحدود از این اعلان مستثنا هستند.</p></div>'
         '<div><button class="btn">ذخیره تنظیمات اتوماسیون</button></div></form>'
         '<p class="muted">ارسال‌ها در صف پایدار ذخیره می‌شوند؛ خطاها تا پنج بار با فاصله ۱۵ دقیقه تلاش مجدد می‌شوند. '
         'برای ارسال رسید، مشتری دکمه پیام را می‌زند و حالت ارسال رسید همان سفارش فعال می‌شود.</p></section>'
@@ -1578,6 +1654,8 @@ def sales_automation_settings_save():
     enabled = "1" if request.form.get("enabled") == "1" else "0"
     raw_hours = request.form.get("hours", "")
     template = request.form.get("template", "").strip()
+    quota_enabled = "1" if request.form.get("quota_enabled") == "1" else "0"
+    raw_thresholds = request.form.get("quota_thresholds", "80,95,100")
     try:
         hours = []
         for part in raw_hours.split(","):
@@ -1597,19 +1675,31 @@ def sales_automation_settings_save():
         except (KeyError, ValueError, IndexError):
             raise ValueError("متن پیام فقط می‌تواند از متغیرهای order_id، username و amount استفاده کند.")
         hours_value = ",".join(str(x) for x in sorted(hours))
+        thresholds=[]
+        for part in raw_thresholds.split(","):
+            part=part.strip()
+            if not part: continue
+            if not part.isdigit() or not 1<=int(part)<=100:
+                raise ValueError("آستانه مصرف باید عددی بین ۱ تا ۱۰۰ درصد باشد.")
+            if int(part) not in thresholds: thresholds.append(int(part))
+        if not thresholds or len(thresholds)>5:
+            raise ValueError("حداقل یک و حداکثر پنج آستانه مصرف وارد کنید.")
+        threshold_value=",".join(str(x) for x in sorted(thresholds))
         with closing(db()) as c:
             _ensure_tables(c)
             for key, value in (
                 ("sales_reminders_enabled", enabled),
                 ("sales_reminder_hours", hours_value),
                 ("sales_reminder_template", template),
+                ("quota_alerts_enabled", quota_enabled),
+                ("quota_alert_thresholds", threshold_value),
             ):
                 c.execute(
                     "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (key, value),
                 )
             c.commit()
-        _audit("sales_automation.settings.update", f"enabled={enabled}; hours={hours_value}")
+        _audit("sales_automation.settings.update", f"enabled={enabled}; hours={hours_value}; quota={quota_enabled}; thresholds={threshold_value}")
         flash("تنظیمات اتوماسیون فروش ذخیره شد.")
     except ValueError as exc:
         flash(str(exc))

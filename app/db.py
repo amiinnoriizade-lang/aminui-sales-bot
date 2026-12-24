@@ -180,6 +180,18 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  # Additive multi-VPN-UI migration: old rows remain attached to the legacy configured panel (NULL).
+  await db.execute("""CREATE TABLE IF NOT EXISTS vpnui_panels(
+   id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+   base_url TEXT NOT NULL,username TEXT NOT NULL,password_enc TEXT NOT NULL,
+   verify_tls INTEGER NOT NULL DEFAULT 1,enabled INTEGER NOT NULL DEFAULT 1,
+   inbound_ids_json TEXT NOT NULL DEFAULT '[]',
+   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_vpnui_panels_enabled ON vpnui_panels(enabled,id)")
+  for table in ('orders','accounts'):
+   existing={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
+   if 'panel_id' not in existing:
+    await db.execute('ALTER TABLE '+table+' ADD COLUMN panel_id INTEGER')
   # Additive migrations for representative self-service plans and applications.
   for table, definitions in (
    ('representative_plans', (('min_gb','INTEGER NOT NULL DEFAULT 1'),('max_gb','INTEGER NOT NULL DEFAULT 10000'))),
@@ -623,7 +635,7 @@ async def finish_order(path,oid,identity,account_values):
   await db.execute('BEGIN IMMEDIATE')
   cur=await db.execute('SELECT * FROM orders WHERE id=?',(oid,)); o=await cur.fetchone()
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
-  await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
+  await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id,panel_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?),(SELECT panel_id FROM orders WHERE id=?))',tuple(account_values)+(oid,oid))
   await db.execute("UPDATE orders SET status='paid',panel_client_id=?,paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
   await _cancel_payment_reminders(db,oid)
   await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
