@@ -8,9 +8,9 @@ class TestOrderDisplayLabel(unittest.TestCase):
         order = {"plan_code": "dyn-12-30-1", "protocol": "vless", "volume_gb": 30, "months": 1}
         self.assertEqual(order_display_label(order), "V2Ray · 30GB · 1 ماه")
 
-    def test_dynamic_vmess_order_uses_protocol_not_internal_code(self):
+    def test_dynamic_vmess_order_displays_v2ray(self):
         order = {"plan_code": "dyn-7-10-3", "protocol": "vmess", "volume_gb": 10, "months": 3}
-        self.assertEqual(order_display_label(order), "VMess · 10GB · 3 ماه")
+        self.assertEqual(order_display_label(order), "V2Ray · 10GB · 3 ماه")
 
     def test_fixed_vless_plan_displays_v2ray(self):
         order = {"plan_code": "gold-30", "protocol": "vless", "volume_gb": 30, "months": 1}
