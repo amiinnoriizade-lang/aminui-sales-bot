@@ -647,10 +647,18 @@ async def main():
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
    try:
-    tr=await panel.get_client_traffic(a['panel_identity'])
-    up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
-    usage=f"\nمصرف: {(up+down)/1024**3:.2f} GB"
-    if a['volume_gb']: usage+=f" از {a['volume_gb']} GB"
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=a['panel_id'])
+    try:
+     tr=await account_panel.get_client_traffic(a['panel_identity'])
+     up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
+     used=up+down
+     usage=f"\nمصرف: {used/1024**3:.2f} GB"
+     if a['volume_gb']:
+      left=max(0,int(a['volume_gb'])*1024**3-used)
+      usage+=f" از {a['volume_gb']} GB | باقی‌مانده: {left/1024**3:.2f} GB"
+    finally:
+     await account_panel.close()
    except Exception as e: logging.warning('traffic lookup failed for account %s: %s',a['id'],e)
    buttons=[]
    if a['status']=='active':
@@ -666,10 +674,13 @@ async def main():
   async with connect(cfg.database_path) as db:
    a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
   if not a: return await c.message.answer('حساب فعال پیدا نشد.')
+  account_panel=None
   try:
-   inbound_obj=await panel.get_inbound(a['inbound_id'])
+   from .multi_vpnui import panel_client
+   account_panel=panel_client(cfg,panel_id=a['panel_id'])
+   inbound_obj=await account_panel.get_inbound(a['inbound_id'])
    conn,filename,content=await get_connection_details(
-    panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
+    account_panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
     a['panel_identity'],a['transport'])
    if content is not None:
     await bot.send_document(c.from_user.id,BufferedInputFile(content,filename=filename or f"{a['username']}-config.txt"),caption=f"{a['protocol'].upper()} | {a['username']}")
@@ -678,6 +689,8 @@ async def main():
   except Exception as e:
    logging.exception('connection config retrieval failed for account %s',aid)
    await c.message.answer('دریافت تنظیمات اتصال از پنل ناموفق بود: '+escape(str(e)[:250]))
+  finally:
+   if account_panel: await account_panel.close()
 
  @dp.callback_query(F.data.startswith('getovpn:'))
  async def get_openvpn_profile(c:CallbackQuery):
