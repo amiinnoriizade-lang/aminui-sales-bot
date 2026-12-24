@@ -275,3 +275,36 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTelegramBotIdentity(unittest.TestCase):
+    def test_resolves_username_from_bot_api_instead_of_stale_env(self):
+        from unittest.mock import patch, Mock
+        from app.telegram_identity import resolve_bot_username
+
+        response = Mock()
+        response.json.return_value = {"ok": True, "result": {"username": "ActualBot_123"}}
+        response.raise_for_status.return_value = None
+        with patch("app.telegram_identity.httpx.get", return_value=response) as get:
+            self.assertEqual(
+                resolve_bot_username("OldBot", "123456:secret"),
+                "ActualBot_123",
+            )
+        get.assert_called_once()
+        self.assertIn("/bot123456:secret/getMe", get.call_args.args[0])
+
+    def test_uses_configured_username_only_when_bot_api_is_unavailable(self):
+        from unittest.mock import patch
+        import httpx
+        from app.telegram_identity import resolve_bot_username
+
+        with patch("app.telegram_identity.httpx.get", side_effect=httpx.TimeoutException("timeout")):
+            self.assertEqual(resolve_bot_username("@Configured_Bot", "123:secret"), "Configured_Bot")
+
+    def test_rejects_invalid_username_when_api_and_config_are_unusable(self):
+        from unittest.mock import patch
+        import httpx
+        from app.telegram_identity import resolve_bot_username
+
+        with patch("app.telegram_identity.httpx.get", side_effect=httpx.ConnectError("offline")):
+            self.assertEqual(resolve_bot_username("bad username", "123:secret"), "")
