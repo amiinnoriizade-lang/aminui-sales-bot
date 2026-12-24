@@ -635,7 +635,7 @@ async def finish_order(path,oid,identity,account_values):
   await db.execute('BEGIN IMMEDIATE')
   cur=await db.execute('SELECT * FROM orders WHERE id=?',(oid,)); o=await cur.fetchone()
   if not o or o['status']!='processing': raise ValueError('وضعیت سفارش تغییر کرده است.')
-  await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?))',tuple(account_values)+(oid,))
+  await db.execute('INSERT INTO accounts(telegram_id,username,protocol,inbound_id,panel_identity,credential_enc,email,volume_gb,expiry_ms,status,order_id,transport,representative_id,panel_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM orders WHERE id=?),(SELECT panel_id FROM orders WHERE id=?))',tuple(account_values)+(oid,oid))
   await db.execute("UPDATE orders SET status='paid',panel_client_id=?,paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(identity,oid))
   await _cancel_payment_reminders(db,oid)
   await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
