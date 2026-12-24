@@ -78,6 +78,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         ("max_pending_orders", "INTEGER"),
         ("max_order_amount", "INTEGER"),
         ("max_total_volume_gb", "INTEGER"),
+        ("daily_volume_limit_gb", "INTEGER"),
         ("max_actual_usage_gb", "INTEGER"),
         ("monthly_volume_limit_gb", "INTEGER"),
         ("max_total_accounts", "INTEGER"),
