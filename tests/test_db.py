@@ -9,6 +9,25 @@ class TestDB(unittest.TestCase):
    with self.assertRaises(ValueError): await add_order(f,2,'x','SAMPLE',2)
    os.unlink(f)
   asyncio.run(go())
+ def test_representative_volume_quotas_and_additive_columns(self):
+  async def go():
+   from app.db import connect
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'ten','protocol':'vless','volume_gb':10,'months':1,'price':100}])
+   async with connect(f) as db:
+    cols={x['name'] for x in await (await db.execute("PRAGMA table_info(representatives)")).fetchall()}
+    self.assertTrue({'max_total_accounts','max_total_volume_gb','daily_volume_limit_gb','monthly_volume_limit_gb','max_actual_usage_gb'} <= cols)
+    await db.execute("""INSERT INTO representatives
+     (username,password_hash,display_name,referral_code,max_total_volume_gb,daily_volume_limit_gb)
+     VALUES('quota-rep','hash','Quota Rep','quota-code',15,15)""")
+    await db.execute("INSERT INTO users(telegram_id,username,representative_id) VALUES(9001,'quota-user',1)")
+    await db.commit()
+   await add_order(f,9001,'ten','quotauser1',2)
+   with self.assertRaises(ValueError):
+    await add_order(f,9001,'ten','quotauser2',2)
+   os.unlink(f)
+  asyncio.run(go())
+
  def test_delete_dynamic_service_preserves_record_as_disabled(self):
   async def go():
    f=tempfile.mktemp()
