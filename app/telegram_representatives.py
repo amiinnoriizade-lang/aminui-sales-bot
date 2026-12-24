@@ -87,7 +87,7 @@ def dashboard(path: str, representative_id: int):
 def representative_orders(path: str, representative_id: int, limit: int = 20):
     with closing(_db(path)) as conn:
         rows = conn.execute(
-            "SELECT id,telegram_id,username,protocol,amount,status,receipt_file_id,created_at "
+            "SELECT id,telegram_id,username,protocol,volume_gb,months,amount,status,receipt_file_id,created_at "
             "FROM orders WHERE representative_id=? ORDER BY id DESC LIMIT ?",
             (int(representative_id), max(1, min(int(limit), 50))),
         ).fetchall()
