@@ -223,6 +223,29 @@ async def main():
       (int(rep_context['id']),))).fetchall()]
     if not rep_payment and not rep_crypto_methods:
      raise ValueError('نماینده شما هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
+    async with connect(cfg.database_path) as db:
+     quota_row=await (await db.execute(
+      "SELECT max_actual_usage_gb FROM representatives WHERE id=?",(int(rep_context['id']),)
+     )).fetchone()
+     usage_limit=int(quota_row['max_actual_usage_gb']) if quota_row and quota_row['max_actual_usage_gb'] is not None else None
+     usage_accounts=await (await db.execute(
+      "SELECT panel_identity FROM accounts WHERE representative_id=? AND panel_identity IS NOT NULL AND panel_identity<>''",
+      (int(rep_context['id']),)
+     )).fetchall() if usage_limit is not None else []
+    if usage_limit is not None:
+     used_bytes=0
+     try:
+      for account_row in usage_accounts:
+       traffic=await panel.get_client_traffic(str(account_row['panel_identity']))
+       up=max(0,int(traffic.get('up') or 0))
+       down=max(0,int(traffic.get('down') or 0))
+       total=int(traffic.get('total') or 0)
+       used_bytes+=total if total>0 else up+down
+     except Exception as traffic_error:
+      raise ValueError('بررسی مصرف واقعی مشتریان نماینده از VPN-UI ناموفق بود؛ برای جلوگیری از عبور از سقف، سفارش جدید ثبت نشد. '+str(traffic_error)[:180])
+     used_gb=used_bytes/(1024**3)
+     if used_gb>=usage_limit:
+      raise ValueError(f'سقف مصرف واقعی نماینده تکمیل شده است ({used_gb:.2f} از {usage_limit} گیگابایت).')
 
    if data.get('representative_plan_id'):
     rep_plans=await representative_catalog(cfg.database_path,m.from_user.id)
