@@ -11,6 +11,7 @@ from html import escape
 
 from flask import Blueprint, request, redirect, flash, abort
 from .web import app, auth, check, token, db, page, _record_security_event
+from .order_labels import order_display_label
 from .payment_hub import (
     ensure_hub_tables,save_hosted_method,get_hosted_method,list_hosted_methods,
     save_wallet_method,list_wallet_methods,wallet_quote,create_coino_payment,
@@ -85,7 +86,7 @@ def hub_settings():
         submitted=c.execute("""SELECT w.*,o.username,o.plan_code FROM crypto_wallet_payments w
           JOIN orders o ON o.id=w.order_id WHERE w.status='submitted' ORDER BY w.created_at DESC LIMIT 100""").fetchall()
         c.execute("CREATE TABLE IF NOT EXISTS manual_card_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,token_hash TEXT NOT NULL UNIQUE,amount_toman INTEGER NOT NULL,card_number TEXT NOT NULL,cardholder_name TEXT NOT NULL,instructions TEXT NOT NULL DEFAULT '',reference TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','submitted','paid','rejected','expired')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
-        manual_submitted=c.execute("""SELECT p.*,o.username,o.plan_code FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.status='submitted' ORDER BY p.created_at DESC LIMIT 100""").fetchall()
+        manual_submitted=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.status='submitted' ORDER BY p.created_at DESC LIMIT 100""").fetchall()
     body=('<section class="glass panel"><h2>مدیریت یکپارچه درگاه‌ها</h2>'
       '<p>هر روش پرداخت مستقل است. اطلاعات محرمانه رمز می‌شود؛ ابتدا تست کنید و سپس روش را فعال کنید.</p>'
       '<p><a class="btn" href="/payments">بازگشت به روش‌های پرداخت</a></p></section>'
@@ -304,7 +305,7 @@ def payment_method_select(raw_token):
     digest=hashlib.sha256(raw_token.encode()).hexdigest()
     with closing(db()) as c:
         ensure_hub_tables(c)
-        row=c.execute("""SELECT s.*,o.username,o.plan_code,o.status AS order_status,o.amount AS current_amount
+        row=c.execute("""SELECT s.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months,o.status AS order_status,o.amount AS current_amount
           FROM payment_checkout_sessions s JOIN orders o ON o.id=s.order_id
           WHERE s.token_hash=?""",(digest,)).fetchone()
         methods=list_hosted_methods(c); wallets=list_wallet_methods(c,enabled_only=True)
@@ -323,7 +324,7 @@ def payment_method_select(raw_token):
     for w in wallets:
         choices.append((w["method_key"],w["asset"]+" — "+w["network"],"واریز مستقیم کیف پول"))
     body=('<section class="glass panel"><h2>انتخاب روش پرداخت</h2>'
-      f'<p>سفارش: {escape(str(row["plan_code"]))}</p><p>مبلغ: <strong>{int(row["amount_toman"]):,} تومان</strong></p>'
+      f'<p>سفارش: {escape(order_display_label(row))}</p><p>مبلغ: <strong>{int(row["amount_toman"]):,} تومان</strong></p>'
       '<p>روش پرداخت موردنظر را انتخاب کن. فقط یک روش برای این فاکتور قابل ثبت است.</p>')
     for key,label,description in choices:
         body+=(f'<form method="post" action="/pay/select/{escape(raw_token)}" class="glass panel">'
@@ -467,9 +468,9 @@ def pay_page(raw_token):
     digest=hashlib.sha256(raw_token.encode()).hexdigest()
     with closing(db()) as c:
         ensure_hub_tables(c)
-        row=c.execute("""SELECT p.*,o.username,o.plan_code FROM payment_hub_transactions p
+        row=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM payment_hub_transactions p
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
-        wallet=c.execute("""SELECT p.*,o.username,o.plan_code FROM crypto_wallet_payments p
+        wallet=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM crypto_wallet_payments p
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
         manual=c.execute("""SELECT p.*,o.username,o.plan_code FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_card_payments'").fetchone() else None
         if wallet and wallet["status"]=="pending" and wallet["expires_at"]<=datetime.now(timezone.utc).isoformat():
@@ -491,7 +492,7 @@ def pay_page(raw_token):
         if manual["status"]=="submitted":
             return page("رسید ثبت شد",'<section class="glass panel">شماره پیگیری ثبت شد و در انتظار بررسی مدیر است. تا اعلام نتیجه، از پرداخت مجدد خودداری کنید.</section>')
         body=('<section class="glass panel"><h2>پرداخت کارت‌به‌کارت</h2>'
-          f'<p>سفارش: {escape(str(manual["plan_code"]))}</p><p>مبلغ دقیق: <strong>{int(manual["amount_toman"]):,} تومان</strong></p>'
+          f'<p>سفارش: {escape(order_display_label(manual))}</p><p>مبلغ دقیق: <strong>{int(manual["amount_toman"]):,} تومان</strong></p>'
           f'<p>شماره کارت مقصد: <strong>{escape(manual["card_number"])}</strong></p><p>به نام: <strong>{escape(manual["cardholder_name"])}</strong></p>'
           f'<p>{escape(manual["instructions"])}</p><form method="post"><label>شماره پیگیری / مرجع بانکی</label><input class="field" name="reference" minlength="6" maxlength="100" required><button class="btn">ثبت پرداخت برای بررسی مدیر</button></form></section>')
         return page("پرداخت کارت‌به‌کارت",body)
@@ -500,7 +501,7 @@ def pay_page(raw_token):
         if wallet["status"]=="submitted":
             return page("شناسه تراکنش ثبت شد",'<section class="glass panel">شناسه تراکنش شما ثبت شده و در انتظار بررسی مدیر است. لطفاً از ارسال مجدد وجه خودداری کنید.</section>')
         body=('<section class="glass panel"><h2>واریز مستقیم رمزارز</h2>'
-          f'<p>سفارش: {escape(str(wallet["plan_code"]))}</p><p>مبلغ سفارش: {int(wallet["amount_toman"]):,} تومان</p>'
+          f'<p>سفارش: {escape(order_display_label(wallet))}</p><p>مبلغ سفارش: {int(wallet["amount_toman"]):,} تومان</p>'
           f'<p>مقدار دقیق قابل واریز: <strong>{escape(wallet["expected_amount"])} {escape(wallet["asset"])}</strong></p>'
           f'<p>شبکه: <strong>{escape(wallet["network"])}</strong></p>'
           f'<p>آدرس کیف پول: <code>{escape(wallet["wallet_address"])}</code></p>'
