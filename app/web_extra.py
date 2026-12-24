@@ -1563,6 +1563,8 @@ def sales_automation_settings():
         enabled = _setting(c, "sales_reminders_enabled", "1")
         hours = _setting(c, "sales_reminder_hours", "2,24")
         template = _setting(c, "sales_reminder_template", DEFAULT_TEMPLATE)
+        quota_enabled = _setting(c, "quota_alerts_enabled", "1")
+        quota_thresholds = _setting(c, "quota_alert_thresholds", "80,95,100")
     body = (
         '<section class="glass panel"><h3>پیگیری خودکار سفارش‌های بدون رسید</h3>'
         '<p class="muted">برای سفارش‌هایی که هنوز تصویر رسید ندارند، پیام پیگیری زمان‌بندی‌شده ارسال می‌شود. '
@@ -1574,6 +1576,9 @@ def sales_automation_settings():
         '<div class="wide"><label>متن پیام یادآوری</label>'
         f'<textarea class="field" name="template" rows="5" maxlength="1000" required>{escape(template)}</textarea>'
         '<p class="muted">متغیرهای مجاز: {order_id} ، {username} ، {amount}</p></div>'
+        f'<div class="wide"><hr><h3>اعلان هوشمند مصرف حجم</h3><label><input type="checkbox" name="quota_enabled" value="1" {"checked" if quota_enabled == "1" else ""}> اعلان مصرف حجم برای مشتریان فعال باشد</label>'
+        f'<label>آستانه‌های اعلان درصدی (مثلاً 80,95,100)</label><input class="field" name="quota_thresholds" value="{escape(quota_thresholds, quote=True)}" required>'
+        '<p class="muted">مصرف از ترافیک زنده پنل VPN-UI خوانده می‌شود؛ هر آستانه برای هر دوره سهمیه فقط یک‌بار ارسال می‌شود. حساب‌های نامحدود از این اعلان مستثنا هستند.</p></div>'
         '<div><button class="btn">ذخیره تنظیمات اتوماسیون</button></div></form>'
         '<p class="muted">ارسال‌ها در صف پایدار ذخیره می‌شوند؛ خطاها تا پنج بار با فاصله ۱۵ دقیقه تلاش مجدد می‌شوند. '
         'برای ارسال رسید، مشتری دکمه پیام را می‌زند و حالت ارسال رسید همان سفارش فعال می‌شود.</p></section>'
@@ -1588,6 +1593,8 @@ def sales_automation_settings_save():
     enabled = "1" if request.form.get("enabled") == "1" else "0"
     raw_hours = request.form.get("hours", "")
     template = request.form.get("template", "").strip()
+    quota_enabled = "1" if request.form.get("quota_enabled") == "1" else "0"
+    raw_thresholds = request.form.get("quota_thresholds", "80,95,100")
     try:
         hours = []
         for part in raw_hours.split(","):
@@ -1607,19 +1614,31 @@ def sales_automation_settings_save():
         except (KeyError, ValueError, IndexError):
             raise ValueError("متن پیام فقط می‌تواند از متغیرهای order_id، username و amount استفاده کند.")
         hours_value = ",".join(str(x) for x in sorted(hours))
+        thresholds=[]
+        for part in raw_thresholds.split(","):
+            part=part.strip()
+            if not part: continue
+            if not part.isdigit() or not 1<=int(part)<=100:
+                raise ValueError("آستانه مصرف باید عددی بین ۱ تا ۱۰۰ درصد باشد.")
+            if int(part) not in thresholds: thresholds.append(int(part))
+        if not thresholds or len(thresholds)>5:
+            raise ValueError("حداقل یک و حداکثر پنج آستانه مصرف وارد کنید.")
+        threshold_value=",".join(str(x) for x in sorted(thresholds))
         with closing(db()) as c:
             _ensure_tables(c)
             for key, value in (
                 ("sales_reminders_enabled", enabled),
                 ("sales_reminder_hours", hours_value),
                 ("sales_reminder_template", template),
+                ("quota_alerts_enabled", quota_enabled),
+                ("quota_alert_thresholds", threshold_value),
             ):
                 c.execute(
                     "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (key, value),
                 )
             c.commit()
-        _audit("sales_automation.settings.update", f"enabled={enabled}; hours={hours_value}")
+        _audit("sales_automation.settings.update", f"enabled={enabled}; hours={hours_value}; quota={quota_enabled}; thresholds={threshold_value}")
         flash("تنظیمات اتوماسیون فروش ذخیره شد.")
     except ValueError as exc:
         flash(str(exc))
