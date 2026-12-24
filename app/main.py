@@ -204,7 +204,7 @@ async def main():
   if representative_plans is not None:
    rows=[]
    for p in representative_plans:
-    volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']} گیگ" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"))
+    volume=(f"انتخاب حجم {persian_number(p['min_gb'])} تا {persian_number(p['max_gb'])} گیگابایت" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"))
     price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
     label=f"{p['name']} | {volume} | {persian_number(p['months'])} ماه | {price}"
     rows.append([(label[:64],f"repbuy:{p['id']}")])
@@ -227,11 +227,11 @@ async def main():
   guide=[]
   for svc in services:
    description=str(svc['description'] or '').strip()
-   guide.append(f"• <b>{escape(svc['protocol'].upper())}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description) if description else 'توضیحی برای این سرویس ثبت نشده است.'}")
+   guide.append(f"• <b>{escape(protocol_display_label(svc['protocol']))}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description) if description else 'توضیحی برای این سرویس ثبت نشده است.'}")
   for p in ps:
    description=str(p['description'] or '').strip()
    volume='نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"
-   guide.append(f"• <b>{escape(p['protocol'].upper())} · {escape(volume)} · {persian_number(p['months'])} ماه · {int(p['price']):,} تومان</b>\n{escape(description) if description else 'توضیحی برای این پلن ثبت نشده است.'}")
+   guide.append(f"• <b>{escape(protocol_display_label(p['protocol']))} · {escape(volume)} · {persian_number(p['months'])} ماه · {int(p['price']):,} تومان</b>\n{escape(description) if description else 'توضیحی برای این پلن ثبت نشده است.'}")
   if guide:
    header='📋 <b>راهنمای سازگاری پلن‌ها</b>\nقبل از انتخاب، توضیحات هر پلن را بررسی کنید.\n\n'
    chunk=''
@@ -302,7 +302,7 @@ async def main():
   await state.update_data(plan=code); await state.set_state(Flow.username)
   description=str(p['description'] or '').strip()
   detail=(f'\n\n📝 توضیحات: {escape(description)}' if description else '')
-  await c.message.answer(f"📦 <b>جزئیات پلن {escape(p['protocol'].upper())}</b>\nپروتکل: {escape(p['protocol'].upper())}\nحجم: {'نامحدود' if int(p['volume_gb'])==0 else volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nقیمت: {int(p['price']):,} تومان"+detail+'\n\nاگر مشخصات این پلن مناسب دستگاه شماست، نام کاربری دلخواه را وارد کنید (۳ تا ۳۲ کاراکتر؛ حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط):')
+  await c.message.answer(f"📦 <b>جزئیات پلن {escape(protocol_display_label(p['protocol']))}</b>\nپروتکل: {escape(protocol_display_label(p['protocol']))}\nحجم: {'نامحدود' if int(p['volume_gb'])==0 else volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nقیمت: {int(p['price']):,} تومان"+detail+'\n\nاگر مشخصات این پلن مناسب دستگاه شماست، نام کاربری دلخواه را وارد کنید (۳ تا ۳۲ کاراکتر؛ حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط):')
  @dp.message(Flow.username)
  async def username(m:Message,state):
   name=m.text.strip() if m.text else ''
@@ -387,8 +387,8 @@ async def main():
     choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
    await state.set_state(Flow.payment_choice)
    return await m.answer(
-    f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan['protocol'])}\n'
-    f'حجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\n'
+    f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\n'
+    f'حجم: {volume_display_label(plan['volume_gb'])} | مدت: {plan["months"]} ماه\n'
     f'مبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\n'
     'روش پرداخت را انتخاب کنید:', reply_markup=kb(choices))
   card_number=await get_setting(cfg.database_path,'card_number',cfg.card_number)
