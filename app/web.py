@@ -279,6 +279,7 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 .empty{text-align:center;padding:35px 20px;color:#aebbd3;border:1px dashed #506486;border-radius:14px;background:#ffffff04}
 .form-grid{display:grid;grid-template-columns:repeat(4,minmax(130px,1fr));gap:14px;align-items:end}
 .form-grid label{display:block;color:#aebbd3;font-size:12px;font-weight:700;margin-bottom:7px}.form-grid input,.form-grid select{width:100%;max-width:none}.form-grid .wide{grid-column:span 2}
+.form-grid textarea{width:100%;max-width:none;min-height:96px;resize:vertical;line-height:1.8}.plan-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:stretch}.plan-card{min-width:0;overflow:visible;display:flex;flex-direction:column;gap:12px}.plan-description{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.9;color:#dce7fa;background:#0b122277;border:1px solid #42557566;border-radius:12px;padding:13px 15px;margin:0;font-size:13px}.plan-card .form-grid{margin-top:auto}
 .login-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 18%,#37e8ef18,transparent 48%),radial-gradient(ellipse at 80% 85%,#a879ff16,transparent 40%),var(--bg)}
 .login-wrap{width:min(100%,460px);text-align:center;padding:12px}
 .login-brand{padding:24px 24px 18px;border:1px solid #37e8ef66;border-bottom:0;border-radius:25px 25px 0 0;background:linear-gradient(135deg,#142238f5,#11172af5);box-shadow:0 0 35px #37e8ef18,inset 0 1px #ffffff18}
@@ -573,7 +574,7 @@ def plans():
  state_message=('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else
   ('<p class="muted">تمام Inboundهای واقعی پنل در فهرست زیر نمایش داده شده‌اند. فقط Inboundهای فعال با موتور فروش فعلی قابل انتخاب‌اند.</p>' if all_inbounds else
    '<p class="flash">پنل هیچ Inboundی برنگرداند.</p>'))
- html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل قابل فروش</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inboundهای پنل (همه نمایش داده می‌شوند)</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">انتخاب Inbound</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'</section>'
+ html='<section class="glass panel"><h3>افزودن پلن جدید</h3><form method="post" action="/plans/add" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'"><div><label>کد یکتا</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{2,40}" placeholder="vless-30g-1m" required></div><div><label>پروتکل قابل فروش</label><select class="field" id="plan-protocol" name="protocol" required>'+protocol_options+'</select></div><div><label>Inboundهای پنل (همه نمایش داده می‌شوند)</label><select class="field" id="plan-inbound" name="inbound_id" required '+("disabled" if not inbounds else "")+'><option value="">انتخاب Inbound</option>'+options+'</select></div><div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" required></div><div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div><div><label>قیمت (تومان)</label><input class="field" type="number" name="price" min="0" max="1000000000000" required></div><div class="wide"><label>توضیحات پلن برای مشتری</label><textarea class="field" name="description" rows="3" maxlength="1000" placeholder="مثلاً: مخصوص آیفون و روتر؛ برای اندروید از پلن VLESS استفاده کنید."></textarea></div><div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div><div><button class="btn" '+("disabled" if not inbounds else "")+'>＋ افزودن پلن</button></div></form>'+state_message+'</section>'
  html+='<section class="glass panel"><h3>تمام Inboundهای دریافت‌شده از VPN-UI</h3>'
  if all_inbounds:
   html+='<table><tr><th>ID</th><th>پروتکل واقعی</th><th>پورت</th><th>نام/توضیح</th><th>وضعیت</th><th>فروش</th></tr>'
@@ -591,14 +592,17 @@ def plans():
   volume="نامحدود" if int(r["volume_gb"])==0 else f'{r["volume_gb"]} GB'
   protocol=escape(str(r["protocol"]).upper())
   status="فعال" if r["enabled"] else "غیرفعال"
+  description=escape(str(r["description"] or ""))
+  description_block=(f'<div class="plan-description">{description}</div>' if description else '<div class="plan-description muted">برای این پلن هنوز توضیحی ثبت نشده است.</div>')
   html+=(f'<article class="glass panel plan-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="pill">{status}</span><b>{protocol}</b></div>'
     f'<h2 style="font-size:26px;margin:15px 0 5px">{volume}</h2><p class="muted">{r["months"]} ماه · Inbound #{r["inbound_id"]}</p>'
-    f'<h3 style="color:var(--cyan)">{r["price"]:,} تومان</h3>'
+    f'<h3 style="color:var(--cyan)">{r["price"]:,} تومان</h3>' + description_block +
     f'<form method="post" action="/plans/{code}" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">'
     f'<input type="hidden" name="_csrf" value="{token()}">'
     f'<div><label>حجم (GB)</label><input class="field" type="number" min="0" max="10000" name="volume_gb" value="{r["volume_gb"]}" required></div>'
     f'<div><label>مدت (ماه)</label><input class="field" type="number" min="1" max="36" name="months" value="{r["months"]}" required></div>'
     f'<div><label>قیمت (تومان)</label><input class="field" type="number" min="0" max="1000000000000" name="price" value="{r["price"]}" required></div>'
+    f'<div class="wide"><label>توضیحات قابل نمایش به مشتری</label><textarea class="field" name="description" rows="4" maxlength="1000">{escape(str(r["description"] or ""))}</textarea></div>'
     f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
     f'<div><button class="btn">ذخیره تغییرات</button></div></form></article>')
  html+='</section>'
@@ -616,6 +620,8 @@ def plan_add():
   months=int(request.form.get("months",""))
   price=int(request.form.get("price",""))
   transport=request.form.get("transport","udp")
+  description=request.form.get("description","").strip()
+  if len(description)>1000: raise ValueError("توضیحات پلن حداکثر ۱۰۰۰ نویسه باشد.")
   if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}",code): raise ValueError("کد پلن باید ۲ تا ۴۰ نویسه انگلیسی، عدد، خط تیره یا زیرخط باشد.")
   if protocol not in SUPPORTED_PLAN_PROTOCOLS: raise ValueError("پروتکل پشتیبانی نمی‌شود.")
   if inbound_id<1 or not 0<=volume<=10000 or not 1<=months<=36 or not 0<=price<=10**12: raise ValueError("مقادیر پلن خارج از محدوده مجاز است.")
@@ -629,7 +635,7 @@ def plan_add():
   if transport not in ("tcp","udp"): raise ValueError("نوع انتقال نامعتبر است.")
   if protocol!="openvpn": transport="udp"
   with closing(db()) as c:
-   c.execute("INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?)",(code,protocol,inbound_id,volume,months,price,transport))
+   c.execute("INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES(?,?,?,?,?,?,1,?,?)",(code,protocol,inbound_id,volume,months,price,transport,description))
    c.commit()
   flash("پلن جدید با موفقیت اضافه شد.")
  except sqlite3.IntegrityError:
@@ -643,10 +649,11 @@ def plan_add():
 def plan_update(code):
  check()
  try:
-  price=int(request.form["price"]);enabled=int(request.form["enabled"]);volume=int(request.form["volume_gb"]);months=int(request.form["months"])
+  price=int(request.form["price"]);enabled=int(request.form["enabled"]);volume=int(request.form["volume_gb"]);months=int(request.form["months"]);description=request.form.get("description","").strip()
+  if len(description)>1000: raise ValueError()
   if not 0<=price<=10**12 or enabled not in (0,1) or not 0<=volume<=10000 or not 1<=months<=36:raise ValueError()
   with db() as c:
-   cur=c.execute("update plans set price=?,enabled=?,volume_gb=?,months=? where code=?",(price,enabled,volume,months,code))
+   cur=c.execute("update plans set price=?,enabled=?,volume_gb=?,months=?,description=? where code=?",(price,enabled,volume,months,description,code))
    if cur.rowcount!=1:abort(404)
    c.commit()
   flash("پلن ذخیره شد.")

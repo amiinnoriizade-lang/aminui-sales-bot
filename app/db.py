@@ -5,7 +5,7 @@ import aiosqlite, json
 SCHEMA='''
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
-CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp');
+CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER, paid_at TEXT, representative_plan_id INTEGER);
 CREATE TABLE IF NOT EXISTS sales_automation_jobs(
  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, telegram_id INTEGER NOT NULL,
@@ -277,6 +277,8 @@ async def init_db(path,plans,inbounds=None):
    await db.execute('ALTER TABLE plans ADD COLUMN inbound_id INTEGER NOT NULL DEFAULT 0')
   if pcols and 'transport' not in pcols:
    await db.execute("ALTER TABLE plans ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
+  if pcols and 'description' not in pcols:
+   await db.execute("ALTER TABLE plans ADD COLUMN description TEXT NOT NULL DEFAULT ''")
   supportcols={r['name'] for r in await (await db.execute('PRAGMA table_info(support_messages)')).fetchall()}
   for col,definition in (
    ('status',"TEXT NOT NULL DEFAULT 'open'"),('priority',"TEXT NOT NULL DEFAULT 'normal'"),

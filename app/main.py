@@ -223,6 +223,20 @@ async def main():
     vol='نامحدود' if p['volume_gb']==0 else f"{p['volume_gb']} گیگ"
     rows.append([(f"{p['protocol'].upper()}{(' '+p['transport'].upper()) if p['protocol']=='openvpn' else ''} | {vol} | {p['months']} ماه | {p['price']:,} تومان",f"buy:{p['code']}")])
   if not rows: return await c.message.answer('فعلاً سرویسی تعریف نشده است.')
+  guide=[]
+  for p in ps:
+   description=str(p['description'] or '').strip()
+   volume='نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"
+   guide.append(f"• <b>{escape(p['protocol'].upper())} · {escape(volume)} · {p['months']} ماه · {int(p['price']):,} تومان</b>\n{escape(description) if description else 'توضیحی برای این پلن ثبت نشده است.'}")
+  if guide:
+   header='📋 <b>راهنمای سازگاری پلن‌ها</b>\nقبل از انتخاب، توضیحات هر پلن را بررسی کنید.\n\n'
+   chunk=''
+   for item in guide:
+    if chunk and len(header)+len(chunk)+len(item)+3>3500:
+     await c.message.answer(header+chunk)
+     chunk=''
+    chunk+=item+'\n\n'
+   if chunk: await c.message.answer(header+chunk)
   await c.message.answer('سرویس موردنظر را انتخاب کنید:',reply_markup=kb(rows))
  @dp.callback_query(F.data.startswith('repbuy:'))
  async def buy_representative_plan(c:CallbackQuery,state):
@@ -282,7 +296,9 @@ async def main():
   await c.answer(); code=c.data[4:]; ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==code),None)
   if not p: return await c.message.answer('پلن معتبر نیست.')
   await state.update_data(plan=code); await state.set_state(Flow.username)
-  await c.message.answer('نام کاربری دلخواه را وارد کنید (۳ تا ۳۲ کاراکتر؛ حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط):')
+  description=str(p['description'] or '').strip()
+  detail=(f'\n\n📝 توضیحات: {escape(description)}' if description else '')
+  await c.message.answer(f"📦 <b>جزئیات پلن {escape(p['protocol'].upper())}</b>\nپروتکل: {escape(p['protocol'].upper())}\nحجم: {'نامحدود' if int(p['volume_gb'])==0 else str(p['volume_gb'])+' گیگ'}\nمدت: {p['months']} ماه\nقیمت: {int(p['price']):,} تومان"+detail+'\n\nاگر مشخصات این پلن مناسب دستگاه شماست، نام کاربری دلخواه را وارد کنید (۳ تا ۳۲ کاراکتر؛ حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط):')
  @dp.message(Flow.username)
  async def username(m:Message,state):
   name=m.text.strip() if m.text else ''

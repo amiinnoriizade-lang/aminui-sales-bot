@@ -37,7 +37,7 @@ class TestWebAdmin(unittest.TestCase):
                 );
                 CREATE TABLE plans(
                     code TEXT PRIMARY KEY, protocol TEXT, inbound_id INTEGER, volume_gb INTEGER,
-                    months INTEGER, price INTEGER, enabled INTEGER, transport TEXT
+                    months INTEGER, price INTEGER, enabled INTEGER, transport TEXT, description TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE dynamic_services(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, protocol TEXT,
@@ -50,7 +50,7 @@ class TestWebAdmin(unittest.TestCase):
                 INSERT INTO users VALUES(12345,'buyer','2026-12-01 10:00:00');
                 INSERT INTO accounts VALUES(1,12345,'buyer1','vless',4,'uuid','enc','buyer1',20,0,'active',NULL,'udp','2026-12-01');
                 INSERT INTO orders VALUES(7,12345,'basic','buyer2','vless',4,20,1,100000,'review','telegram-file',NULL,NULL,NULL,'udp','2026-12-02','2026-12-02');
-                INSERT INTO plans VALUES('basic','vless',4,20,1,100000,1,'udp');
+                INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES('basic','vless',4,20,1,100000,1,'udp');
             """)
         import app.web as web
         web.USER = "test"
@@ -361,6 +361,23 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b"plan-card", response.data)
         self.assertIn(b'name="volume_gb"', response.data)
         self.assertIn(b'name="months"', response.data)
+        self.assertIn(b'name="description"', response.data)
+        self.assertIn("برای این پلن هنوز توضیحی ثبت نشده است.".encode(), response.data)
+
+    def test_plan_description_can_be_saved_and_rendered_in_full(self):
+        description = "مخصوص آیفون و روتر؛ برای اندروید از پلن VLESS استفاده کنید.\nپشتیبانی از اتصال هم‌زمان دو دستگاه."
+        response = self.client.post("/plans/basic", data={
+            "_csrf": self.csrf, "price": "100000", "enabled": "1",
+            "volume_gb": "20", "months": "1", "description": description,
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            saved = db.execute("SELECT description FROM plans WHERE code='basic'").fetchone()[0]
+        self.assertEqual(saved, description)
+        response = self.client.get("/plans")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(description.encode(), response.data)
+        self.assertIn(b"plan-description", response.data)
 
     def test_dashboard_contains_live_host_monitor(self):
         response = self.client.get("/")
