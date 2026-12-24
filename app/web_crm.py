@@ -4,6 +4,7 @@ from html import escape
 
 from flask import abort, flash, redirect, request, session
 
+from .order_labels import protocol_display_label, volume_display_label
 from .web import app, auth, check, db, page, token
 
 
@@ -199,7 +200,7 @@ def customer_profile(telegram_id):
     for order in orders:
         body += (
             f'<tr><td>{order["id"]}</td><td>{escape(order["username"])}</td>'
-            f'<td>{escape(order["protocol"])}</td><td>{int(order["amount"] or 0):,}</td>'
+            f'<td>{escape(protocol_display_label(order["protocol"]))}</td><td>{int(order["amount"] or 0):,}</td>'
             f'<td>{escape(order["status"])}</td><td>{escape(str(order["created_at"] or "—"))}</td></tr>'
         )
     body += '</table></section><section class="glass panel"><h3>اشتراک‌های مشتری</h3><table><tr><th>#</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th></tr>'
@@ -207,8 +208,8 @@ def customer_profile(telegram_id):
         expiry = "بدون انقضا" if not account["expiry_ms"] else __import__("datetime").datetime.fromtimestamp(account["expiry_ms"] / 1000).strftime("%Y-%m-%d %H:%M")
         body += (
             f'<tr><td>{account["id"]}</td><td>{escape(account["username"])}</td>'
-            f'<td>{escape(account["protocol"])}</td><td>{account["inbound_id"]}</td>'
-            f'<td>{account["volume_gb"]} GB</td><td>{escape(account["status"])}</td><td>{expiry}</td></tr>'
+            f'<td>{escape(protocol_display_label(account["protocol"]))}</td><td>{account["inbound_id"]}</td>'
+            f'<td>{escape(volume_display_label(account["volume_gb"]))}</td><td>{escape(account["status"])}</td><td>{expiry}</td></tr>'
         )
     body += '</table></section><section class="glass panel"><h3>گفت‌وگوهای پشتیبانی</h3><table><tr><th>#</th><th>زمان</th><th>وضعیت</th><th>اولویت</th><th>پیام</th></tr>'
     for message in messages:
