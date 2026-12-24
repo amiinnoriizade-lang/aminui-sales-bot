@@ -40,6 +40,8 @@ rollback() {
   echo "به‌روزرسانی ناموفق بود؛ سورس قبلی برگردانده می‌شود." >&2
   tar -C "$APP_DIR" -xzf "$SOURCE_BACKUP"
   if [[ "$HAD_GIT" -eq 1 ]]; then git reset --hard "$OLD_HEAD" >/dev/null 2>&1 || true; else rm -rf .git; fi
+  # Restore the exact environment file if the update changed it before failing.
+  if [[ -f ".env.backup.$STAMP" ]]; then cp -a ".env.backup.$STAMP" .env; fi
   if [[ "$WAS_ACTIVE" -eq 1 ]]; then systemctl restart "$SERVICE" || true; fi
   if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl restart "$WEB_SERVICE" || true; fi
 }
