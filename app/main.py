@@ -400,7 +400,7 @@ async def main():
    return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه تکمیل شود.')
   await state.set_state(Flow.receipt)
   card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan['volume_gb'])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
 
  @dp.callback_query(F.data.startswith('reppay:'))
  async def representative_payment_choice(c:CallbackQuery,state):
@@ -778,7 +778,7 @@ async def main():
    return await c.message.answer('پرداخت فعلاً آماده نیست؛ مدیر باید شماره کارت و نام صاحب کارت را در تنظیمات پرداخت ثبت کند.')
   await state.update_data(order_id=oid)
   await state.set_state(Flow.receipt)
-  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {volume_display_label(plan['volume_gb'])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+  await c.message.answer(f'سفارش تمدید #{oid} ثبت شد.\nحجم پلن: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>\n{escape(str(paytext))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
  @dp.callback_query(F.data.startswith('remindorder:'))
  async def resume_payment_receipt(c:CallbackQuery,state):
   await c.answer()
