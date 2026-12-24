@@ -442,8 +442,12 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
   if int(monthly_volume or 0)+max(0,int(volume_gb or 0))>int(rep['monthly_volume_limit_gb']):
    raise ValueError('سقف حجم فروش ماهانه نماینده تکمیل شده است.')
  if not renewal and rep['max_active_accounts'] is not None:
-  n=(await (await db.execute("SELECT COUNT(*) n FROM accounts WHERE representative_id=? AND status='active'",(rid,))).fetchone())['n']
-  if n>=int(rep['max_active_accounts']): raise ValueError('سقف اشتراک‌های فعال نماینده تکمیل شده است.')
+  active_n=(await (await db.execute("SELECT COUNT(*) n FROM accounts WHERE representative_id=? AND status='active'",(rid,))).fetchone())['n']
+  reserved_n=(await (await db.execute("""SELECT COUNT(*) n FROM orders WHERE representative_id=?
+   AND renewal_account_id IS NULL AND status IN
+   ('awaiting_receipt','review','processing','provisioning_unknown')""",(rid,))).fetchone())['n']
+  if int(active_n)+int(reserved_n)>=int(rep['max_active_accounts']):
+   raise ValueError('سقف اشتراک‌های فعال نماینده تکمیل شده است.')
  if rep['daily_sales_limit'] is not None:
   n=(await (await db.execute("""SELECT COUNT(*) n FROM orders WHERE representative_id=?
    AND date(created_at)=date('now') AND status IN ('awaiting_receipt','review','processing','paid')""",(rid,))).fetchone())['n']
