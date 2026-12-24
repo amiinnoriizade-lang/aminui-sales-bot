@@ -83,7 +83,7 @@ def hub_settings():
         from .payment_gateways import get_provider_config
         banks=[(key,label) for key,label in (("zarinpal","زرین‌پال"),("zibal","زیبال"))
                if (get_provider_config(c,key) or {}).get("enabled")]
-        submitted=c.execute("""SELECT w.*,o.username,o.plan_code FROM crypto_wallet_payments w
+        submitted=c.execute("""SELECT w.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM crypto_wallet_payments w
           JOIN orders o ON o.id=w.order_id WHERE w.status='submitted' ORDER BY w.created_at DESC LIMIT 100""").fetchall()
         c.execute("CREATE TABLE IF NOT EXISTS manual_card_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE,token_hash TEXT NOT NULL UNIQUE,amount_toman INTEGER NOT NULL,card_number TEXT NOT NULL,cardholder_name TEXT NOT NULL,instructions TEXT NOT NULL DEFAULT '',reference TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','submitted','paid','rejected','expired')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         manual_submitted=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.status='submitted' ORDER BY p.created_at DESC LIMIT 100""").fetchall()
@@ -151,14 +151,14 @@ def hub_settings():
           f'<form method="post" action="/payments/hub/wallet/{escape(w["method_key"])}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تغییر وضعیت</button></form></td></tr>')
     body+='</table></section><section class="glass panel"><h3>تراکنش‌های کیف پول در انتظار بررسی مدیر</h3><table><tr><th>سفارش</th><th>ارز/شبکه</th><th>مقدار</th><th>تأیید لازم</th><th>TXID</th><th>عملیات</th></tr>'
     for w in submitted:
-        body+=(f'<tr><td>#{int(w["order_id"])} — {escape(str(w["username"]))}</td><td>{escape(w["asset"])} / {escape(w["network"])}</td>'
+        body+=(f'<tr><td>#{int(w["order_id"])} — {escape(str(w["username"]))} — {escape(order_display_label(w))}</td><td>{escape(w["asset"])} / {escape(w["network"])}</td>'
           f'<td>{escape(w["expected_amount"])}</td><td>{int(w["confirmations"])} تأیید</td><td>{escape(w["txid"])}</td><td>'
           f'<form method="post" action="/payments/hub/wallet/{int(w["id"])}/review" style="display:inline">'
           f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" name="decision" value="approve">تأیید پرداخت</button> '
           '<button class="btn" name="decision" value="reject">رد</button></form></td></tr>')
     body+='</table></section><section class="glass panel"><h3>رسیدهای کارت‌به‌کارت در انتظار بررسی</h3><table><tr><th>سفارش</th><th>مبلغ</th><th>شماره پیگیری</th><th>عملیات</th></tr>'
     for p in manual_submitted:
-        body+=(f'<tr><td>#{int(p["order_id"])} — {escape(str(p["username"]))}</td><td>{int(p["amount_toman"]):,} تومان</td><td>{escape(p["reference"])}</td><td>'
+        body+=(f'<tr><td>#{int(p["order_id"])} — {escape(str(p["username"]))} — {escape(order_display_label(p))}</td><td>{int(p["amount_toman"]):,} تومان</td><td>{escape(p["reference"])}</td><td>'
           f'<form method="post" action="/payments/hub/manual/{int(p["id"])}/review" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" name="decision" value="approve">تأیید پرداخت</button> <button class="btn" name="decision" value="reject">رد</button></form></td></tr>')
     body+='</table></section>'
     return page("درگاه‌های پیشرفته و رمزارز",body)
@@ -472,16 +472,16 @@ def pay_page(raw_token):
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
         wallet=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM crypto_wallet_payments p
           JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
-        manual=c.execute("""SELECT p.*,o.username,o.plan_code FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_card_payments'").fetchone() else None
+        manual=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM manual_card_payments p JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_card_payments'").fetchone() else None
         if wallet and wallet["status"]=="pending" and wallet["expires_at"]<=datetime.now(timezone.utc).isoformat():
             c.execute("UPDATE crypto_wallet_payments SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(wallet["id"]),))
             c.commit()
-            wallet=c.execute("""SELECT p.*,o.username,o.plan_code FROM crypto_wallet_payments p
+            wallet=c.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months FROM crypto_wallet_payments p
               JOIN orders o ON o.id=p.order_id WHERE p.token_hash=?""",(digest,)).fetchone()
     if row:
         if row["status"]=="paid": return page("پرداخت تأیید شد",'<section class="glass panel">این سفارش قبلاً پرداخت شده است.</section>')
         body=('<section class="glass panel"><h2>پرداخت امن سفارش</h2>'
-          f'<p>سفارش: {escape(str(row["plan_code"]))}</p><p>مبلغ مرجع: {int(row["amount_toman"]):,} تومان</p>'
+          f'<p>سفارش: {escape(order_display_label(row))}</p><p>مبلغ مرجع: {int(row["amount_toman"]):,} تومان</p>'
           f'<p>مبلغ درگاه: {escape(row["requested_amount"])} {escape(row["requested_currency"])}</p>'
           '<p>پس از انتقال به درگاه، تأیید نهایی فقط از سرور درگاه انجام می‌شود.</p>'
           '<form method="post"><button class="btn">ادامه به درگاه پرداخت</button></form></section>')
