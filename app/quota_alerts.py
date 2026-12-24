@@ -31,9 +31,14 @@ async def run_quota_alert_cycle(path, panel_factory, sender, thresholds=(80,95,1
                 if pct<threshold: continue
                 async with connect(path) as db:
                     await db.execute("BEGIN IMMEDIATE")
-                    cur=await db.execute("""INSERT OR IGNORE INTO account_usage_alerts
+                    cur=await db.execute("""INSERT INTO account_usage_alerts
                       (account_id,quota_cycle,threshold_pct,usage_bytes,status)
-                      VALUES(?,?,?,?,'sending')""",(int(account["id"]),cycle,threshold,used))
+                      VALUES(?,?,?,?,'sending')
+                      ON CONFLICT(account_id,quota_cycle,threshold_pct) DO UPDATE SET
+                        usage_bytes=excluded.usage_bytes,status='sending',created_at=CURRENT_TIMESTAMP
+                      WHERE account_usage_alerts.status='sending'
+                        AND account_usage_alerts.created_at<datetime('now','-15 minutes')""",
+                      (int(account["id"]),cycle,threshold,used))
                     await db.commit()
                 if cur.rowcount!=1:
                     skipped+=1
