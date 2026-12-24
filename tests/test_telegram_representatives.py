@@ -132,7 +132,17 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
         from app.telegram_representatives import (
             issue_representative_telegram_token, consume_representative_telegram_token,
         )
-        token = issue_representative_telegram_token(self.path, 1, "admin")
+        conn = sqlite3.connect(self.path)
+        conn.execute(
+            """INSERT INTO representatives(username,password_hash,display_name,telegram_id,referral_code)
+            VALUES('rep_two','hash','نماینده دو',NULL,'REF_TWO')"""
+        )
+        conn.commit()
+        second_id = conn.execute(
+            "SELECT id FROM representatives WHERE username='rep_two'"
+        ).fetchone()[0]
+        conn.close()
+        token = issue_representative_telegram_token(self.path, second_id, "admin")
         with self.assertRaises(ValueError):
             consume_representative_telegram_token(self.path, token, 7001)
         # A rejected attempt must not consume the token.
