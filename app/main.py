@@ -1414,7 +1414,7 @@ async def main():
   d=await state.get_data(); x=d['newsvc']; x['max_gb']=int(t)
   if x['max_gb']<x['min_gb']: return await m.answer('حداکثر حجم نباید کمتر از حداقل باشد.')
   await state.update_data(newsvc=x); await state.set_state(Flow.svc_description)
-  return await m.answer('توضیحات сервиса را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای بدون توضیح بودن، فقط - را بفرستید:')
+  return await m.answer('توضیحات سرویس را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای بدون توضیح بودن، فقط - را بفرستید:')
  @dp.message(Flow.svc_description)
  async def svc_description(m:Message,state):
   if not admin(m.from_user.id):
