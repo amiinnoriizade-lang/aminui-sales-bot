@@ -2,6 +2,7 @@ import os, hmac, secrets, sqlite3, asyncio, json, hashlib, re
 from pathlib import Path
 from contextlib import closing
 from html import escape
+from .order_labels import protocol_display_label, volume_display_label
 from io import BytesIO
 from functools import wraps
 from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file
@@ -535,7 +536,6 @@ def delete_order(order_id):
 @auth
 def customers():
  from .web_crm import render_customers
-from .order_labels import protocol_display_label, volume_display_label
  return render_customers()
 @app.get("/accounts")
 @auth
