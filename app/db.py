@@ -188,8 +188,8 @@ async def init_db(path,plans,inbounds=None):
    daily_sales_limit INTEGER, monthly_sales_limit INTEGER,
    daily_sales_amount_limit INTEGER, monthly_sales_amount_limit INTEGER,
    max_pending_orders INTEGER, max_order_amount INTEGER,
-   max_total_volume_gb INTEGER, monthly_volume_limit_gb INTEGER, max_total_accounts INTEGER,
-   max_actual_usage_gb INTEGER,
+   max_total_volume_gb INTEGER, daily_volume_limit_gb INTEGER,
+   monthly_volume_limit_gb INTEGER, max_total_accounts INTEGER, max_actual_usage_gb INTEGER,
    wallet_balance INTEGER NOT NULL DEFAULT 0,
    credit_limit INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
    updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
@@ -198,7 +198,7 @@ async def init_db(path,plans,inbounds=None):
    actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
    detail TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
   repcols={r['name'] for r in await (await db.execute('PRAGMA table_info(representatives)')).fetchall()}
-  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER'),('daily_sales_amount_limit','INTEGER'),('monthly_sales_amount_limit','INTEGER'),('max_pending_orders','INTEGER'),('max_order_amount','INTEGER'),('max_total_volume_gb','INTEGER'),('monthly_volume_limit_gb','INTEGER'),('max_total_accounts','INTEGER'),('max_actual_usage_gb','INTEGER')):
+  for col,definition in (('brand_name',"TEXT NOT NULL DEFAULT ''"),('support_contact',"TEXT NOT NULL DEFAULT ''"),('welcome_message',"TEXT NOT NULL DEFAULT ''"),('telegram_id','INTEGER'),('daily_sales_amount_limit','INTEGER'),('monthly_sales_amount_limit','INTEGER'),('max_pending_orders','INTEGER'),('max_order_amount','INTEGER'),('max_total_volume_gb','INTEGER'),('daily_volume_limit_gb','INTEGER'),('monthly_volume_limit_gb','INTEGER'),('max_total_accounts','INTEGER'),('max_actual_usage_gb','INTEGER')):
    if col not in repcols: await db.execute('ALTER TABLE representatives ADD COLUMN '+col+' '+definition)
   await db.execute("""CREATE TABLE IF NOT EXISTS representative_ledger(
    id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
@@ -434,6 +434,13 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
   )).fetchone())['total']
   if int(volume_used or 0)+max(0,int(volume_gb or 0))>int(rep['max_total_volume_gb']):
    raise ValueError('سقف کل حجم فروخته‌شده نماینده تکمیل شده است.')
+ if rep['daily_volume_limit_gb'] is not None:
+  daily_volume=(await (await db.execute(
+   f"SELECT COALESCE(SUM(volume_gb),0) total FROM orders WHERE representative_id=? AND date(created_at)=date('now') AND status IN ({volume_statuses})",
+   (rid,)
+  )).fetchone())['total']
+  if int(daily_volume or 0)+max(0,int(volume_gb or 0))>int(rep['daily_volume_limit_gb']):
+   raise ValueError('سقف حجم فروش روزانه نماینده تکمیل شده است.')
  if rep['monthly_volume_limit_gb'] is not None:
   monthly_volume=(await (await db.execute(
    f"SELECT COALESCE(SUM(volume_gb),0) total FROM orders WHERE representative_id=? AND strftime('%Y-%m',created_at)=strftime('%Y-%m','now') AND status IN ({volume_statuses})",
