@@ -40,6 +40,8 @@ rollback() {
   echo "به‌روزرسانی ناموفق بود؛ سورس قبلی برگردانده می‌شود." >&2
   tar -C "$APP_DIR" -xzf "$SOURCE_BACKUP"
   if [[ "$HAD_GIT" -eq 1 ]]; then git reset --hard "$OLD_HEAD" >/dev/null 2>&1 || true; else rm -rf .git; fi
+  # Restore the exact environment file if the update changed it before failing.
+  if [[ -f ".env.backup.$STAMP" ]]; then cp -a ".env.backup.$STAMP" .env; fi
   if [[ "$WAS_ACTIVE" -eq 1 ]]; then systemctl restart "$SERVICE" || true; fi
   if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl restart "$WEB_SERVICE" || true; fi
 }
@@ -62,6 +64,40 @@ fi
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m compileall -q app run.py
 .venv/bin/python -m unittest discover -s tests -v
+
+# Discover the real bot username from Telegram for legacy installs. Never
+# overwrite BOT_TOKEN or any application data; only maintain this optional hint.
+.venv/bin/python - <<'PY'
+import os
+from dotenv import dotenv_values, set_key
+import httpx
+
+env = dotenv_values(".env")
+bot_token = str(env.get("BOT_TOKEN") or "").strip()
+configured = str(env.get("TELEGRAM_BOT_USERNAME") or "").strip().lstrip("@")
+if bot_token:
+    try:
+        response = httpx.get(
+            f"https://api.telegram.org/bot{bot_token}/getMe",
+            timeout=8.0,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        username = str(payload.get("result", {}).get("username", "")).strip().lstrip("@")
+        if payload.get("ok") is True and username and username.replace("_", "").isalnum():
+            set_key(".env", "TELEGRAM_BOT_USERNAME", username, quote_mode="always")
+            print(f"نام کاربری ربات تلگرام به‌صورت خودکار تنظیم شد: @{username}")
+        elif configured:
+            print(f"نام کاربری قبلی ربات حفظ شد: @{configured}")
+        else:
+            print("هشدار: نام کاربری ربات از Telegram getMe دریافت نشد؛ لینک اتصال هنگام نیاز دوباره تلاش می‌کند.")
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        if configured:
+            print(f"هشدار: دریافت نام کاربری ربات ممکن نشد؛ مقدار قبلی @{configured} حفظ شد.")
+        else:
+            print("هشدار: Telegram API در دسترس نبود؛ لینک اتصال هنگام نیاز دوباره تلاش می‌کند.")
+PY
 
 cat > "/etc/systemd/system/${SERVICE}.service" <<UNIT
 [Unit]
