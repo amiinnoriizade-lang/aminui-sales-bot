@@ -28,7 +28,7 @@ from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -224,6 +224,9 @@ async def main():
     rows.append([(f"{p['protocol'].upper()}{(' '+p['transport'].upper()) if p['protocol']=='openvpn' else ''} | {vol} | {p['months']} ماه | {p['price']:,} تومان",f"buy:{p['code']}")])
   if not rows: return await c.message.answer('فعلاً سرویسی تعریف نشده است.')
   guide=[]
+  for svc in services:
+   description=str(svc['description'] or '').strip()
+   guide.append(f"• <b>{escape(svc['protocol'].upper())}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {svc['months']} ماه</b>\n{escape(description) if description else 'توضیحی برای این سرویس ثبت نشده است.'}")
   for p in ps:
    description=str(p['description'] or '').strip()
    volume='نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']} گیگ"
@@ -278,7 +281,7 @@ async def main():
   if not svc: return await c.message.answer('این سرویس در دسترس نیست.')
   await state.update_data(service_code=code)
   await state.set_state(Flow.volume)
-  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} و حداکثر: {svc['max_gb']} گیگابایت\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {svc['months']} ماه")
+  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} و حداکثر: {svc['max_gb']} گیگابایت\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {svc['months']} ماه"+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
  @dp.message(Flow.volume)
  async def choose_volume(m:Message,state):
   raw=(m.text or '').strip()
@@ -1085,7 +1088,7 @@ async def main():
   if action.startswith('svc:'):
    code=action.split(':',1)[1]; rows=await dynamic_services(cfg.database_path,False); x=next((z for z in rows if z['code']==code),None)
    if not x: return await c.message.answer('سرویس پیدا نشد.')
-   return await c.message.answer(f"{x['protocol'].upper()} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
+   return await c.message.answer(f"{x['protocol'].upper()} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
   if action.startswith('svcrate:'):
    code=action.split(':',1)[1]; await state.update_data(edit_service=code); await state.set_state(Flow.svc_rate); return await c.message.answer('قیمت جدید هر گیگابایت برای هر ماه را به تومان وارد کنید:')
   if action.startswith('svcedit:'):
@@ -1108,12 +1111,12 @@ async def main():
    if field=='transport':
     if x['protocol']!='openvpn': return await c.message.answer('این گزینه فقط برای سرویس OpenVPN است.')
     return await c.message.answer('نوع اتصال جدید را انتخاب کنید:',reply_markup=kb([[('UDP','admin:svcsettransport:'+code+':udp'),('TCP','admin:svcsettransport:'+code+':tcp')],[('لغو','admin:svc:'+code)]]))
-   states={'months':Flow.svc_edit_months,'rate':Flow.svc_edit_rate,'min_gb':Flow.svc_edit_min,'max_gb':Flow.svc_edit_max}
+   states={'months':Flow.svc_edit_months,'rate':Flow.svc_edit_rate,'min_gb':Flow.svc_edit_min,'max_gb':Flow.svc_edit_max,'description':Flow.svc_edit_description}
    if field not in states: return await c.message.answer('فیلد ویرایش نامعتبر است.')
    await state.clear()
    await state.update_data(edit_service=code,edit_field=field)
    await state.set_state(states[field])
-   prompts={'months':'مدت جدید را بین ۱ تا ۳۶ ماه وارد کنید:','rate':'قیمت جدید هر گیگ در هر ماه را به تومان وارد کنید:','min_gb':'حداقل حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:','max_gb':'حداکثر حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:'}
+   prompts={'months':'مدت جدید را بین ۱ تا ۳۶ ماه وارد کنید:','rate':'قیمت جدید هر گیگ در هر ماه را به تومان وارد کنید:','min_gb':'حداقل حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:','max_gb':'حداکثر حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:','description':'توضیحات جدید را تا ۱۰۰۰ نویسه ارسال کنید. برای پاک‌کردن توضیحات /clear را بفرستید:'}
    return await c.message.answer(prompts[field])
   if action.startswith('svcsetinbound:'):
    parts=action.split(':')
@@ -1410,10 +1413,33 @@ async def main():
   if not t.isdigit() or not 1 <= int(t) <= 1000: return await m.answer('حداکثر حجم باید بین ۱ تا ۱۰۰۰ گیگ باشد.')
   d=await state.get_data(); x=d['newsvc']; x['max_gb']=int(t)
   if x['max_gb']<x['min_gb']: return await m.answer('حداکثر حجم نباید کمتر از حداقل باشد.')
+  await state.update_data(newsvc=x); await state.set_state(Flow.svc_description)
+  return await m.answer('توضیحات سرویس را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای بدون توضیح بودن، فقط - را بفرستید:')
+ @dp.message(Flow.svc_description)
+ async def svc_description(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear(); return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('ساخت سرویس لغو شد.')
+  description='' if raw=='-' else raw
+  if len(description)>1000: return await m.answer('توضیحات حداکثر ۱۰۰۰ نویسه باشد.')
+  d=await state.get_data(); x=d.get('newsvc') or {}
   import secrets
   code='svc'+secrets.token_hex(4)
-  await add_dynamic_service(cfg.database_path,code,x['protocol'],x['months'],x['rate'],x['min_gb'],x['max_gb'],x.get('inbound_id',0),x.get('transport','udp')); await state.clear()
+  await add_dynamic_service(cfg.database_path,code,x['protocol'],x['months'],x['rate'],x['min_gb'],x['max_gb'],x.get('inbound_id',0),x.get('transport','udp'),description); await state.clear()
   await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {x['protocol'].upper()}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
+
+ @dp.message(Flow.svc_edit_description)
+ async def save_service_description(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear(); return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip(); data=await state.get_data(); code=data.get('edit_service')
+  if raw=='/cancel': await state.clear(); return await m.answer('ویرایش توضیحات لغو شد.')
+  description='' if raw=='/clear' else raw
+  if len(description)>1000: return await m.answer('توضیحات حداکثر ۱۰۰۰ نویسه باشد.')
+  n=await update_dynamic_service(cfg.database_path,code,'description',description)
+  await state.clear()
+  return await m.answer('توضیحات سرویس ذخیره شد.' if n else 'سرویس پیدا نشد.',reply_markup=kb([[('↩️ بازگشت به سرویس','admin:svc:'+str(code))],[('مدیریت سرویس‌ها','admin:services')]]))
 
  async def save_service_edit(m:Message,state,field):
   if not admin(m.from_user.id):
