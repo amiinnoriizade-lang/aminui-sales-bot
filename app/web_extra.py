@@ -1043,11 +1043,14 @@ def customer_portal_config(token_value,account_id):
     try:
         from .config import load_config
         from .multi_vpnui import panel_client
+        from .representative_panel import panel_for_representative
         from .security import SecretBox
         from .service import get_connection_details
         cfg=load_config()
         async def fetch():
-            client=panel_client(cfg,panel_id=account["panel_id"])
+            client=(panel_for_representative(cfg,int(account["representative_id"]))
+                    if account["representative_id"] is not None
+                    else panel_client(cfg,panel_id=account["panel_id"]))
             try:
                 inbound=await client.get_inbound(account["inbound_id"])
                 return await get_connection_details(client,cfg,account["protocol"],inbound,
