@@ -39,7 +39,7 @@ def save_panel(path,key,*,panel_id=None,name,base_url,username,password,verify_t
     with sqlite3.connect(path) as c:
         c.row_factory=sqlite3.Row
         ensure_schema(c)
-        for other in c.execute("SELECT id,inbound_ids_json FROM vpnui_panels WHERE enabled=1 AND (? IS NULL OR id<>?)",(panel_id,panel_id)):
+        for other in c.execute("SELECT id,inbound_ids_json FROM vpnui_panels WHERE (? IS NULL OR id<>?)",(panel_id,panel_id)):
             overlap=set(json.loads(other["inbound_ids_json"] or "[]")) & set(ids)
             if overlap: raise ValueError("Inboundهای تکراری بین پنل‌ها مجاز نیستند: "+", ".join(map(str,sorted(overlap))))
         enc=SecretBox(key).enc(password)
