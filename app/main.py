@@ -235,8 +235,14 @@ async def main():
     if usage_limit is not None:
      used_bytes=0
      try:
-      for account_row in usage_accounts:
-       traffic=await panel.get_client_traffic(str(account_row['panel_identity']))
+      semaphore=asyncio.Semaphore(5)
+      async def read_representative_traffic(account_row):
+       async with semaphore:
+        return await panel.get_client_traffic(str(account_row['panel_identity']))
+      traffic_rows=await asyncio.gather(
+       *(read_representative_traffic(account_row) for account_row in usage_accounts)
+      )
+      for traffic in traffic_rows:
        up=max(0,int(traffic.get('up') or 0))
        down=max(0,int(traffic.get('down') or 0))
        total=int(traffic.get('total') or 0)
