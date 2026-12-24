@@ -400,7 +400,7 @@ async def main():
    return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه تکمیل شود.')
   await state.set_state(Flow.receipt)
   card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan['protocol'])}\nحجم: {plan["volume_gb"]} گیگ | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan['volume_gb'])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
 
  @dp.callback_query(F.data.startswith('reppay:'))
  async def representative_payment_choice(c:CallbackQuery,state):
@@ -760,7 +760,7 @@ async def main():
   if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
   buttons=[]
   for p in ps:
-   vol='نامحدود' if p['volume_gb']==0 else f"{p['volume_gb']} GB"
+   vol='نامحدود' if p['volume_gb']==0 else volume_display_label(p['volume_gb'])
    buttons.append([(f"{vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
   await c.message.answer('پلن تمدید را انتخاب کنید:',reply_markup=kb(buttons))
 
@@ -1089,7 +1089,7 @@ async def main():
   if action.startswith('svc:'):
    code=action.split(':',1)[1]; rows=await dynamic_services(cfg.database_path,False); x=next((z for z in rows if z['code']==code),None)
    if not x: return await c.message.answer('سرویس پیدا نشد.')
-   return await c.message.answer(f"{protocol_display_label(x['protocol'])} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {x['min_gb']} تا {x['max_gb']} گیگ\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
+   return await c.message.answer(f"{protocol_display_label(x['protocol'])} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگابایت\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
   if action.startswith('svcrate:'):
    code=action.split(':',1)[1]; await state.update_data(edit_service=code); await state.set_state(Flow.svc_rate); return await c.message.answer('قیمت جدید هر گیگابایت برای هر ماه را به تومان وارد کنید:')
   if action.startswith('svcedit:'):
@@ -1322,7 +1322,7 @@ async def main():
   if action.startswith('plan:'):
    code=action[5:]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
    if not p: return await c.message.answer('پلن پیدا نشد.')
-   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {p['volume_gb']}GB\nمدت: {persian_number(p['months'])} ماه\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
   if action.startswith('price:'):
    code=action[6:]; await state.update_data(plan_code=code); await state.set_state(Flow.plan_price); return await c.message.answer('قیمت جدید را فقط به تومان و به‌صورت عدد ارسال کنید:')
   if action.startswith('toggle:'):
@@ -1685,7 +1685,7 @@ async def main():
    if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
    from datetime import datetime
    items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
-   lines=[f"#{x['id']} {escape(x['username'])} | {escape(x['protocol'])} | {x['volume_gb']}GB | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
+   lines=[f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {x['volume_gb']}GB | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
    return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
   if action=='finance':
    if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
@@ -2225,7 +2225,7 @@ async def main():
  @dp.message(Command('plans'))
  async def admin_plans(m:Message):
   if not admin(m.from_user.id): return
-  ps=await plans(cfg.database_path); await m.answer('\n'.join(f"{p['code']} | {p['protocol']} | {p['volume_gb']}GB | {persian_number(p['months'])} ماه | {p['price']} تومان" for p in ps) or 'بدون پلن')
+  ps=await plans(cfg.database_path); await m.answer('\n'.join(f"{p['code']} | {protocol_display_label(p['protocol'])} | {volume_display_label(p['volume_gb'])} | {persian_number(p['months'])} ماه | {p['price']} تومان" for p in ps) or 'بدون پلن')
  @dp.message(Command('setprice'))
  async def admin_price(m:Message):
   if not admin(m.from_user.id): return
