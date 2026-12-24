@@ -273,10 +273,6 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
             review_representative_application(self.path, first, True, "admin-1")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTelegramBotIdentity(unittest.TestCase):
     def test_resolves_username_from_bot_api_instead_of_stale_env(self):
         from unittest.mock import patch, Mock
@@ -308,3 +304,6 @@ class TestTelegramBotIdentity(unittest.TestCase):
 
         with patch("app.telegram_identity.httpx.get", side_effect=httpx.ConnectError("offline")):
             self.assertEqual(resolve_bot_username("bad username", "123:secret"), "")
+
+if __name__ == "__main__":
+    unittest.main()
