@@ -33,6 +33,36 @@ async def _approve_order_async(order_id):
         order = await get_order(cfg.database_path, order_id)
         if not order:
             raise ValueError("سفارش پیدا نشد.")
+        # Renewals always return to the exact source panel recorded on the account.
+        if order["renewal_account_id"]:
+            async with connect(cfg.database_path) as db:
+                source_account = await (await db.execute(
+                    "SELECT * FROM accounts WHERE id=? AND telegram_id=?",
+                    (order["renewal_account_id"], order["telegram_id"])
+                )).fetchone()
+            if not source_account:
+                raise ValueError("حساب مقصد تمدید پیدا نشد.")
+            if source_account["representative_id"] is None:
+                from .multi_vpnui import panel_client
+                await panel.close()
+                panel = panel_client(cfg, panel_id=source_account["panel_id"])
+            order_panel_id = source_account["panel_id"]
+        else:
+            from .multi_vpnui import panel_client
+            await panel.close()
+            panel = panel_client(cfg, inbound_id=int(order["inbound_id"]))
+            order_panel_id = None
+            # Record panel ownership before any remote write; legacy panel remains NULL.
+            async with connect(cfg.database_path) as db:
+                for candidate in await (await db.execute(
+                    "SELECT id,inbound_ids_json FROM vpnui_panels WHERE enabled=1"
+                )).fetchall():
+                    import json
+                    if int(order["inbound_id"]) in set(json.loads(candidate["inbound_ids_json"] or "[]")):
+                        order_panel_id = int(candidate["id"])
+                        break
+                await db.execute("UPDATE orders SET panel_id=? WHERE id=?", (order_panel_id, int(order_id)))
+                await db.commit()
         if order["representative_id"] is not None:
             await panel.close()
             panel = panel_for_representative(cfg, int(order["representative_id"]))
@@ -196,6 +226,10 @@ async def _account_action_async(account_id, action):
                 "SELECT * FROM accounts WHERE id=?", (account_id,))).fetchone()
         if not account:
             raise ValueError("حساب پیدا نشد.")
+        if account["representative_id"] is None:
+            from .multi_vpnui import panel_client
+            await panel.close()
+            panel = panel_client(cfg, panel_id=account["panel_id"])
         if account["representative_id"] is not None:
             await panel.close()
             panel = panel_for_representative(cfg, int(account["representative_id"]))
