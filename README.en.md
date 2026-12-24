@@ -1,10 +1,10 @@
 # AMIN SALES — VPN Subscription Sales and Management Bot
 
-A Telegram sales and account-management bot for a single VPN-UI panel instance. It connects to the panel HTTP API and stores local application data in SQLite.
+A Telegram sales and account-management system with a Telegram bot, web administration portal, customer self-service portal, smart quota alerts, and multi-panel VPN-UI management. It connects to VPN-UI instances through their HTTP APIs and stores local application data in SQLite.
 
 ## Overview and features
 
-AMIN SALES combines a Telegram sales bot and a web administration panel, connected to one VPN-UI instance. This document describes the `main` branch; see the [payment integration guide](docs/PAYMENTS.md) for provider setup and limitations.
+AMIN SALES combines a Telegram sales bot and a web administration panel with customer self-service and multi-panel VPN-UI support. This document describes the `main` branch; see the [payment integration guide](docs/PAYMENTS.md) for provider setup and limitations.
 
 - Persian customer menu and graphical Telegram admin menu.
 - Fixed plans and volume-priced services (volume × price per GB per month × months).
@@ -17,7 +17,7 @@ AMIN SALES combines a Telegram sales bot and a web administration panel, connect
 - Representative-to-VPN-UI Reseller linking: validate and securely store each representative's Reseller credentials, then provision new representative orders through that Reseller account.
 - Fernet encryption for stored account credentials.
 
-The bot manages compatible inbounds on one connected VPN-UI instance; it is not a multi-panel manager. WireGuard and OpenConnect provisioning are not implemented in this release.
+The system can register multiple HTTPS VPN-UI panels, test their connections, map unique inbound IDs to plans, and preserve the owning panel for account operations. Legacy accounts without a panel ID continue using the default connection. WireGuard and OpenConnect provisioning are not implemented in this release. See [multi-panel operations](docs/MULTI_VPNUI.md).
 
 ### Payment methods and operational limits
 
@@ -191,7 +191,9 @@ The features below are implemented on the current feature branch. Until this bra
 ### Customer portal
 - Customers request a private portal link from the Telegram bot menu.
 - Links use random tokens, expire after 7 days, and are stored as hashes. Creating a new link revokes the previous one.
-- A customer can view only their own accounts and orders. Live usage is shown when the connected VPN-UI API provides it.
+- A customer can view only their own accounts and orders. Live usage and remaining quota are retrieved from the account's owning VPN-UI panel when its API provides the required data.
+- The customer portal provides token-protected access to connection configuration downloads.
+- Smart quota alerts notify customers at configured usage thresholds and deduplicate notifications within each quota cycle. See [Customer Portal and Smart Alerts](docs/CUSTOMER_PORTAL_AND_ALERTS.md).
 - Customers can revoke their portal links from Telegram.
 - Set the public HTTPS URL in the bot's `.env` file, then restart the bot:
   `WEB_PUBLIC_URL=https://sales.example.com`
