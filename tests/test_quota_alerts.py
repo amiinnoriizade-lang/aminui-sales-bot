@@ -6,7 +6,7 @@ from app.quota_alerts import run_quota_alert_cycle
 
 class FakePanel:
     async def get_client_traffic(self, identity):
-        return {"up": 4 * 1024**3, "down": 5 * 1024**3}
+        return {"up": 5 * 1024**3, "down": 5 * 1024**3}
     async def close(self):
         pass
 
