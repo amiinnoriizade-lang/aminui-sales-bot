@@ -856,7 +856,7 @@ def representative_plans_page():
         choices.append(f'<option value="{iid}" data-protocol="{escape(proto, quote=True)}">{escape(label)}</option>')
     if not protocols: protocols = ["vless", "l2tp", "openvpn"]
     protocol_options = "".join(f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>' for p in protocols if str(p).lower() in ("vless","l2tp","openvpn"))
-    inbound_options = "".join(choices)
+    inbound_options = '<option value="0" data-protocol="openvpn">OpenVPN · پیش‌فرض</option>' + "".join(choices)
     body = (
         '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
         '<p>فقط نوع پلن را انتخاب کن و فیلدهای ساده را پر کن. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>'
