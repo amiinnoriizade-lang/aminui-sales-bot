@@ -29,7 +29,7 @@ from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -1295,6 +1295,18 @@ async def main():
   if action=='paymenttext':
    await state.set_state(Flow.payment_text)
    return await c.message.answer('راهنمای پرداخت را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای لغو /cancel')
+  if action=='plans':
+   if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
+   async with connect(cfg.database_path) as db:
+    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled FROM representative_plans WHERE representative_id=? ORDER BY id DESC',(rid,))).fetchall()
+   lines=[]; buttons=[[('➕ ساخت پلن جدید','repplan:create')]]
+   for p in rows:
+    volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']}GB" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']}GB"))
+    price=(f"هر گیگ/ماه {int(p['price']):,}" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
+    lines.append(f"#{p['id']} · {escape(p['name'])} · {protocol_display_label(p['protocol'])} · {volume} · {p['months']} ماه · {price} · {'فعال' if p['enabled'] else 'غیرفعال'}")
+    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}")])
+   buttons.append([('بازگشت','repbot:home')])
+   return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
   if action=='orders':
    rows=await orders_review(cfg.database_path)
    if not rows: return await c.message.answer('سفارش در انتظار بررسی وجود ندارد.')
@@ -1645,7 +1657,7 @@ async def main():
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
-  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
  @dp.callback_query(F.data.startswith('repbot:'))
  async def representative_bot_menu(c:CallbackQuery,state):
@@ -1722,6 +1734,156 @@ async def main():
   if action=='link':
    me=await bot.get_me(); link=f"https://t.me/{me.username}?start=ref_{rep['referral_code']}"
    return await c.message.answer(f"🔗 لینک اختصاصی شما:\n<code>{link}</code>",reply_markup=kb([[('بازگشت','repbot:home')]]))
+
+ @dp.callback_query(F.data.startswith('repplan:'))
+ async def representative_plan_actions(c:CallbackQuery,state):
+  await c.answer()
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id)
+  if not rep or not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
+  action=c.data.split(':')
+  if len(action)>=2 and action[1]=='create':
+   await state.clear(); await state.set_state(Flow.rep_plan_name)
+   return await c.message.answer('نام پلن را وارد کنید.\nمثال: V2Ray 50GB\nلغو: /cancel')
+  if len(action)==3 and action[1]=='toggle':
+   try: plan_id=int(action[2])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    row=await (await db.execute('SELECT enabled,name FROM representative_plans WHERE id=? AND representative_id=?',(plan_id,int(rep['id'])))).fetchone()
+    if not row: return await c.message.answer('پلن پیدا نشد.')
+    enabled=0 if row['enabled'] else 1
+    await db.execute('UPDATE representative_plans SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?',(enabled,plan_id,int(rep['id'])))
+    await db.execute("INSERT INTO representative_audit (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,'representative',?,?, 'representative_plan',?,?)",(int(rep['id']),str(rep['id']),'plan_enabled' if enabled else 'plan_disabled',str(plan_id),row['name']))
+    await db.commit()
+   return await c.message.answer('وضعیت پلن تغییر کرد.',reply_markup=kb([[('🧩 بازگشت به پلن‌های من','repbot:plans')]]))
+  if len(action)==3 and action[1]=='proto':
+   protocol=action[2].lower()
+   if protocol not in ('vless','l2tp','openvpn'): return await c.message.answer('پروتکل نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    row=await (await db.execute('SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
+   import json
+   try: allowed_protocols=json.loads(row['allowed_protocols_json'] or '[]') if row else []
+   except (TypeError,ValueError): allowed_protocols=[]
+   if allowed_protocols and protocol not in [str(x).lower() for x in allowed_protocols]: return await c.message.answer('این پروتکل از طرف مدیر برای شما مجاز نشده است.')
+   if protocol=='openvpn':
+    await state.update_data(rep_plan_protocol=protocol,rep_plan_inbound=0)
+    await state.set_state(Flow.rep_plan_fixed_volume)
+    return await c.message.answer('حجم پلن را به GB وارد کنید؛ برای نامحدود عدد 0.\nمثال: 50')
+   try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
+   except (TypeError,ValueError): allowed_inbounds=set()
+   try: live=await panel.list_inbounds()
+   except Exception as exc: return await c.message.answer('دریافت فهرست سرورها ناموفق بود: '+escape(str(exc)[:180]))
+   buttons=[]
+   for item in live or []:
+    try: iid=int(item.get('id'))
+    except (TypeError,ValueError): continue
+    proto=str(item.get('protocol') or '').lower()
+    if iid>0 and proto==protocol and (not allowed_inbounds or iid in allowed_inbounds): buttons.append([(f"#{iid} · {str(item.get('remark') or item.get('tag') or protocol)[:35]}",f'repplan:inbound:{iid}')])
+   if not buttons: return await c.message.answer('برای این پروتکل سرور مجاز فعالی پیدا نشد. از مدیر بخواهید دسترسی Inbound را فعال کند.')
+   await state.update_data(rep_plan_protocol=protocol)
+   return await c.message.answer('سرور موردنظر را انتخاب کنید:',reply_markup=kb(buttons))
+  if len(action)==3 and action[1]=='inbound':
+   try: inbound_id=int(action[2])
+   except ValueError: return await c.message.answer('شناسه سرور نامعتبر است.')
+   await state.update_data(rep_plan_inbound=inbound_id)
+   await state.set_state(Flow.rep_plan_fixed_volume)
+   return await c.message.answer('حجم پلن را به GB وارد کنید؛ برای نامحدود عدد 0.\nمثال: 50')
+  if len(action)==3 and action[1]=='type':
+   mode=action[2]
+   if mode not in ('fixed','per_gb'): return await c.message.answer('نوع پلن نامعتبر است.')
+   await state.update_data(rep_plan_mode=mode)
+   if mode=='fixed':
+    await state.set_state(Flow.rep_plan_fixed_volume)
+    return await c.message.answer('حجم ثابت پلن را به GB وارد کنید؛ برای نامحدود عدد 0.')
+   await state.set_state(Flow.rep_plan_min)
+   return await c.message.answer('حداقل حجم قابل انتخاب مشتری را به GB وارد کنید. مثال: 10')
+  return await c.message.answer('درخواست نامعتبر است.')
+
+ @dp.message(Flow.rep_plan_name)
+ async def representative_plan_name_input(m:Message,state):
+  name=' '.join((m.text or '').split())
+  if name=='/cancel': await state.clear(); return await m.answer('ساخت پلن لغو شد.')
+  if not 2<=len(name)<=80: return await m.answer('نام پلن باید بین ۲ تا ۸۰ کاراکتر باشد.')
+  await state.update_data(rep_plan_name=name)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  import json
+  try: allowed=json.loads(rep['allowed_protocols_json'] or '[]') if rep else []
+  except (TypeError,ValueError): allowed=[]
+  options=[x for x in ('vless','l2tp','openvpn') if not allowed or x in [str(v).lower() for v in allowed]]
+  buttons=[[(protocol_display_label(x),f'repplan:proto:{x}')] for x in options]
+  if not buttons: return await m.answer('هیچ پروتکل مجازی برای نمایندگی شما تعریف نشده است.')
+  await m.answer('پروتکل پلن را انتخاب کنید:',reply_markup=kb(buttons))
+
+ @dp.message(Flow.rep_plan_fixed_volume)
+ async def representative_plan_volume_input(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('ساخت پلن لغو شد.')
+  try: volume=int(raw)
+  except ValueError: return await m.answer('حجم را فقط به‌صورت عدد وارد کنید؛ برای نامحدود 0.')
+  if not 0<=volume<=10000: return await m.answer('حجم باید بین 0 تا 10000 گیگابایت باشد.')
+  await state.update_data(rep_plan_volume=volume)
+  await state.set_state(Flow.rep_plan_months)
+  return await m.answer('مدت اعتبار را به ماه وارد کنید. مثال: 1')
+
+ @dp.message(Flow.rep_plan_min)
+ async def representative_plan_min_input(m:Message,state):
+  try: value=int((m.text or '').strip())
+  except ValueError: return await m.answer('حداقل حجم را به عدد GB وارد کنید.')
+  if not 1<=value<=10000: return await m.answer('حداقل حجم باید بین 1 تا 10000 باشد.')
+  await state.update_data(rep_plan_min_gb=value)
+  await state.set_state(Flow.rep_plan_max)
+  return await m.answer('حداکثر حجم قابل انتخاب مشتری را به GB وارد کنید.')
+
+ @dp.message(Flow.rep_plan_max)
+ async def representative_plan_max_input(m:Message,state):
+  try: value=int((m.text or '').strip())
+  except ValueError: return await m.answer('حداکثر حجم را به عدد GB وارد کنید.')
+  data=await state.get_data(); minimum=int(data.get('rep_plan_min_gb',1))
+  if not minimum<=value<=10000: return await m.answer(f'حداکثر حجم باید بین {minimum} تا 10000 باشد.')
+  await state.update_data(rep_plan_max_gb=value,rep_plan_volume=value)
+  await state.set_state(Flow.rep_plan_months)
+  return await m.answer('مدت اعتبار پلن را به ماه وارد کنید. مثال: 1')
+
+ @dp.message(Flow.rep_plan_months)
+ async def representative_plan_months_input(m:Message,state):
+  try: value=int((m.text or '').strip())
+  except ValueError: return await m.answer('مدت را فقط به عدد ماه وارد کنید.')
+  if not 1<=value<=120: return await m.answer('مدت باید بین 1 تا 120 ماه باشد.')
+  await state.update_data(rep_plan_months=value)
+  await state.set_state(Flow.rep_plan_price)
+  data=await state.get_data()
+  return await m.answer('قیمت را به تومان و فقط عدد وارد کنید.' if data.get('rep_plan_mode')=='fixed' else 'قیمت هر گیگابایت برای هر ماه را به تومان وارد کنید.')
+
+ @dp.message(Flow.rep_plan_price)
+ async def representative_plan_price_input(m:Message,state):
+  try: value=int((m.text or '').replace(',','').strip())
+  except ValueError: return await m.answer('قیمت را فقط به عدد تومان وارد کنید.')
+  if not 1<=value<=10**12: return await m.answer('قیمت باید بیشتر از صفر باشد.')
+  await state.update_data(rep_plan_price=value)
+  await state.set_state(Flow.rep_plan_description)
+  return await m.answer('توضیحات پلن را وارد کنید؛ اگر توضیحی نداری /skip بفرست. مثال: مخصوص اندروید و روتر')
+
+ @dp.message(Flow.rep_plan_description)
+ async def representative_plan_description_input(m:Message,state):
+  description='' if (m.text or '').strip()=='/skip' else (m.text or '').strip()
+  if len(description)>500: return await m.answer('توضیحات حداکثر ۵۰۰ کاراکتر باشد.')
+  data=await state.get_data()
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep or not permission_enabled(rep,'sales'): await state.clear(); return await m.answer('دسترسی نمایندگی فعال نیست.')
+  mode=data.get('rep_plan_mode','fixed'); volume=int(data.get('rep_plan_volume',0)); minimum=int(data.get('rep_plan_min_gb',max(1,volume))); maximum=int(data.get('rep_plan_max_gb',max(1,volume)))
+  if mode=='fixed': minimum=maximum=max(1,volume)
+  try:
+   async with connect(cfg.database_path) as db:
+    cur=await db.execute('''INSERT INTO representative_plans (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(int(rep['id']),data['rep_plan_name'],description,data['rep_plan_protocol'],int(data['rep_plan_inbound']),volume,minimum,maximum,int(data['rep_plan_months']),mode,int(data['rep_plan_price'])))
+    plan_id=int(cur.lastrowid)
+    await db.execute("INSERT INTO representative_audit (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,'representative',?,'plan_created','representative_plan',?,?)",(int(rep['id']),str(rep['id']),str(plan_id),data['rep_plan_name']))
+    await db.commit()
+   await state.clear()
+   vol=(f'{minimum} تا {maximum}GB انتخابی' if mode=='per_gb' else ('نامحدود' if volume==0 else f'{volume}GB'))
+   price=(f"{int(data['rep_plan_price']):,} تومان / هر گیگ / ماه" if mode=='per_gb' else f"{int(data['rep_plan_price']):,} تومان")
+   return await m.answer(f"✅ پلن با موفقیت ساخته شد.\nنام: {escape(data['rep_plan_name'])}\nپروتکل: {protocol_display_label(data['rep_plan_protocol'])}\nحجم: {vol}\nمدت: {data['rep_plan_months']} ماه\nقیمت: {price}\n\nاین پلن در وب‌پنل و فروشگاه مشتریان شما قابل مشاهده است.",reply_markup=kb([[('🧩 مشاهده پلن‌های من','repbot:plans')],[('➕ ساخت پلن دیگر','repplan:create')],[('بازگشت','repbot:home')]]))
+  except Exception as exc:
+   await state.clear()
+   return await m.answer('ساخت پلن انجام نشد: '+escape(str(exc)[:220]))
 
  @dp.message(Flow.rep_price_markup)
  async def representative_price_markup_input(m:Message,state):
