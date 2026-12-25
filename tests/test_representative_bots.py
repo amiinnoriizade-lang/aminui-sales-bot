@@ -30,8 +30,7 @@ class RepresentativeTelegramBotTests(unittest.TestCase):
 
     def test_token_is_encrypted_and_bot_metadata_is_stored(self):
         fake = SimpleNamespace(id=123456, username="rep_shop")
-        with patch("app.representative_bots.Bot.get_me", new=AsyncMock(return_value=fake)), \
-             patch("app.representative_bots.Bot.session", create=True):
+        with patch("app.representative_bots.Bot.get_me", new=AsyncMock(return_value=fake)):
             result = save_bot(self.path, self.key, 1, "123456:example-token", 999999)
         self.assertEqual(result["username"], "rep_shop")
         with sqlite3.connect(self.path) as conn:
