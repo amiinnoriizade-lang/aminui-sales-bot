@@ -1726,7 +1726,7 @@ async def main():
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
-  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
  @dp.callback_query(F.data.startswith('repbot:'))
  async def representative_bot_menu(c:CallbackQuery,state):
@@ -1756,7 +1756,7 @@ async def main():
    msg=(f"🏢 <b>{escape(rep['display_name'])}</b>\nمشتریان: {x['customers']} | سفارش‌ها: {x['orders']}\n"
     f"اشتراک فعال: {x['active_accounts']}\nفروش قطعی: {x['sales']:,} تومان\nکمیسیون: {x['commission']:,} تومان\n"
     f"کیف پول: {x['wallet']:,} | قابل تسویه: {x['available']:,} تومان")
-   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
+   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
   if action=='orders':
    if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
    items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
