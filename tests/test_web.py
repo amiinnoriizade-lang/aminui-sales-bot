@@ -215,7 +215,8 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b"#5", response.data)
         self.assertIn(b"#7", response.data)
         self.assertIn(b'value="5"', response.data)
-        self.assertIn(b'data-protocol="wireguard" disabled', response.data)
+        self.assertIn(b'data-protocol="wg-c"', response.data)
+        self.assertIn('WireGuard'.encode(), response.data)
         self.assertIn("تمام Inboundهای دریافت‌شده".encode(), response.data)
         self.assertIn(b"plan-inbound", response.data)
 
