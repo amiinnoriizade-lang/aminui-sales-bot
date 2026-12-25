@@ -392,3 +392,12 @@ Card details are configured in the web payment settings or Telegram admin menu. 
 - Monitoring is read-only and never automatically restarts services or inbounds.
 
 See [Brand Customization and System Health](docs/BRANDING_HEALTH.md).
+
+
+## Additional capabilities in the current version
+
+This is an additive update. Existing documentation and previously supported workflows are retained. Earlier statements describing the single-panel setup refer to the previous implementation; multi-panel management is an additional capability in the current version.
+
+- **Multiple VPN-UI panels:** register HTTPS panels, test connectivity, map unique inbound IDs to plans, and preserve the owning panel for account creation and renewal. See [Multi-panel VPN-UI guide](docs/MULTI_VPNUI.md).
+- **Customer self-service portal:** view subscriptions, status, usage and remaining quota from the owning panel, with protected configuration downloads when supported by the panel API. See [Customer Portal and Smart Alerts](docs/CUSTOMER_PORTAL_AND_ALERTS.md).
+- **Smart quota alerts:** notify customers at configured usage thresholds while deduplicating alerts within each quota cycle.
