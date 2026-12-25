@@ -24,6 +24,9 @@ from .resellers import (
 )
 from .telegram_representatives import (review_representative_application, link_representative_telegram, issue_representative_telegram_token, unlink_representative_telegram)
 from .config import load_config
+from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
+from .order_labels import protocol_display_label
+from .representative_panel import list_representative_inbounds
 from .security import SecretBox
 from .vpnui import VPNUIClient
 
@@ -843,7 +846,9 @@ def representative_plans_page():
     except (TypeError, ValueError): protocols = set()
     try: allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
     except (TypeError, ValueError): allowed_inbounds = set()
-    try: live = fetch_live_inbounds() or []
+    try:
+        import asyncio
+        live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
     except Exception as exc:
         live = []
         inbound_error = str(exc)[:180]
@@ -1038,11 +1043,12 @@ def representative_plan_edit(plan_id):
                 if inbound_id != 0:
                     raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
             else:
-                live = fetch_live_inbounds() or []
+                import asyncio
+                live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
                 live_by_id = {}
                 for item in live:
                     try:
-                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
+                        live_by_id[int(item.get("id"))] = normalize_protocol(item.get("protocol"))
                     except (TypeError, ValueError):
                         continue
                 if inbound_id <= 0 or live_by_id.get(inbound_id) != row["protocol"]:
