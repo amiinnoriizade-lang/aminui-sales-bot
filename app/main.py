@@ -1671,7 +1671,7 @@ async def main():
    msg=(f"🏢 <b>{escape(rep['display_name'])}</b>\nمشتریان: {x['customers']} | سفارش‌ها: {x['orders']}\n"
     f"اشتراک فعال: {x['active_accounts']}\nفروش قطعی: {x['sales']:,} تومان\nکمیسیون: {x['commission']:,} تومان\n"
     f"کیف پول: {x['wallet']:,} | قابل تسویه: {x['available']:,} تومان")
-   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🔗 لینک اختصاصی','repbot:link')]]))
+   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
   if action=='orders':
    if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
    items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
