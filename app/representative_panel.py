@@ -36,3 +36,28 @@ def panel_for_representative(cfg, representative_id: int) -> VPNUIClient:
     return VPNUIClient(
         cfg.panel_base_url, username, password, cfg.verify_tls, cfg.dry_run
     )
+
+
+async def list_representative_inbounds(cfg, representative_id: int):
+    """Return live Inbounds visible to this representative's own VPN-UI reseller login."""
+    from .protocols import normalize_protocol
+    client = panel_for_representative(cfg, int(representative_id))
+    try:
+        rows = await client.list_inbounds()
+        result = []
+        for item in rows or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                inbound_id = int(item.get("id") or 0)
+            except (TypeError, ValueError):
+                continue
+            if inbound_id <= 0:
+                continue
+            row = dict(item)
+            row["id"] = inbound_id
+            row["protocol"] = normalize_protocol(row.get("protocol"))
+            result.append(row)
+        return result
+    finally:
+        await client.close()
