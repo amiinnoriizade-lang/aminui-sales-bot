@@ -586,7 +586,9 @@ def plans():
     f'<div><label>قیمت (تومان)</label><input class="field" type="number" min="0" max="1000000000000" name="price" value="{r["price"]}" required></div>'
     f'<div class="wide"><label>توضیحات قابل نمایش به مشتری</label><textarea class="field" name="description" rows="4" maxlength="1000">{escape(str(r["description"] or ""))}</textarea></div>'
     f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
-    f'<div><button class="btn">ذخیره تغییرات</button></div></form></article>')
+    f'<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">ذخیره تغییرات</button></form>'
+    f'<form method="post" action="/plans/{code}/delete" onsubmit="return confirm(\'حذف این پلن فقط در صورتی انجام می‌شود که هیچ سفارش ثبت‌شده‌ای نداشته باشد. ادامه می‌دهید؟\')">'
+    f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit" style="border-color:#ff6588">🗑 حذف پلن</button></form></div></article>')
  html+='</section>'
  return page("مدیریت پلن‌های فروش",html)
 @app.post("/plans/add")
@@ -641,6 +643,26 @@ def plan_update(code):
   flash("پلن ذخیره شد.")
  except (ValueError,KeyError):flash("مقادیر نامعتبر است.")
  return redirect("/plans")
+@app.post("/plans/<code>/delete")
+@auth
+def plan_delete(code):
+ check()
+ with closing(db()) as conn:
+  conn.execute("BEGIN IMMEDIATE")
+  exists=conn.execute("SELECT 1 FROM plans WHERE code=?",(code,)).fetchone()
+  if not exists:
+   conn.rollback()
+   abort(404)
+  has_orders=conn.execute("SELECT 1 FROM orders WHERE plan_code=? LIMIT 1",(code,)).fetchone()
+  if has_orders:
+   conn.rollback()
+   flash("این پلن سابقه سفارش دارد؛ برای حفظ سوابق، حذف نمی‌شود. می‌توانید آن را غیرفعال کنید.")
+   return redirect("/plans")
+  conn.execute("DELETE FROM plans WHERE code=?",(code,))
+  conn.commit()
+ flash("پلن با موفقیت حذف شد.")
+ return redirect("/plans")
+
 @app.errorhandler(400)
 def bad(e):return page("درخواست نامعتبر",'<section class="glass panel">توکن امنیتی نامعتبر است؛ صفحه را تازه‌سازی کنید.</section>'),400
 
