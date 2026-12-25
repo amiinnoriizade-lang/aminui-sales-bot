@@ -402,7 +402,7 @@ async def _representative_price(db,uid,base_amount,plan_code=None,protocol=None,
  return amount
 
 
-async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False,amount=0,volume_gb=0):
+async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False,amount=0,volume_gb=0,ignore_protocol_inbound_allowlists=False):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
  rid=row['representative_id'] if row else None
  if rid is None: return
@@ -432,14 +432,15 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
     ('awaiting_receipt','review','processing','provisioning_unknown')""",(rid,))).fetchone())['n']
    if int(active_used)+int(reserved)>=int(contract['quantity']):
     raise ValueError('ظرفیت اکانت‌های پلن نمایندگی تکمیل شده است.')
- try: protocols=json.loads(rep['allowed_protocols_json'] or '[]')
- except (TypeError,ValueError): protocols=[]
- try: inbounds=json.loads(rep['allowed_inbounds_json'] or '[]')
- except (TypeError,ValueError): inbounds=[]
- if protocols and normalize_protocol(protocol) not in {normalize_protocol(x) for x in protocols}:
-  raise ValueError('این پروتکل در دسترسی نماینده مجاز نیست.')
- if inbounds and not (str(protocol).lower() == 'openvpn' and int(inbound_id) == 0) and int(inbound_id) not in {int(x) for x in inbounds}:
-  raise ValueError('این Inbound در دسترسی نماینده مجاز نیست.')
+ if not ignore_protocol_inbound_allowlists:
+  try: protocols=json.loads(rep['allowed_protocols_json'] or '[]')
+  except (TypeError,ValueError): protocols=[]
+  try: inbounds=json.loads(rep['allowed_inbounds_json'] or '[]')
+  except (TypeError,ValueError): inbounds=[]
+  if protocols and normalize_protocol(protocol) not in {normalize_protocol(x) for x in protocols}:
+   raise ValueError('این پروتکل در دسترسی نماینده مجاز نیست.')
+  if inbounds and not (str(protocol).lower() == 'openvpn' and int(inbound_id) == 0) and int(inbound_id) not in {int(x) for x in inbounds}:
+   raise ValueError('این Inbound در دسترسی نماینده مجاز نیست.')
  if rep['max_customers'] is not None:
   n=(await (await db.execute('SELECT COUNT(*) n FROM users WHERE representative_id=?',(rid,))).fetchone())['n']
   if n>int(rep['max_customers']): raise ValueError('سقف مشتریان نماینده تکمیل شده است.')
@@ -607,7 +608,7 @@ async def add_representative_plan_order(path, uid, plan_id, username, promotion_
    base_amount=int(plan['price'])
   if base_amount<=0 or base_amount>10**12: raise ValueError('قیمت پلن نامعتبر است.')
   amount,promo=await _promotion_price(db,int(uid),base_amount,promotion_code)
-  await _validate_representative_sale(db,int(uid),protocol,inbound,amount=amount,volume_gb=volume)
+  await _validate_representative_sale(db,int(uid),protocol,inbound,amount=amount,volume_gb=volume,ignore_protocol_inbound_allowlists=True)
   if not await (await db.execute("SELECT 1 FROM representatives WHERE id=? AND active=1",(rid,))).fetchone():
    raise ValueError('نمایندگی غیرفعال است.')
   if await (await db.execute("SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE",(username,))).fetchone():
