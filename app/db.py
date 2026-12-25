@@ -1,4 +1,4 @@
-from .protocols import SUPPORTED_PROTOCOLS
+from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from pathlib import Path
 from contextlib import asynccontextmanager
 import aiosqlite, json
@@ -436,7 +436,7 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
  except (TypeError,ValueError): protocols=[]
  try: inbounds=json.loads(rep['allowed_inbounds_json'] or '[]')
  except (TypeError,ValueError): inbounds=[]
- if protocols and str(protocol).lower() not in {str(x).lower() for x in protocols}:
+ if protocols and normalize_protocol(protocol) not in {normalize_protocol(x) for x in protocols}:
   raise ValueError('این پروتکل در دسترسی نماینده مجاز نیست.')
  if inbounds and not (str(protocol).lower() == 'openvpn' and int(inbound_id) == 0) and int(inbound_id) not in {int(x) for x in inbounds}:
   raise ValueError('این Inbound در دسترسی نماینده مجاز نیست.')
