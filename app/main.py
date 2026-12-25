@@ -78,7 +78,8 @@ async def main():
   rep_brand=await get_user_representative(cfg.database_path,m.from_user.id)
   if rep_brand:
    brand_name=str(rep_brand['brand_name'] or rep_brand['display_name'] or '').strip()
-   if brand_name: welcome='<b>'+escape(brand_name)+'</b>\n\n'+(str(rep_brand['welcome_message'] or '').strip() or welcome)
+   rep_welcome=str(rep_brand['welcome_message'] or '').strip()
+   if brand_name: welcome='<b>'+escape(brand_name)+'</b>\n\n'+(escape(rep_welcome) if rep_welcome else escape(welcome))
   await m.answer(welcome if rep_brand else escape(welcome),reply_markup=persistent_menu_kb())
   await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
 
