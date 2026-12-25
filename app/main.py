@@ -1361,7 +1361,7 @@ async def main():
    return await c.message.answer('حذف لغو شد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
   if action.startswith('deleteconfirm:'):
    code=action[len('deleteconfirm:'):]; n=await delete_plan(cfg.database_path,code)
-   msg='پلن حذف شد.' if n else 'پلن سابقه سفارش دارد و حذف نشد.'
+   msg='پلن از فهرست به‌طور کامل حذف شد؛ سوابق سفارش‌های قبلی حفظ شدند.' if n else 'پلن پیدا نشد یا قبلاً حذف شده است.'
    return await c.message.answer(msg,reply_markup=kb([[('مدیریت پلن‌ها','admin:plans')]]))
  @dp.message(Flow.static_plan_volume)
  async def static_plan_volume(m:Message,state):
