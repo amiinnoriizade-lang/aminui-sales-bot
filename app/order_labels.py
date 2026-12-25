@@ -3,7 +3,7 @@
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 PROTOCOL_NAMES = {
     "vless": "V2Ray", "vmess": "V2Ray", "v2ray": "V2Ray",
-    "shadowsocks": "Shadowsocks", "trojan": "Trojan", "wireguard": "WireGuard",
+    "shadowsocks": "Shadowsocks", "trojan": "Trojan", "wireguard": "WireGuard", "wg-c": "WireGuard", "awg": "AmneziaWG", "gre": "GRE", "ssh": "SSH",
     "openvpn": "OpenVPN", "l2tp": "L2TP", "ikev2": "IKEv2",
 }
 
