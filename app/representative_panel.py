@@ -57,6 +57,7 @@ async def list_representative_inbounds(cfg, representative_id: int):
             row = dict(item)
             row["id"] = inbound_id
             row["protocol"] = normalize_protocol(row.get("protocol"))
+            row["enable"] = row.get("enable") in (True, 1, "1")
             result.append(row)
         return result
     finally:
