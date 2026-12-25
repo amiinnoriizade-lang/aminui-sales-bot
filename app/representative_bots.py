@@ -1,0 +1,101 @@
+"""Encrypted Telegram bot credentials and multi-bot polling helpers."""
+import asyncio
+import contextvars
+import sqlite3
+from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from .security import SecretBox
+
+_current_bot = contextvars.ContextVar("representative_telegram_current_bot", default=None)
+
+def ensure_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS representative_telegram_bots(
+        representative_id INTEGER PRIMARY KEY,
+        bot_id INTEGER NOT NULL UNIQUE,
+        bot_username TEXT NOT NULL,
+        token_enc TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+        connected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    conn.commit()
+
+def save_bot(database_path, encryption_key, representative_id, token, main_bot_id):
+    token = (token or "").strip()
+    if not token or len(token) > 256:
+        raise ValueError("توکن ربات معتبر نیست.")
+    async def verify():
+        candidate = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        try:
+            me = await candidate.get_me()
+            return me.id, me.username or ""
+        finally:
+            await candidate.session.close()
+    bot_id, username = asyncio.run(verify())
+    if int(bot_id) == int(main_bot_id):
+        raise ValueError("توکن ربات اصلی مدیر را نمی‌توان به نماینده اختصاص داد.")
+    box = SecretBox(encryption_key)
+    with sqlite3.connect(database_path) as conn:
+        conn.row_factory = sqlite3.Row
+        ensure_schema(conn)
+        if conn.execute("SELECT 1 FROM representatives WHERE id=? AND active=1", (representative_id,)).fetchone() is None:
+            raise ValueError("نماینده فعال پیدا نشد.")
+        try:
+            conn.execute("""INSERT INTO representative_telegram_bots
+                (representative_id,bot_id,bot_username,token_enc,active,connected_at,updated_at)
+                VALUES(?,?,?,?,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+                ON CONFLICT(representative_id) DO UPDATE SET
+                bot_id=excluded.bot_id,bot_username=excluded.bot_username,
+                token_enc=excluded.token_enc,active=1,updated_at=CURRENT_TIMESTAMP""",
+                (representative_id, bot_id, username, box.enc(token)))
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("این ربات قبلاً به نماینده دیگری متصل شده است.") from exc
+    return {"bot_id": int(bot_id), "username": username}
+
+def remove_bot(database_path, representative_id):
+    with sqlite3.connect(database_path) as conn:
+        ensure_schema(conn)
+        conn.execute("DELETE FROM representative_telegram_bots WHERE representative_id=?", (representative_id,))
+        conn.commit()
+
+def load_bots(database_path, encryption_key, main_bot_id):
+    box = SecretBox(encryption_key)
+    with sqlite3.connect(database_path) as conn:
+        conn.row_factory = sqlite3.Row
+        ensure_schema(conn)
+        rows = conn.execute("""SELECT b.representative_id,b.bot_id,b.token_enc
+            FROM representative_telegram_bots b JOIN representatives r ON r.id=b.representative_id
+            WHERE b.active=1 AND r.active=1 ORDER BY b.representative_id""").fetchall()
+    result = []
+    for row in rows:
+        if int(row["bot_id"]) == int(main_bot_id):
+            continue
+        token = box.dec(row["token_enc"])
+        result.append((int(row["representative_id"]), Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))))
+    return result
+
+def representative_for_bot(database_path, bot_id):
+    with sqlite3.connect(database_path) as conn:
+        row = conn.execute("""SELECT representative_id FROM representative_telegram_bots
+            WHERE bot_id=? AND active=1""", (int(bot_id),)).fetchone()
+    return int(row[0]) if row else None
+
+class BotProxy:
+    def __init__(self, primary):
+        self.primary = primary
+    def __getattr__(self, name):
+        return getattr(self.primary, name)
+    async def send_message(self, *args, **kwargs):
+        selected = _current_bot.get() or self.primary
+        return await selected.send_message(*args, **kwargs)
+
+class BotContextMiddleware:
+    async def __call__(self, handler, event, data):
+        selected = data.get("bot")
+        marker = _current_bot.set(selected)
+        try:
+            return await handler(event, data)
+        finally:
+            _current_bot.reset(marker)
