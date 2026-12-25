@@ -450,7 +450,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
     def test_rep_can_create_edit_and_toggle_own_custom_plan(self):
         from unittest.mock import patch
         inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed", "enable": True}]
-        with patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=inbound_rows):
+        with patch("app.web_representatives.load_config", return_value=None), patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=inbound_rows):
             page = self.client.get("/rep/plans")
             self.assertEqual(page.status_code, 200)
             created = self.client.post("/rep/plans", data={
@@ -495,7 +495,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 (self.rep_a,),
             )
             conn.commit()
-        with patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=[
+        with patch("app.web_representatives.load_config", return_value=None), patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=[
             {"id": 4, "protocol": "vless", "enable": True},
         ]):
             response = self.client.post("/rep/plans", data={
