@@ -39,7 +39,8 @@ async def main():
  main_bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
  rep_bot_entries=load_bots(cfg.database_path,cfg.encryption_key,main_bot.id)
  rep_bots=[entry[1] for entry in rep_bot_entries]
- bot=BotProxy(main_bot)
+ rep_bot_map={entry[0]:entry[1] for entry in rep_bot_entries}
+ bot=BotProxy(main_bot,cfg.database_path,rep_bot_map,cfg.admin_ids)
  dp.update.outer_middleware(BotContextMiddleware())
  panel=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,cfg.dry_run)
  def admin(uid): return uid in cfg.admin_ids
