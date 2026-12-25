@@ -462,10 +462,13 @@ def review_representative_application(path: str, application_id: int, approve: b
             referral_code = secrets.token_urlsafe(9).replace("-", "").replace("_", "").upper()[:12]
             cur = conn.execute(
                 """INSERT INTO representatives
-                (username,password_hash,display_name,brand_name,telegram_id,referral_code)
-                VALUES(?,?,?,?,?,?)""",
+                (username,password_hash,display_name,brand_name,telegram_id,referral_code,permissions_json)
+                VALUES(?,?,?,?,?,?,?)""",
                 (username, hash_password(password), application["full_name"],
-                 application["full_name"], telegram_id, referral_code),
+                 application["full_name"], telegram_id, referral_code,
+                 json.dumps({"sales": True, "orders.view": True, "customers.view": True,
+                             "accounts.view": True, "finance.view": True, "finance.request": True,
+                             "performance.view": True}, separators=(",", ":"))),
             )
             representative_id = int(cur.lastrowid)
             credentials = {"username": username, "password": password,
@@ -531,3 +534,73 @@ def review_representative_application(path: str, application_id: int, approve: b
                 "full_name": application["full_name"],
                 "representative_id": representative_id,
                 "credentials": credentials}
+
+
+def set_representative_markup(path: str, telegram_id: int, percent: float):
+    """Set tenant-scoped global markup or discount percentage."""
+    value = float(percent)
+    if not -500 <= value <= 500:
+        raise ValueError("درصد باید بین ۵۰۰- تا ۵۰۰ باشد.")
+    with closing(_db(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT id,price_rules_json FROM representatives WHERE telegram_id=? AND active=1", (int(telegram_id),)).fetchone()
+        if not row:
+            conn.rollback()
+            raise ValueError("نمایندگی فعال و متصل پیدا نشد.")
+        try:
+            rules = json.loads(row["price_rules_json"] or "{}")
+        except (TypeError, ValueError):
+            rules = {}
+        rules["markup_percent"] = max(0.0, value)
+        rules["discount_percent"] = abs(min(0.0, value))
+        conn.execute("UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(rules, ensure_ascii=False, separators=(",", ":")), int(row["id"])))
+        conn.execute("""INSERT INTO representative_audit (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,'representative',?,'price_markup_updated','pricing',?,?)""", (int(row["id"]), str(telegram_id), str(row["id"]), f"percent={value:g}"))
+        conn.commit()
+
+
+def set_representative_price_rule(path: str, telegram_id: int, scope_type: str, scope_key: str, price: int):
+    """Upsert an exact price rule scoped to one representative."""
+    scope_type = str(scope_type or "").strip().lower()
+    scope_key = str(scope_key or "").strip()
+    price = int(price)
+    if scope_type not in ("plan", "protocol", "inbound"):
+        raise ValueError("نوع باید plan یا protocol یا inbound باشد.")
+    if not scope_key or len(scope_key) > 80 or not 1 <= price <= 10**12:
+        raise ValueError("شناسه یا قیمت نامعتبر است.")
+    with closing(_db(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rep = conn.execute("SELECT id,allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE telegram_id=? AND active=1", (int(telegram_id),)).fetchone()
+        if not rep:
+            conn.rollback()
+            raise ValueError("نمایندگی فعال و متصل پیدا نشد.")
+        if scope_type == "plan":
+            if not conn.execute("SELECT 1 FROM plans WHERE code=?", (scope_key,)).fetchone():
+                conn.rollback()
+                raise ValueError("کد پلن در فهرست پلن‌ها پیدا نشد.")
+        elif scope_type == "protocol":
+            from .protocols import SUPPORTED_PROTOCOLS
+            scope_key = scope_key.lower()
+            if scope_key not in SUPPORTED_PROTOCOLS:
+                conn.rollback()
+                raise ValueError("پروتکل پشتیبانی نمی‌شود.")
+            try:
+                allowed = json.loads(rep["allowed_protocols_json"] or "[]")
+            except (TypeError, ValueError):
+                allowed = []
+            if allowed and scope_key not in allowed:
+                conn.rollback()
+                raise ValueError("این پروتکل در قرارداد نمایندگی شما مجاز نیست.")
+        else:
+            if not scope_key.isdigit() or int(scope_key) <= 0:
+                conn.rollback()
+                raise ValueError("شناسه Inbound باید عدد مثبت باشد.")
+            try:
+                allowed = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
+            except (TypeError, ValueError):
+                allowed = set()
+            if allowed and int(scope_key) not in allowed:
+                conn.rollback()
+                raise ValueError("این Inbound در قرارداد نمایندگی شما مجاز نیست.")
+        conn.execute("""INSERT INTO representative_price_rules (representative_id,scope_type,scope_key,price,enabled) VALUES(?,?,?,?,1) ON CONFLICT(representative_id,scope_type,scope_key) DO UPDATE SET price=excluded.price,enabled=1,updated_at=CURRENT_TIMESTAMP""", (int(rep["id"]), scope_type, scope_key, price))
+        conn.execute("""INSERT INTO representative_audit (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,'representative',?,'price_rule_saved','price_rule',?,?)""", (int(rep["id"]), str(telegram_id), f"{scope_type}:{scope_key}", f"price={price}"))
+        conn.commit()
