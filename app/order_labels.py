@@ -22,7 +22,7 @@ def volume_display_label(volume_gb):
         volume = int(volume_gb or 0)
     except (TypeError, ValueError):
         volume = 0
-    return "نامحدود" if volume == 0 else f"{persian_number(volume)} گیگابایت"
+    return "نامحدود" if volume == 0 else f"{volume}Gig"
 
 
 def order_display_label(order):
