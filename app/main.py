@@ -1766,8 +1766,7 @@ async def main():
    if allowed_protocols and protocol not in [str(x).lower() for x in allowed_protocols]: return await c.message.answer('این پروتکل از طرف مدیر برای شما مجاز نشده است.')
    if protocol=='openvpn':
     await state.update_data(rep_plan_protocol=protocol,rep_plan_inbound=0)
-    await state.set_state(Flow.rep_plan_fixed_volume)
-    return await c.message.answer('حجم پلن را به GB وارد کنید؛ برای نامحدود عدد 0.\nمثال: 50')
+    return await c.message.answer('نوع پلن را انتخاب کنید:',reply_markup=kb([[('پلن ثابت','repplan:type:fixed'),('پلن حجمی','repplan:type:per_gb')]]))
    try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
    except (TypeError,ValueError): allowed_inbounds=set()
    try: live=await panel.list_inbounds()
@@ -1785,8 +1784,7 @@ async def main():
    try: inbound_id=int(action[2])
    except ValueError: return await c.message.answer('شناسه سرور نامعتبر است.')
    await state.update_data(rep_plan_inbound=inbound_id)
-   await state.set_state(Flow.rep_plan_fixed_volume)
-   return await c.message.answer('حجم پلن را به GB وارد کنید؛ برای نامحدود عدد 0.\nمثال: 50')
+   return await c.message.answer('نوع پلن را انتخاب کنید:',reply_markup=kb([[('پلن ثابت','repplan:type:fixed'),('پلن حجمی','repplan:type:per_gb')]]))
   if len(action)==3 and action[1]=='type':
    mode=action[2]
    if mode not in ('fixed','per_gb'): return await c.message.answer('نوع پلن نامعتبر است.')
