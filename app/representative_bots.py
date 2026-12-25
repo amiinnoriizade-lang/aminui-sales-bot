@@ -90,20 +90,26 @@ class BotProxy:
         self.admin_ids = set(admin_ids or ())
     def __getattr__(self, name):
         return getattr(self.primary, name)
-    async def send_message(self, *args, **kwargs):
+    def _select_bot(self, args, kwargs):
         recipient = args[0] if args else kwargs.get("chat_id")
         selected = _current_bot.get()
         if recipient is not None and int(recipient) in self.admin_ids:
-            selected = self.primary
-        elif selected is None and recipient is not None and self.database_path:
+            return self.primary
+        if (selected is None or selected is self.primary) and recipient is not None and self.database_path:
             try:
                 with sqlite3.connect(self.database_path) as conn:
                     row = conn.execute("SELECT representative_id FROM users WHERE telegram_id=?", (int(recipient),)).fetchone()
                 if row and row[0] is not None:
-                    selected = self.representative_bots.get(int(row[0]))
-            except sqlite3.Error:
-                selected = None
-        return await (selected or self.primary).send_message(*args, **kwargs)
+                    return self.representative_bots.get(int(row[0])) or selected or self.primary
+            except (sqlite3.Error, TypeError, ValueError):
+                pass
+        return selected or self.primary
+    async def send_message(self, *args, **kwargs):
+        return await self._select_bot(args, kwargs).send_message(*args, **kwargs)
+    async def send_document(self, *args, **kwargs):
+        return await self._select_bot(args, kwargs).send_document(*args, **kwargs)
+    async def send_photo(self, *args, **kwargs):
+        return await self._select_bot(args, kwargs).send_photo(*args, **kwargs)
 
 class BotContextMiddleware:
     async def __call__(self, handler, event, data):
