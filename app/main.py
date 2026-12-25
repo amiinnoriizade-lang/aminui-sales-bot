@@ -37,7 +37,7 @@ def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
  main_bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
- rep_bot_entries=load_bots(cfg.database_path,cfg.encryption_key,main_bot.id)
+ rep_bot_entries=await load_bots(cfg.database_path,cfg.encryption_key,main_bot.id)
  rep_bots=[entry[1] for entry in rep_bot_entries]
  rep_bot_map={entry[0]:entry[1] for entry in rep_bot_entries}
  bot=BotProxy(main_bot,cfg.database_path,rep_bot_map,cfg.admin_ids)
