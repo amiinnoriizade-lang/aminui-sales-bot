@@ -539,8 +539,8 @@ def review_representative_application(path: str, application_id: int, approve: b
 def set_representative_markup(path: str, telegram_id: int, percent: float):
     """Set tenant-scoped global markup or discount percentage."""
     value = float(percent)
-    if not -500 <= value <= 500:
-        raise ValueError("درصد باید بین ۵۰۰- تا ۵۰۰ باشد.")
+    if not -100 <= value <= 500:
+        raise ValueError("افزایش باید حداکثر ۵۰۰٪ و تخفیف حداکثر ۱۰۰٪ باشد.")
     with closing(_db(path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT id,price_rules_json FROM representatives WHERE telegram_id=? AND active=1", (int(telegram_id),)).fetchone()
