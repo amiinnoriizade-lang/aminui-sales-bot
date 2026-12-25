@@ -382,12 +382,14 @@ class TestWebAdmin(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT 1 FROM plans WHERE code='unused-plan'").fetchone())
             self.assertIsNotNone(db.execute("SELECT 1 FROM orders WHERE id=7").fetchone())
 
-    def test_plan_with_order_history_cannot_be_deleted(self):
+    def test_plan_with_order_history_is_deleted_but_order_snapshot_is_preserved(self):
         response = self.client.post("/plans/basic/delete", data={"_csrf": self.csrf})
         self.assertEqual(response.status_code, 302)
         with sqlite3.connect(self.db_path) as db:
-            self.assertIsNotNone(db.execute("SELECT 1 FROM plans WHERE code='basic'").fetchone())
-            self.assertIsNotNone(db.execute("SELECT 1 FROM orders WHERE plan_code='basic'").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM plans WHERE code='basic'").fetchone())
+            order = db.execute("SELECT plan_code,protocol,inbound_id,volume_gb,months,amount FROM orders WHERE plan_code='basic'").fetchone()
+            self.assertIsNotNone(order)
+            self.assertEqual(order[0], "basic")
 
     def test_plan_description_can_be_saved_and_rendered_in_full(self):
         description = "مخصوص آیفون و روتر؛ برای اندروید از پلن VLESS استفاده کنید.\nپشتیبانی از اتصال هم‌زمان دو دستگاه."

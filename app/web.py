@@ -334,7 +334,7 @@ def page(title,body,nav=True):
  brand=_brand_settings()
  brand_name=escape(brand["name"])
  logo=(f'<img src="data:{brand["mime"]};base64,{brand["logo"]}" alt="logo" style="width:42px;height:42px;object-fit:contain;background:#fff;border-radius:12px;padding:4px">' if brand["logo"] else '<span class="logo-mark">◈</span>')
- menu=(f'<aside class="side"><div class="logo">{logo}<span>{brand_name}</span></div><nav>'
+ menu=(nav if isinstance(nav,str) else (f'<aside class="side"><div class="logo">{logo}<span>{brand_name}</span></div><nav>'
  '<a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a>'
  '<a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a>'
  '<a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a>'
@@ -346,8 +346,7 @@ def page(title,body,nav=True):
  '<a href="/vpnui-panels">🌐 مدیریت چند پنل VPN-UI</a>'
  '<a href="/representatives">♙ مدیریت نمایندگان</a><a href="/representative-applications">📨 درخواست‌های نمایندگی</a><a href="/representative-contract-plans">📑 پلن‌های قرارداد نمایندگی</a><a href="/admins">🛡 مدیران پنل</a>'
  '<a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a>'
- '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>'
- if nav and session.get("ok") else "")
+ '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>')) if nav and session.get("ok") else ""
  style=STYLE.replace("--cyan:#37e8ef",f"--cyan:{brand['primary']}").replace("--violet:#a879ff",f"--violet:{brand['secondary']}")
  style += "/* Persistent light theme; dark remains the default. */\n:root[data-theme=\"light\"]{color-scheme:light;--bg:#f2f6fc;--panel:#fff;--line:#d8e1ef;--muted:#58677f}\n:root[data-theme=\"light\"] body{color:#17243a;background:radial-gradient(ellipse at 12% 4%,#bdeef333,transparent 34%),radial-gradient(ellipse at 88% 12%,#d9c8ff55,transparent 32%),#f2f6fc}\n:root[data-theme=\"light\"] body:before{opacity:.08}\n:root[data-theme=\"light\"] .side{background:linear-gradient(180deg,#fffffffa,#edf3fbfa);border-left-color:#9bb8d7;box-shadow:-12px 0 35px #243b5a18}\n:root[data-theme=\"light\"] .logo,:root[data-theme=\"light\"] .layout main>h1{color:#17243a;text-shadow:none}\n:root[data-theme=\"light\"] nav a{color:#40516b;background:#ffffff80}\n:root[data-theme=\"light\"] nav a:hover{color:#14243b;background:linear-gradient(100deg,#d9f7f8,#eee6ff);border-color:#9abbd4}\n:root[data-theme=\"light\"] .glass{background:linear-gradient(145deg,#fff,#f7faff);border-color:#d6e0ee;box-shadow:inset 0 1px #fff,0 12px 30px #29436512}\n:root[data-theme=\"light\"] .stat small,:root[data-theme=\"light\"] .form-grid label{color:#53647d}\n:root[data-theme=\"light\"] .stat strong{ text-shadow:none}\n:root[data-theme=\"light\"] h2,:root[data-theme=\"light\"] h3{color:#20314a}\n:root[data-theme=\"light\"] td{color:#30415b;border-bottom-color:#e3eaf3}\n:root[data-theme=\"light\"] th{color:#24536a;background:#e8f2fa}\n:root[data-theme=\"light\"] tbody tr:hover,:root[data-theme=\"light\"] table tr:hover td{background:#eaf3fb}\n:root[data-theme=\"light\"] .pill{background:#e4f7f7;color:#08717a;border-color:#a9e3e5}\n:root[data-theme=\"light\"] .field,:root[data-theme=\"light\"] .login input{background:#fff;color:#1b2b43;border-color:#c5d2e3}\n:root[data-theme=\"light\"] option{background:#fff;color:#1b2b43}\n:root[data-theme=\"light\"] .flash{background:#e8f8ef;color:#17633e;border-color:#a6dfbf;box-shadow:none}\n:root[data-theme=\"light\"] .empty{color:#596a82;border-color:#c4d2e3;background:#f8fbff}\n:root[data-theme=\"light\"] .login-brand{background:linear-gradient(135deg,#fff,#edf5fc)}\n:root[data-theme=\"light\"] .login-brand .logo,:root[data-theme=\"light\"] .login h2{color:#1c2d45}\n:root[data-theme=\"light\"] .login{background:linear-gradient(145deg,#fff,#f3f7fc);border-color:#c6d9e8;box-shadow:0 24px 70px #29436520}\n:root[data-theme=\"light\"] .login label{color:#435873}\n:root[data-theme=\"light\"] .login .hint,:root[data-theme=\"light\"] .login-brand p{color:#536d86}\n:root[data-theme=\"light\"] .host-monitor{background:linear-gradient(145deg,#fff,#eef5fc);border-color:#d2dfed}\n:root[data-theme=\"light\"] .host-title p,:root[data-theme=\"light\"] .host-meta-item small{color:#596b83}\n:root[data-theme=\"light\"] .host-card{background:#f8fbff;border-color:#d8e3ef}\n:root[data-theme=\"light\"] .host-card-top,:root[data-theme=\"light\"] .host-meta-item strong{color:#263a55}\n.theme-toggle{position:fixed;left:18px;top:16px;z-index:20;border:1px solid #6f91b5;border-radius:999px;padding:9px 14px;background:#17243a;color:#fff;font:700 12px Vazirmatn,sans-serif;cursor:pointer;box-shadow:0 5px 18px #0002}\n:root[data-theme=\"light\"] .theme-toggle{background:#fff;color:#203650;border-color:#b8c9dc}\n@media(max-width:700px){.theme-toggle{top:10px;left:10px;padding:8px 11px}.layout main{padding-top:62px}}"
  theme_script = """<script>(function(){try{var t=localStorage.getItem('amin-sales-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})();</script>"""
@@ -394,7 +393,10 @@ def login():
  theme_script = """<script>(function(){try{var t=localStorage.getItem('amin-sales-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})();</script>"""
  theme_button = '<button type="button" class="theme-toggle" id="theme-toggle" aria-label="تغییر پوسته">☀️ تم روشن</button>'
  theme_bind = """<script>(function(){var b=document.getElementById('theme-toggle');if(!b)return;function paint(){var light=document.documentElement.getAttribute('data-theme')==='light';b.textContent=light?'🌙 تم تیره':'☀️ تم روشن';b.setAttribute('aria-pressed',light?'true':'false')}paint();b.addEventListener('click',function(){var next=document.documentElement.getAttribute('data-theme')==='light'?'dark':'light';document.documentElement.setAttribute('data-theme',next);try{localStorage.setItem('amin-sales-theme',next)}catch(e){}paint()})})();</script>"""
- return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود | AMIN SALES</title><style>'+STYLE+theme_css+'</style>'+theme_script+'<body>'+theme_button+theme_bind+'<div class="login-page"><div class="login-wrap"><header class="login-brand"><div class="logo"><span class="logo-mark">A</span> AMIN <b>SALES</b></div><p>SALES & SUBSCRIPTION MANAGEMENT</p></header><section class="glass login"><h2>ورود به پنل مدیریت</h2><p class="hint">برای ادامه، اطلاعات مدیر را وارد کنید</p>'+flashes+'<form method="post"><input type="hidden" name="_csrf" value="'+token()+'"><label>نام کاربری</label><input name="username" autocomplete="username" placeholder="نام کاربری مدیر" required><label>رمز عبور</label><input type="password" name="password" autocomplete="current-password" placeholder="رمز عبور" required><button class="btn">ورود امن به پنل</button></form></section></div></div></body></html>')
+ brand=_brand_settings()
+ brand_name=escape(brand["name"])
+ brand_logo=(f'<img src="data:{brand["mime"]};base64,{brand["logo"]}" alt="logo" style="width:38px;height:38px;object-fit:contain;background:#fff;border-radius:10px;padding:3px">' if brand["logo"] else '<span class="logo-mark">◈</span>')
+ return render_template_string('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود | '+brand_name+'</title><style>'+STYLE+theme_css+'</style>'+theme_script+'<body>'+theme_button+theme_bind+'<div class="login-page"><div class="login-wrap"><header class="login-brand"><div class="logo">'+brand_logo+' '+brand_name+'</div><p>SALES & SUBSCRIPTION MANAGEMENT</p></header><section class="glass login"><h2>ورود به پنل مدیریت</h2><p class="hint">برای ادامه، اطلاعات مدیر را وارد کنید</p>'+flashes+'<form method="post"><input type="hidden" name="_csrf" value="'+token()+'"><label>نام کاربری</label><input name="username" autocomplete="username" placeholder="نام کاربری مدیر" required><label>رمز عبور</label><input type="password" name="password" autocomplete="current-password" placeholder="رمز عبور" required><button class="btn">ورود امن به پنل</button></form></section></div></div></body></html>')
 @app.post("/login")
 def login_post():
  check()
@@ -653,14 +655,11 @@ def plan_delete(code):
   if not exists:
    conn.rollback()
    abort(404)
-  has_orders=conn.execute("SELECT 1 FROM orders WHERE plan_code=? LIMIT 1",(code,)).fetchone()
-  if has_orders:
-   conn.rollback()
-   flash("این پلن سابقه سفارش دارد؛ برای حفظ سوابق، حذف نمی‌شود. می‌توانید آن را غیرفعال کنید.")
-   return redirect("/plans")
+  # Historical orders keep their own protocol/volume/month/price/inbound snapshots.
+  # Remove only the catalog entry so it disappears from management and sales lists.
   conn.execute("DELETE FROM plans WHERE code=?",(code,))
   conn.commit()
- flash("پلن با موفقیت حذف شد.")
+ flash("پلن از فهرست به‌طور کامل حذف شد؛ سفارش‌ها و سوابق قبلی بدون تغییر حفظ شدند.")
  return redirect("/plans")
 
 @app.errorhandler(400)
@@ -740,6 +739,7 @@ from . import web_payment_hub  # noqa: E402,F401
 
 from . import host_monitor  # noqa: E402,F401
 from . import web_representatives  # noqa: E402,F401
+from . import web_rep_branding  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
 from . import web_security  # noqa: E402,F401
