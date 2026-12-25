@@ -863,8 +863,8 @@ def representative_plans_page():
         '<form method="post" action="/rep/plans" class="form-grid" id="rep-plan-form">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" placeholder="مثلاً v2ray-50gig" required></div>'
-        '<div><label>پروتکل</label><select class="field" name="protocol" id="rep-protocol" required>' + protocol_options + '</select></div>'
-        '<div class="wide"><label>سرور / Inbound</label><select class="field" name="inbound_id" id="rep-inbound" required>' + inbound_options + '</select><small>فقط سرورهایی نمایش داده می‌شوند که مدیر برای شما مجاز کرده است.</small></div>'
+        '<div><label>پروتکل</label><select class="field" name="protocol" id="rep-protocol" required>' + protocol_options + '</select></div>' +
+        '<div class="wide"><label>سرور / Inbound</label><select class="field" name="inbound_id" id="rep-inbound" required>' + inbound_options + '</select><small>فقط سرورهایی نمایش داده می‌شوند که مدیر برای شما مجاز کرده است.</small></div>' +
         '<div class="wide"><label>نوع پلن</label><div style="display:flex;gap:12px;flex-wrap:wrap"><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="fixed" checked> پلن ثابت</label><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="per_gb"> پلن حجمی (انتخاب حجم توسط مشتری)</label></div></div>'
         '<div id="rep-fixed-fields"><label>حجم پلن (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="50"></div>'
         '<div id="rep-volume-fields" style="display:none"><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="10"></div>'
