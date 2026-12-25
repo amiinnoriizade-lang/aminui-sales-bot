@@ -131,7 +131,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             )
             self.assertEqual(
                 conn.execute("SELECT brand_name FROM representatives WHERE id=?", (self.rep_b,)).fetchone()[0],
-                "",
+                "Rep B",
             )
 
     def test_manager_can_set_a_specific_representative_brand(self):
@@ -149,7 +149,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             )
             self.assertEqual(
                 conn.execute("SELECT brand_name FROM representatives WHERE id=?", (self.rep_b,)).fetchone()[0],
-                "",
+                "Rep B",
             )
 
     def tearDown(self):
