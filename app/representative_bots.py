@@ -26,7 +26,10 @@ def save_bot(database_path, encryption_key, representative_id, token, main_bot_i
     if not token or len(token) > 256:
         raise ValueError("توکن ربات معتبر نیست.")
     async def verify():
-        candidate = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        try:
+            candidate = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        except Exception as exc:
+            raise ValueError("ساختار توکن BotFather معتبر نیست.") from exc
         try:
             me = await candidate.get_me()
             return me.id, me.username or ""
