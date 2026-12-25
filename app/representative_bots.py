@@ -113,3 +113,15 @@ class BotContextMiddleware:
             return await handler(event, data)
         finally:
             _current_bot.reset(marker)
+
+
+def representative_bot_for(database_path, encryption_key, representative_id):
+    box = SecretBox(encryption_key)
+    with sqlite3.connect(database_path) as conn:
+        row = conn.execute("""SELECT b.token_enc FROM representative_telegram_bots b
+            JOIN representatives r ON r.id=b.representative_id
+            WHERE b.representative_id=? AND b.active=1 AND r.active=1""",
+            (int(representative_id),)).fetchone()
+    if not row:
+        return None
+    return Bot(box.dec(row[0]), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
