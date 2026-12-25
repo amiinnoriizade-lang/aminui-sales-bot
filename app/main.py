@@ -1714,7 +1714,7 @@ async def main():
   if action=='markup':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌گذاری فعال نیست.')
    await state.set_state(Flow.rep_price_markup)
-   return await c.message.answer('درصد افزایش یا تخفیف عمومی را وارد کنید. مثال: 15 برای ۱۵٪ افزایش یا -10 برای ۱۰٪ تخفیف. محدوده مجاز: 500- تا 500. لغو: /cancel')
+   return await c.message.answer('درصد افزایش یا تخفیف عمومی را وارد کنید. مثال: 15 برای ۱۵٪ افزایش یا -10 برای ۱۰٪ تخفیف. محدوده مجاز: 100- تا 500. لغو: /cancel')
   if action=='rule':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌گذاری فعال نیست.')
    await state.set_state(Flow.rep_price_rule)
@@ -1733,12 +1733,12 @@ async def main():
    await state.clear(); return await m.answer('تغییر قیمت لغو شد.')
   try:
    value=float(raw.replace(',','').replace('٪','').replace('%','').strip())
-   if not -500 <= value <= 500: raise ValueError('درصد باید بین ۵۰۰- تا ۵۰۰ باشد.')
+   if not -100 <= value <= 500: raise ValueError('افزایش حداکثر ۵۰۰٪ و تخفیف حداکثر ۱۰۰٪ است.')
    await asyncio.to_thread(set_representative_markup,cfg.database_path,m.from_user.id,value)
    await state.clear()
    return await m.answer(f'✅ درصد قیمت عمومی روی {value:g}٪ تنظیم شد. قیمت پایه پنل تغییر نمی‌کند و این قانون فقط برای مشتریان شما اعمال می‌شود.',reply_markup=kb([[('🏷 مشاهده قیمت‌نامه','repbot:prices')],[('بازگشت','repbot:home')]]))
   except Exception as exc:
-   return await m.answer('مقدار معتبر نیست: '+escape(str(exc)[:180])+'\nیک عدد بین ۵۰۰- تا ۵۰۰ بفرستید یا /cancel.')
+   return await m.answer('مقدار معتبر نیست: '+escape(str(exc)[:180])+'\nیک عدد بین ۱۰۰- تا ۵۰۰ بفرستید یا /cancel.')
 
  @dp.message(Flow.rep_price_rule)
  async def representative_price_rule_input(m:Message,state):
