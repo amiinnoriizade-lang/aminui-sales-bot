@@ -2,13 +2,15 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from cryptography.fernet import Fernet
 
 from app.db import SCHEMA
 from app.resellers import ensure_schema
-from app.representative_panel import linked_vpnui_credentials, panel_for_representative
+from app.representative_panel import linked_vpnui_credentials, panel_for_representative, list_representative_inbounds
+from app.protocols import normalize_protocol
 from app.security import SecretBox
 
 
@@ -56,6 +58,35 @@ class TestRepresentativeVpnUiLink(unittest.TestCase):
             linked_vpnui_credentials(self.path, 1, self.key),
             ("reseller_amin", "vpnui-reseller-secret"),
         )
+
+    def test_list_representative_inbounds_uses_own_panel_and_normalizes_wireguard(self):
+        class FakePanel:
+            username = "reseller_amin"
+            password = "reseller-password"
+            closed = False
+
+            async def list_inbounds(self):
+                return [
+                    {"id": 71, "protocol": "wg-c", "port": 51820, "enable": True},
+                    {"id": 72, "protocol": "vless", "port": 443, "enable": True},
+                ]
+
+            async def close(self):
+                self.closed = True
+
+        fake = FakePanel()
+        with mock.patch("app.representative_panel.panel_for_representative", return_value=fake) as factory:
+            import asyncio
+            rows = asyncio.run(list_representative_inbounds(SimpleNamespace(), 1))
+        factory.assert_called_once()
+        self.assertEqual(factory.call_args.args[1], 1)
+        self.assertEqual([(x["id"], x["protocol"]) for x in rows], [(71, "wg-c"), (72, "vless")])
+        self.assertTrue(fake.closed)
+
+    def test_wireguard_protocol_aliases_are_normalized(self):
+        self.assertEqual(normalize_protocol("WireGuard"), "wg-c")
+        self.assertEqual(normalize_protocol("AmneziaWG"), "awg")
+        self.assertEqual(normalize_protocol("wg-c"), "wg-c")
 
     def test_panel_client_uses_the_linked_reseller_not_admin_credentials(self):
         encrypted = SecretBox(self.key).enc("reseller-password")
