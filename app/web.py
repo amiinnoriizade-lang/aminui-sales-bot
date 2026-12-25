@@ -193,33 +193,14 @@ def auth(fn):
   return fn(*a,**kw)
  return inner
 
-from .protocols import SUPPORTED_PROTOCOLS
+from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 SUPPORTED_PLAN_PROTOCOLS=SUPPORTED_PROTOCOLS
 
 def fetch_live_inbounds():
- """Fetch Inbounds from the legacy VPN-UI and every enabled registered panel."""
+ """Fetch live Inbounds from the default VPN-UI and every enabled mapped panel."""
  from .config import load_config
- from .vpnui import VPNUIClient
- from .multi_vpnui import panel_client, list_panels
- cfg=load_config()
- async def fetch():
-  rows=[]
-  clients=[VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,False)]
-  clients.extend(panel_client(cfg,panel_id=int(item["id"])) for item in list_panels(cfg.database_path) if item["enabled"])
-  try:
-   seen={}
-   for client in clients:
-    for row in await client.list_inbounds():
-     if not isinstance(row,dict): continue
-     iid=int(row.get("id") or 0)
-     if iid in seen:
-      raise RuntimeError(f"Inbound ID {iid} is duplicated across VPN-UI panels; assign unique IDs before creating plans.")
-     seen[iid]=True
-     rows.append(row)
-   return rows
-  finally:
-   await asyncio.gather(*(client.close() for client in clients),return_exceptions=True)
- return asyncio.run(fetch())
+ from .multi_vpnui import list_all_inbounds
+ return asyncio.run(list_all_inbounds(load_config()))
 
 def live_plan_inbounds():
  """Return every real Inbound from the configured VPN-UI panel, including disabled/unsupported ones."""
@@ -230,7 +211,7 @@ def live_plan_inbounds():
   except (TypeError,ValueError): continue
   try: port=int(row.get("port") or 0)
   except (TypeError,ValueError): port=0
-  result.append({"id":inbound_id,"protocol":str(row.get("protocol") or "unknown").strip().lower(),
+  result.append({"id":inbound_id,"protocol":normalize_protocol(row.get("protocol") or "unknown"),
                  "port":port,"remark":str(row.get("remark") or "")[:100],
                  "enable":row.get("enable") in (True,1,"1")})
  return result
