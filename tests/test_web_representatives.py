@@ -117,6 +117,41 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertIsNotNone(result["representative_id"])
         self.assertNotEqual(result["representative_id"], self.rep_a)
 
+    def test_representative_can_set_own_brand_name(self):
+        page = self.client.get("/rep/branding")
+        self.assertEqual(page.status_code, 200)
+        response = self.client.post("/rep/branding", data={
+            "_csrf": "test-csrf", "brand_name": "VIP Source",
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            self.assertEqual(
+                conn.execute("SELECT brand_name FROM representatives WHERE id=?", (self.rep_a,)).fetchone()[0],
+                "VIP Source",
+            )
+            self.assertEqual(
+                conn.execute("SELECT brand_name FROM representatives WHERE id=?", (self.rep_b,)).fetchone()[0],
+                "",
+            )
+
+    def test_manager_can_set_a_specific_representative_brand(self):
+        self._login_as_admin()
+        page = self.client.get(f"/representatives/{self.rep_a}/branding")
+        self.assertEqual(page.status_code, 200)
+        response = self.client.post(f"/representatives/{self.rep_a}/branding", data={
+            "_csrf": "test-csrf", "brand_name": "FastNet",
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            self.assertEqual(
+                conn.execute("SELECT brand_name FROM representatives WHERE id=?", (self.rep_a,)).fetchone()[0],
+                "FastNet",
+            )
+            self.assertEqual(
+                conn.execute("SELECT brand_name FROM representatives WHERE id=?", (self.rep_b,)).fetchone()[0],
+                "",
+            )
+
     def tearDown(self):
         try:
             os.unlink(self.path)
