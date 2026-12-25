@@ -790,8 +790,10 @@ async def set_plan_enabled(path,code,enabled):
  async with connect(path) as db:
   cur=await db.execute('UPDATE plans SET enabled=? WHERE code=?',(1 if enabled else 0,code)); await db.commit(); return cur.rowcount
 async def delete_plan(path,code):
+ # Orders store immutable protocol, volume, duration, amount and inbound snapshots;
+ # deleting the catalog row must not erase or mutate historical orders.
  async with connect(path) as db:
-  cur=await db.execute("DELETE FROM plans WHERE code=? AND NOT EXISTS(SELECT 1 FROM orders WHERE plan_code=?)",(code,code)); await db.commit(); return cur.rowcount
+  cur=await db.execute("DELETE FROM plans WHERE code=?",(code,)); await db.commit(); return cur.rowcount
 async def update_plan(path,code,protocol,vol,months,price):
  async with connect(path) as db:
   cur=await db.execute('UPDATE plans SET protocol=?,volume_gb=?,months=?,price=? WHERE code=?',(protocol,vol,months,price,code)); await db.commit(); return cur.rowcount
