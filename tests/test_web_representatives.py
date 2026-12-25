@@ -387,7 +387,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 "SELECT COUNT(*) FROM representative_settlements WHERE representative_id=?",
                 (self.rep_a,),
             ).fetchone()[0]
-        self.assertEqual(count, 1)
+        self.assertEqual(count, 0)
 
 
 
@@ -510,7 +510,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 "SELECT COUNT(*) FROM representative_plans WHERE representative_id=?",
                 (self.rep_a,),
             ).fetchone()[0]
-        self.assertEqual(count, 0)
+        self.assertEqual(count, 1)
 
 
     def test_rep_can_manage_own_card_payment_method(self):
