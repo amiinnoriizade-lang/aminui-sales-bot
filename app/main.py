@@ -13,7 +13,7 @@ from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
 from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
-from .multi_vpnui import list_all_inbounds
+from .representative_panel import list_representative_inbounds
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
@@ -1767,7 +1767,7 @@ async def main():
    if allowed_protocols and protocol not in allowed_protocols: return await c.message.answer('این پروتکل از طرف مدیر برای شما مجاز نشده است.')
    try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
    except (TypeError,ValueError): allowed_inbounds=set()
-   try: live=await list_all_inbounds(cfg)
+   try: live=await list_representative_inbounds(cfg,int(rep['id']))
    except Exception as exc: return await c.message.answer('دریافت Inboundهای پنل‌های متصل ناموفق بود: '+escape(str(exc)[:180]))
    buttons=[]
    for item in live or []:
@@ -1789,7 +1789,7 @@ async def main():
     row=await (await db.execute('SELECT allowed_inbounds_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
    try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
    except (TypeError,ValueError): allowed_inbounds=set()
-   try: live=await list_all_inbounds(cfg)
+   try: live=await list_representative_inbounds(cfg,int(rep['id']))
    except Exception as exc: return await c.message.answer('بررسی Inbound ناموفق بود: '+escape(str(exc)[:180]))
    selected=next((x for x in live if int(x.get('id') or 0)==inbound_id),None)
    if not selected or not selected.get('enable') or normalize_protocol(selected.get('protocol'))!=protocol or (allowed_inbounds and inbound_id not in allowed_inbounds):
@@ -1820,7 +1820,7 @@ async def main():
   except (TypeError,ValueError): allowed_protocols=set()
   try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
   except (TypeError,ValueError): allowed_inbounds=set()
-  try: live=await list_all_inbounds(cfg)
+  try: live=await list_representative_inbounds(cfg,int(row['id']))
   except Exception as exc: return await m.answer('دریافت Inboundهای پنل ناموفق بود: '+escape(str(exc)[:180]))
   options=sorted({normalize_protocol(x.get('protocol')) for x in live if x.get('enable') and normalize_protocol(x.get('protocol')) in SUPPORTED_PROTOCOLS and (not allowed_protocols or normalize_protocol(x.get('protocol')) in allowed_protocols) and (not allowed_inbounds or int(x.get('id') or 0) in allowed_inbounds)})
   buttons=[[(protocol_display_label(x),f'repplan:proto:{x}')] for x in options]
