@@ -95,3 +95,53 @@ async def test_panel(cfg,panel_id):
         rows=await client.list_inbounds()
         return [{"id":int(x.get("id") or 0),"protocol":str(x.get("protocol") or ""),"port":int(x.get("port") or 0),"enabled":bool(x.get("enable"))} for x in rows if isinstance(x,dict)]
     finally: await client.close()
+
+
+async def list_all_inbounds(cfg):
+    """Read live Inbounds from the legacy panel and every enabled mapped VPN-UI panel.
+
+    Registered panels expose only the Inbound IDs explicitly mapped to that panel.
+    Duplicate IDs are rejected because orders store the Inbound ID as their route key.
+    """
+    from .protocols import normalize_protocol
+    rows = []
+    seen = {}
+    clients = []
+    legacy = VPNUIClient(cfg.panel_base_url, cfg.panel_username, cfg.panel_password, cfg.verify_tls, False)
+    clients.append((legacy, None, None))
+    for panel in list_panels(cfg.database_path):
+        if not panel["enabled"]:
+            continue
+        client = panel_client(cfg, panel_id=int(panel["id"]))
+        try:
+            mapped_ids = {int(x) for x in json.loads(panel.get("inbound_ids_json") or "[]")}
+        except (TypeError, ValueError):
+            mapped_ids = set()
+        clients.append((client, int(panel["id"]), mapped_ids))
+    try:
+        for client, panel_id, mapped_ids in clients:
+            live = await client.list_inbounds()
+            for item in live or []:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    inbound_id = int(item.get("id") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if inbound_id <= 0:
+                    continue
+                if mapped_ids and inbound_id not in mapped_ids:
+                    continue
+                if inbound_id in seen:
+                    raise ValueError(
+                        f"Inbound ID {inbound_id} در بیش از یک پنل وجود دارد؛ "
+                        "شناسه‌های Inbound پنل‌ها باید یکتا باشند."
+                    )
+                seen[inbound_id] = panel_id
+                row = dict(item)
+                row["protocol"] = normalize_protocol(row.get("protocol"))
+                row["_panel_id"] = panel_id
+                rows.append(row)
+        return rows
+    finally:
+        await asyncio.gather(*(client.close() for client, _, _ in clients), return_exceptions=True)

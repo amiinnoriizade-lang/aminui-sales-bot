@@ -3,6 +3,7 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import AsyncMock
 
 os.environ.setdefault("WEB_ADMIN_PASSWORD", "test-only-password")
 os.environ.setdefault("WEB_ADMIN_USER", "test")
@@ -129,7 +130,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             sess["_csrf"] = "test-csrf"
 
     def test_admin_settings_show_live_inbounds_as_multi_select(self):
-        from unittest.mock import patch
+        from unittest.mock import patch, AsyncMock
         self._login_as_admin()
         with sqlite3.connect(self.path) as conn:
             conn.execute(
@@ -449,8 +450,8 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
 
     def test_rep_can_create_edit_and_toggle_own_custom_plan(self):
         from unittest.mock import patch
-        inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed"}]
-        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+        inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed", "enable": True}]
+        with patch("app.web_representatives.load_config", return_value=None), patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=inbound_rows):
             page = self.client.get("/rep/plans")
             self.assertEqual(page.status_code, 200)
             created = self.client.post("/rep/plans", data={
@@ -467,7 +468,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row[1:], (15000, 100, 2, "per_gb"))
         plan_id = row[0]
-        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+        with patch("app.web_representatives.load_config", return_value=None), patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=inbound_rows):
             edit_page = self.client.get(f"/rep/plans/{plan_id}/edit")
             self.assertEqual(edit_page.status_code, 200)
             updated = self.client.post(f"/rep/plans/{plan_id}/edit", data={
@@ -495,8 +496,8 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 (self.rep_a,),
             )
             conn.commit()
-        with patch("app.web_representatives.fetch_live_inbounds", return_value=[
-            {"id": 4, "protocol": "vless"},
+        with patch("app.web_representatives.load_config", return_value=None), patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=[
+            {"id": 4, "protocol": "vless", "enable": True},
         ]):
             response = self.client.post("/rep/plans", data={
                 "_csrf": "test-csrf", "name": "Forbidden", "description": "",

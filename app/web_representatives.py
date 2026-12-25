@@ -24,6 +24,9 @@ from .resellers import (
 )
 from .telegram_representatives import (review_representative_application, link_representative_telegram, issue_representative_telegram_token, unlink_representative_telegram)
 from .config import load_config
+from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
+from .order_labels import protocol_display_label
+from .representative_panel import list_representative_inbounds
 from .security import SecretBox
 from .vpnui import VPNUIClient
 
@@ -839,27 +842,39 @@ def representative_plans_page():
         rep = conn.execute("SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?", (_rep_id(),)).fetchone()
         rows = conn.execute("SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC", (_rep_id(),)).fetchall()
     if not rep: abort(403)
-    try: protocols = json.loads(rep["allowed_protocols_json"] or "[]")
-    except (TypeError, ValueError): protocols = []
+    try: protocols = {normalize_protocol(x) for x in json.loads(rep["allowed_protocols_json"] or "[]")}
+    except (TypeError, ValueError): protocols = set()
     try: allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
     except (TypeError, ValueError): allowed_inbounds = set()
-    try: live = fetch_live_inbounds() or []
-    except Exception: live = []
+    try:
+        import asyncio
+        live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
+    except Exception as exc:
+        live = []
+        inbound_error = str(exc)[:180]
+    else:
+        inbound_error = ""
     choices = []
+    available_protocols = set()
     for item in live:
         try: iid = int(item.get("id"))
         except (TypeError, ValueError): continue
-        proto = str(item.get("protocol") or "").lower()
-        if iid <= 0 or (allowed_inbounds and iid not in allowed_inbounds): continue
-        if protocols and proto not in {str(x).lower() for x in protocols}: continue
-        label = f"#{iid} · {proto.upper()} · {str(item.get('remark') or item.get('tag') or '')}"
+        proto = normalize_protocol(item.get("protocol"))
+        if iid <= 0 or not item.get("enable"): continue
+        if proto not in SUPPORTED_PROTOCOLS: continue
+        if allowed_inbounds and iid not in allowed_inbounds: continue
+        if protocols and proto not in protocols: continue
+        available_protocols.add(proto)
+        label = f'#{iid} · {protocol_display_label(proto)} · {int(item.get("port") or 0)} · {str(item.get("remark") or item.get("tag") or "")}'
         choices.append(f'<option value="{iid}" data-protocol="{escape(proto, quote=True)}">{escape(label)}</option>')
-    if not protocols: protocols = ["vless", "l2tp", "openvpn"]
-    protocol_options = "".join(f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>' for p in protocols if str(p).lower() in ("vless","l2tp","openvpn"))
-    inbound_options = '<option value="0" data-protocol="openvpn">OpenVPN · پیش‌فرض</option>' + "".join(choices)
+    protocol_options = "".join(
+        f'<option value="{escape(p, quote=True)}">{escape(protocol_display_label(p))}</option>'
+        for p in sorted(available_protocols)
+    )
+    inbound_options = "".join(choices) or '<option value="">هیچ Inbound فعال و مجازی پیدا نشد</option>'
     body = (
         '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
-        '<p>فقط نوع پلن را انتخاب کن و فیلدهای ساده را پر کن. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>'
+        f'<p>فقط Inboundهای فعال و مجاز حساب VPN-UI خودتان نمایش داده می‌شوند. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>{("<p>خطای دریافت Inboundها: " + escape(inbound_error) + "</p>") if inbound_error else ""}'
         '<form method="post" action="/rep/plans" class="form-grid" id="rep-plan-form">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" placeholder="مثلاً v2ray-50gig" required></div>'
@@ -872,7 +887,7 @@ def representative_plans_page():
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
         '<div><label id="rep-price-label">قیمت کل پلن (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" placeholder="مثلاً 250000" required></div>'
         '<div class="wide"><label>توضیحات پلن (اختیاری)</label><textarea class="field" name="description" maxlength="500" placeholder="مثلاً مخصوص اندروید و روتر"></textarea></div>'
-        '<div class="wide"><button class="btn">ساخت پلن</button></div></form>'
+        '<div class="wide"><button class="btn" ' + ('disabled' if not choices else '') + '>ساخت پلن</button></div></form>'
         '<script>(function(){const f=document.getElementById("rep-plan-form");if(!f)return;const radios=f.querySelectorAll("input[name=pricing_mode]");const fixed=document.getElementById("rep-fixed-fields"),min=document.getElementById("rep-volume-fields"),max=document.getElementById("rep-volume-max"),label=document.getElementById("rep-price-label");function sync(){const v=f.querySelector("input[name=pricing_mode]:checked").value;const volume=v==="per_gb";fixed.style.display=volume?"none":"block";min.style.display=max.style.display=volume?"block":"none";f.elements.min_gb.required=volume;f.elements.max_gb.required=volume;f.elements.volume_gb.required=!volume;label.textContent=volume?"قیمت هر گیگابایت برای هر ماه (تومان)":"قیمت کل پلن (تومان)";}radios.forEach(x=>x.addEventListener("change",sync));sync();const proto=document.getElementById("rep-protocol"),inbound=document.getElementById("rep-inbound");function filter(){let first=null;Array.from(inbound.options).forEach(o=>{const show=o.dataset.protocol===proto.value;o.hidden=!show;if(show&&first===null)first=o;});if(first)inbound.value=first.value;}proto.addEventListener("change",filter);filter();})();</script>'
         '</section><section class="glass panel"><h3>پلن‌های ساخته‌شده</h3><div style="overflow-x:auto"><table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
@@ -892,7 +907,7 @@ def representative_plan_create():
     try:
         name = " ".join(request.form.get("name", "").split())
         description = request.form.get("description", "").strip()
-        protocol = request.form.get("protocol", "").strip().lower()
+        protocol = normalize_protocol(request.form.get("protocol", ""))
         inbound_id = int(request.form.get("inbound_id", "0"))
         volume_gb = int(request.form.get("volume_gb", "0"))
         months = int(request.form.get("months", "1"))
@@ -902,7 +917,7 @@ def representative_plan_create():
         max_gb = int(request.form.get("max_gb", "10000"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
-        if protocol not in ("vless", "l2tp", "openvpn"):
+        if protocol not in SUPPORTED_PROTOCOLS:
             raise ValueError("پروتکل پشتیبانی نمی‌شود.")
         if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
             raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
@@ -923,25 +938,22 @@ def representative_plan_create():
             ).fetchone()
             if not rep or not rep["active"]:
                 abort(403)
-            allowed_protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+            allowed_protocols = {normalize_protocol(x) for x in json.loads(rep["allowed_protocols_json"] or "[]")}
             allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
-            if allowed_protocols and protocol not in {str(x).lower() for x in allowed_protocols}:
+            if allowed_protocols and protocol not in allowed_protocols:
                 raise ValueError("این پروتکل در دسترسی مدیر برای شما مجاز نیست.")
-            if protocol == "openvpn":
-                if inbound_id != 0:
-                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
-            else:
-                live = fetch_live_inbounds() or []
-                live_by_id = {}
-                for item in live:
-                    try:
-                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
-                    except (TypeError, ValueError):
-                        continue
-                if inbound_id <= 0 or live_by_id.get(inbound_id) != protocol:
-                    raise ValueError("Inbound انتخاب‌شده وجود ندارد یا با پروتکل پلن سازگار نیست.")
-                if allowed_inbounds and inbound_id not in allowed_inbounds:
-                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+            import asyncio
+            live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
+            live_by_id = {}
+            for item in live:
+                try:
+                    live_by_id[int(item.get("id"))] = (normalize_protocol(item.get("protocol")), bool(item.get("enable")))
+                except (TypeError, ValueError):
+                    continue
+            if inbound_id <= 0 or live_by_id.get(inbound_id) != (protocol, True):
+                raise ValueError("Inbound انتخاب‌شده وجود ندارد، غیرفعال است یا با پروتکل پلن سازگار نیست.")
+            if allowed_inbounds and inbound_id not in allowed_inbounds:
+                raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             cur = conn.execute(
                 """INSERT INTO representative_plans
                 (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
@@ -1028,25 +1040,22 @@ def representative_plan_edit(plan_id):
             ).fetchone()
             if not row:
                 abort(404)
-            if row["protocol"] == "openvpn":
-                if inbound_id != 0:
-                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
-            else:
-                live = fetch_live_inbounds() or []
-                live_by_id = {}
-                for item in live:
-                    try:
-                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
-                    except (TypeError, ValueError):
-                        continue
-                if inbound_id <= 0 or live_by_id.get(inbound_id) != row["protocol"]:
-                    raise ValueError("Inbound انتخاب‌شده معتبر نیست.")
+            import asyncio
+            live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
+            live_by_id = {}
+            for item in live:
                 try:
-                    allowed = {int(x) for x in json.loads(row["allowed_inbounds_json"] or "[]")}
+                    live_by_id[int(item.get("id"))] = (normalize_protocol(item.get("protocol")), bool(item.get("enable")))
                 except (TypeError, ValueError):
-                    allowed = set()
-                if allowed and inbound_id not in allowed:
-                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+                    continue
+            if inbound_id <= 0 or live_by_id.get(inbound_id) != (normalize_protocol(row["protocol"]), True):
+                raise ValueError("Inbound انتخاب‌شده معتبر یا فعال نیست.")
+            try:
+                allowed = {int(x) for x in json.loads(row["allowed_inbounds_json"] or "[]")}
+            except (TypeError, ValueError):
+                allowed = set()
+            if allowed and inbound_id not in allowed:
+                raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             conn.execute(
                 """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
                 volume_gb=?,min_gb=?,max_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP

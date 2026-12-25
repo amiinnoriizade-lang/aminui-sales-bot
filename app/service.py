@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode, urlsplit
 
-from .protocols import SUPPORTED_PROTOCOLS, IDENTITY_FIELD
+from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol, IDENTITY_FIELD
 from .security import password
 from .vpnui import VPNUIError
 
@@ -68,7 +68,7 @@ async def create_panel_account(
     panel, cfg, protocol, inbound, username, uid, volume_gb, months,
     trial=False, transport="udp", inbound_obj=None
 ):
-    protocol = str(protocol or "").lower()
+    protocol = normalize_protocol(protocol)
     if protocol not in SUPPORTED_PROTOCOLS:
         raise VPNUIError(f"پروتکل فروش پشتیبانی نمی‌شود: {protocol}")
     if not isinstance(username, str) or not username or len(username) > 64:
@@ -81,7 +81,7 @@ async def create_panel_account(
         raise VPNUIError("مدت اعتبار نامعتبر است.")
 
     inbound_obj = inbound_obj or await panel.get_inbound(inbound)
-    if not inbound_obj.get("enable") or str(inbound_obj.get("protocol", "")).lower() != protocol:
+    if not inbound_obj.get("enable") or normalize_protocol(inbound_obj.get("protocol", "")) != protocol:
         raise VPNUIError(f"Inbound {inbound} فعال یا از نوع {protocol} نیست.")
     if protocol == "openvpn":
         validate_openvpn_transport(inbound_obj, transport)
