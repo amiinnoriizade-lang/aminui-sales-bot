@@ -599,8 +599,10 @@ def representative_telegram_link_manual(representative_id):
             str(session.get("user", session.get("staff_username", "admin")))
         )
         flash("شناسه تلگرام نماینده با موفقیت متصل شد.")
-    except Exception as exc:
+    except ValueError as exc:
         flash(str(exc)[:250])
+    except Exception:
+        flash("اعتبارسنجی ربات ناموفق بود؛ توکن و دسترسی اتصال تلگرام را بررسی کنید. توکن در گزارش‌ها ثبت نمی‌شود.")
     return redirect("/representatives")
 
 
@@ -2373,8 +2375,10 @@ def representative_bot_self_save():
     try:
         result = save_representative_bot(dbpath(), cfg.encryption_key, _rep_id(), request.form.get("bot_token", ""), int(cfg.bot_token.split(":", 1)[0]))
         flash("ربات @" + result["username"] + " اعتبارسنجی و ذخیره شد. برای فعال‌شدن دریافت پیام‌ها، سرویس ربات را restart کنید.")
-    except Exception as exc:
+    except ValueError as exc:
         flash(str(exc)[:250])
+    except Exception:
+        flash("اعتبارسنجی ربات ناموفق بود؛ توکن و دسترسی اتصال تلگرام را بررسی کنید. توکن در گزارش‌ها ثبت نمی‌شود.")
     return redirect("/rep/telegram-bot")
 
 
