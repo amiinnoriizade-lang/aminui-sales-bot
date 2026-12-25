@@ -1,6 +1,7 @@
 """Encrypted Telegram bot credentials and multi-bot polling helpers."""
 import asyncio
 import contextvars
+import logging
 import sqlite3
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -63,7 +64,7 @@ def remove_bot(database_path, representative_id):
         conn.execute("DELETE FROM representative_telegram_bots WHERE representative_id=?", (representative_id,))
         conn.commit()
 
-def load_bots(database_path, encryption_key, main_bot_id):
+async def load_bots(database_path, encryption_key, main_bot_id):
     box = SecretBox(encryption_key)
     with sqlite3.connect(database_path) as conn:
         conn.row_factory = sqlite3.Row
@@ -74,9 +75,20 @@ def load_bots(database_path, encryption_key, main_bot_id):
     result = []
     for row in rows:
         if int(row["bot_id"]) == int(main_bot_id):
+            logging.error("Representative bot %s duplicates the main bot; skipping it.", row["representative_id"])
             continue
-        token = box.dec(row["token_enc"])
-        result.append((int(row["representative_id"]), Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))))
+        candidate = None
+        try:
+            token = box.dec(row["token_enc"])
+            candidate = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+            identity = await candidate.get_me()
+            if int(identity.id) != int(row["bot_id"]):
+                raise ValueError("stored Telegram bot identity no longer matches")
+            result.append((int(row["representative_id"]), candidate))
+        except Exception:
+            logging.exception("Could not activate dedicated Telegram bot for representative %s; main bot will continue.", row["representative_id"])
+            if candidate is not None:
+                await candidate.session.close()
     return result
 
 def representative_for_bot(database_path, bot_id):
