@@ -1758,15 +1758,7 @@ async def main():
    return await c.message.answer('وضعیت پلن تغییر کرد.',reply_markup=kb([[('🧩 بازگشت به پلن‌های من','repbot:plans')]]))
   if len(action)==3 and action[1]=='proto':
    protocol=normalize_protocol(action[2])
-   if protocol not in SUPPORTED_PROTOCOLS: return await c.message.answer('پروتکل پشتیبانی نمی‌شود.')
-   async with connect(cfg.database_path) as db:
-    row=await (await db.execute('SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
-   import json
-   try: allowed_protocols={normalize_protocol(x) for x in json.loads(row['allowed_protocols_json'] or '[]')} if row else set()
-   except (TypeError,ValueError): allowed_protocols=set()
-   if allowed_protocols and protocol not in allowed_protocols: return await c.message.answer('این پروتکل از طرف مدیر برای شما مجاز نشده است.')
-   try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
-   except (TypeError,ValueError): allowed_inbounds=set()
+   if protocol not in SUPPORTED_PROTOCOLS: return await c.message.answer('ساخت پلن برای این پروتکل هنوز پشتیبانی نمی‌شود.')
    try: live=await list_representative_inbounds(cfg,int(rep['id']))
    except Exception as exc: return await c.message.answer('دریافت Inboundهای پنل‌های متصل ناموفق بود: '+escape(str(exc)[:180]))
    buttons=[]
@@ -1774,10 +1766,11 @@ async def main():
     try: iid=int(item.get('id'))
     except (TypeError,ValueError): continue
     proto=normalize_protocol(item.get('protocol'))
-    if iid>0 and item.get('enable') and proto==protocol and (not allowed_inbounds or iid in allowed_inbounds):
-     label=f"#{iid} · {protocol_display_label(proto)} · {int(item.get('port') or 0)} · {str(item.get('remark') or item.get('tag') or '')[:28]}"
+    if iid>0 and proto==protocol:
+     status='فعال' if item.get('enable') else 'غیرفعال'
+     label=f"#{iid} · {protocol_display_label(proto)} · {int(item.get('port') or 0)} · {status} · {str(item.get('remark') or item.get('tag') or '')[:20]}"
      buttons.append([(label[:60],f'repplan:inbound:{iid}')])
-   if not buttons: return await c.message.answer('برای این پروتکل Inbound فعال و مجاز پیدا نشد. پنل متصل و دسترسی نمایندگی را بررسی کنید.')
+   if not buttons: return await c.message.answer('برای این پروتکل هیچ Inboundی در حساب VPN-UI شما وجود ندارد. پنل متصل و دسترسی نمایندگی را بررسی کنید.')
    await state.update_data(rep_plan_protocol=protocol)
    return await c.message.answer('Inbound واقعی پنل را انتخاب کنید:',reply_markup=kb(buttons))
   if len(action)==3 and action[1]=='inbound':
@@ -1785,15 +1778,11 @@ async def main():
    except ValueError: return await c.message.answer('شناسه Inbound نامعتبر است.')
    data=await state.get_data()
    protocol=normalize_protocol(data.get('rep_plan_protocol'))
-   async with connect(cfg.database_path) as db:
-    row=await (await db.execute('SELECT allowed_inbounds_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
-   try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
-   except (TypeError,ValueError): allowed_inbounds=set()
    try: live=await list_representative_inbounds(cfg,int(rep['id']))
    except Exception as exc: return await c.message.answer('بررسی Inbound ناموفق بود: '+escape(str(exc)[:180]))
    selected=next((x for x in live if int(x.get('id') or 0)==inbound_id),None)
-   if not selected or not selected.get('enable') or normalize_protocol(selected.get('protocol'))!=protocol or (allowed_inbounds and inbound_id not in allowed_inbounds):
-    return await c.message.answer('Inbound انتخاب‌شده دیگر فعال یا مجاز نیست؛ دوباره پروتکل را انتخاب کنید.')
+   if not selected or not selected.get('enable') or normalize_protocol(selected.get('protocol'))!=protocol:
+    return await c.message.answer('Inbound انتخاب‌شده در حساب شما فعال نیست؛ برای ساخت پلن فقط Inbound فعال را انتخاب کنید.')
    await state.update_data(rep_plan_inbound=inbound_id)
    return await c.message.answer('نوع پلن را انتخاب کنید:',reply_markup=kb([[('پلن ثابت','repplan:type:fixed'),('پلن حجمی','repplan:type:per_gb')]]))
   if len(action)==3 and action[1]=='type':
@@ -1816,15 +1805,11 @@ async def main():
   import json
   async with connect(cfg.database_path) as db:
    row=await (await db.execute('SELECT id,allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE telegram_id=? AND active=1',(m.from_user.id,))).fetchone()
-  try: allowed_protocols={normalize_protocol(x) for x in json.loads(row['allowed_protocols_json'] or '[]')} if row else set()
-  except (TypeError,ValueError): allowed_protocols=set()
-  try: allowed_inbounds={int(x) for x in json.loads(row['allowed_inbounds_json'] or '[]')} if row else set()
-  except (TypeError,ValueError): allowed_inbounds=set()
   try: live=await list_representative_inbounds(cfg,int(row['id']))
   except Exception as exc: return await m.answer('دریافت Inboundهای پنل ناموفق بود: '+escape(str(exc)[:180]))
-  options=sorted({normalize_protocol(x.get('protocol')) for x in live if x.get('enable') and normalize_protocol(x.get('protocol')) in SUPPORTED_PROTOCOLS and (not allowed_protocols or normalize_protocol(x.get('protocol')) in allowed_protocols) and (not allowed_inbounds or int(x.get('id') or 0) in allowed_inbounds)})
+  options=sorted({normalize_protocol(x.get('protocol')) for x in live if int(x.get('id') or 0)>0})
   buttons=[[(protocol_display_label(x),f'repplan:proto:{x}')] for x in options]
-  if not buttons: return await m.answer('هیچ Inbound فعال و قابل فروش در پنل‌های متصل و مجاز نمایندگی پیدا نشد.')
+  if not buttons: return await m.answer('هیچ Inboundی در حساب VPN-UI متصل شما پیدا نشد.')
   await m.answer('پروتکل را از بین Inboundهای واقعی پنل انتخاب کنید:',reply_markup=kb(buttons))
 
  @dp.message(Flow.rep_plan_fixed_volume)
