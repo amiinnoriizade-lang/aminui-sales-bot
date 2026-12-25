@@ -83,13 +83,27 @@ def representative_for_bot(database_path, bot_id):
     return int(row[0]) if row else None
 
 class BotProxy:
-    def __init__(self, primary):
+    def __init__(self, primary, database_path=None, representative_bots=None, admin_ids=None):
         self.primary = primary
+        self.database_path = database_path
+        self.representative_bots = representative_bots or {}
+        self.admin_ids = set(admin_ids or ())
     def __getattr__(self, name):
         return getattr(self.primary, name)
     async def send_message(self, *args, **kwargs):
-        selected = _current_bot.get() or self.primary
-        return await selected.send_message(*args, **kwargs)
+        recipient = args[0] if args else kwargs.get("chat_id")
+        selected = _current_bot.get()
+        if recipient is not None and int(recipient) in self.admin_ids:
+            selected = self.primary
+        elif selected is None and recipient is not None and self.database_path:
+            try:
+                with sqlite3.connect(self.database_path) as conn:
+                    row = conn.execute("SELECT representative_id FROM users WHERE telegram_id=?", (int(recipient),)).fetchone()
+                if row and row[0] is not None:
+                    selected = self.representative_bots.get(int(row[0]))
+            except sqlite3.Error:
+                selected = None
+        return await (selected or self.primary).send_message(*args, **kwargs)
 
 class BotContextMiddleware:
     async def __call__(self, handler, event, data):
