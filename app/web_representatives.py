@@ -839,27 +839,37 @@ def representative_plans_page():
         rep = conn.execute("SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?", (_rep_id(),)).fetchone()
         rows = conn.execute("SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC", (_rep_id(),)).fetchall()
     if not rep: abort(403)
-    try: protocols = json.loads(rep["allowed_protocols_json"] or "[]")
-    except (TypeError, ValueError): protocols = []
+    try: protocols = {normalize_protocol(x) for x in json.loads(rep["allowed_protocols_json"] or "[]")}
+    except (TypeError, ValueError): protocols = set()
     try: allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
     except (TypeError, ValueError): allowed_inbounds = set()
     try: live = fetch_live_inbounds() or []
-    except Exception: live = []
+    except Exception as exc:
+        live = []
+        inbound_error = str(exc)[:180]
+    else:
+        inbound_error = ""
     choices = []
+    available_protocols = set()
     for item in live:
         try: iid = int(item.get("id"))
         except (TypeError, ValueError): continue
-        proto = str(item.get("protocol") or "").lower()
-        if iid <= 0 or (allowed_inbounds and iid not in allowed_inbounds): continue
-        if protocols and proto not in {str(x).lower() for x in protocols}: continue
-        label = f"#{iid} · {proto.upper()} · {str(item.get('remark') or item.get('tag') or '')}"
+        proto = normalize_protocol(item.get("protocol"))
+        if iid <= 0 or not item.get("enable"): continue
+        if proto not in SUPPORTED_PROTOCOLS: continue
+        if allowed_inbounds and iid not in allowed_inbounds: continue
+        if protocols and proto not in protocols: continue
+        available_protocols.add(proto)
+        label = f'#{iid} · {protocol_display_label(proto)} · {int(item.get("port") or 0)} · {str(item.get("remark") or item.get("tag") or "")}'
         choices.append(f'<option value="{iid}" data-protocol="{escape(proto, quote=True)}">{escape(label)}</option>')
-    if not protocols: protocols = ["vless", "l2tp", "openvpn"]
-    protocol_options = "".join(f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>' for p in protocols if str(p).lower() in ("vless","l2tp","openvpn"))
-    inbound_options = '<option value="0" data-protocol="openvpn">OpenVPN · پیش‌فرض</option>' + "".join(choices)
+    protocol_options = "".join(
+        f'<option value="{escape(p, quote=True)}">{escape(protocol_display_label(p))}</option>'
+        for p in sorted(available_protocols)
+    )
+    inbound_options = "".join(choices) or '<option value="">هیچ Inbound فعال و مجازی پیدا نشد</option>'
     body = (
         '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
-        '<p>فقط نوع پلن را انتخاب کن و فیلدهای ساده را پر کن. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>'
+        f'<p>فقط Inboundهای فعال و مجاز از پنل‌های متصل نمایش داده می‌شوند. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>{("<p>خطای دریافت Inboundها: " + escape(inbound_error) + "</p>") if inbound_error else ""}'
         '<form method="post" action="/rep/plans" class="form-grid" id="rep-plan-form">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" placeholder="مثلاً v2ray-50gig" required></div>'
@@ -872,7 +882,7 @@ def representative_plans_page():
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
         '<div><label id="rep-price-label">قیمت کل پلن (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" placeholder="مثلاً 250000" required></div>'
         '<div class="wide"><label>توضیحات پلن (اختیاری)</label><textarea class="field" name="description" maxlength="500" placeholder="مثلاً مخصوص اندروید و روتر"></textarea></div>'
-        '<div class="wide"><button class="btn">ساخت پلن</button></div></form>'
+        '<div class="wide"><button class="btn" ' + ('disabled' if not choices else '') + '>ساخت پلن</button></div></form>'
         '<script>(function(){const f=document.getElementById("rep-plan-form");if(!f)return;const radios=f.querySelectorAll("input[name=pricing_mode]");const fixed=document.getElementById("rep-fixed-fields"),min=document.getElementById("rep-volume-fields"),max=document.getElementById("rep-volume-max"),label=document.getElementById("rep-price-label");function sync(){const v=f.querySelector("input[name=pricing_mode]:checked").value;const volume=v==="per_gb";fixed.style.display=volume?"none":"block";min.style.display=max.style.display=volume?"block":"none";f.elements.min_gb.required=volume;f.elements.max_gb.required=volume;f.elements.volume_gb.required=!volume;label.textContent=volume?"قیمت هر گیگابایت برای هر ماه (تومان)":"قیمت کل پلن (تومان)";}radios.forEach(x=>x.addEventListener("change",sync));sync();const proto=document.getElementById("rep-protocol"),inbound=document.getElementById("rep-inbound");function filter(){let first=null;Array.from(inbound.options).forEach(o=>{const show=o.dataset.protocol===proto.value;o.hidden=!show;if(show&&first===null)first=o;});if(first)inbound.value=first.value;}proto.addEventListener("change",filter);filter();})();</script>'
         '</section><section class="glass panel"><h3>پلن‌های ساخته‌شده</h3><div style="overflow-x:auto"><table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
