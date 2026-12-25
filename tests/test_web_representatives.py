@@ -467,7 +467,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row[1:], (15000, 100, 2, "per_gb"))
         plan_id = row[0]
-        with patch("app.web_representatives.fetch_live_inbounds", return_value=inbound_rows):
+        with patch("app.web_representatives.load_config", return_value=None), patch("app.web_representatives.list_representative_inbounds", new_callable=AsyncMock, return_value=inbound_rows):
             edit_page = self.client.get(f"/rep/plans/{plan_id}/edit")
             self.assertEqual(edit_page.status_code, 200)
             updated = self.client.post(f"/rep/plans/{plan_id}/edit", data={
