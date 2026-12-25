@@ -17,7 +17,7 @@ from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
 from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number
-from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
+from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, set_representative_markup, set_representative_price_rule, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
 from .host_metrics import get_host_metrics
@@ -29,7 +29,7 @@ from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -1709,11 +1709,53 @@ async def main():
    x=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
    defaults=x['defaults']; lines=[f"افزایش عمومی: {defaults.get('markup_percent',0)}٪ | تخفیف عمومی: {defaults.get('discount_percent',0)}٪"]
    lines += [f"{v['scope_type']} / {escape(v['scope_key'])}: {v['price']:,} تومان" for v in x['rules']]
-   return await c.message.answer('<b>قیمت‌نامه اختصاصی</b>\n'+'\n'.join(lines),reply_markup=kb([[('بازگشت','repbot:home')]]))
+   buttons=[[('➕ تعیین افزایش/تخفیف عمومی','repbot:markup')],[('💰 ثبت قیمت اختصاصی پلن/پروتکل','repbot:rule')],[('بازگشت','repbot:home')]]
+   return await c.message.answer('<b>قیمت‌نامه اختصاصی</b>\n'+'\n'.join(lines)+'\n\nبرای تغییر قیمت، یکی از گزینه‌های زیر را بزنید.',reply_markup=kb(buttons))
+  if action=='markup':
+   if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌گذاری فعال نیست.')
+   await state.set_state(Flow.rep_price_markup)
+   return await c.message.answer('درصد افزایش یا تخفیف عمومی را وارد کنید. مثال: 15 برای ۱۵٪ افزایش یا -10 برای ۱۰٪ تخفیف. محدوده مجاز: 500- تا 500. لغو: /cancel')
+  if action=='rule':
+   if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌گذاری فعال نیست.')
+   await state.set_state(Flow.rep_price_rule)
+   return await c.message.answer('قیمت اختصاصی را در یک خط بفرستید:\nplan | کدپلن | قیمت\nیا protocol | vless | قیمت\nیا inbound | شناسه | قیمت\nمثال: protocol | l2tp | 250000\nقیمت به تومان و فقط عدد انگلیسی باشد. لغو: /cancel')
   if action=='link':
    me=await bot.get_me(); link=f"https://t.me/{me.username}?start=ref_{rep['referral_code']}"
    return await c.message.answer(f"🔗 لینک اختصاصی شما:\n<code>{link}</code>",reply_markup=kb([[('بازگشت','repbot:home')]]))
 
+ @dp.message(Flow.rep_price_markup)
+ async def representative_price_markup_input(m:Message,state):
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep or not permission_enabled(rep,'sales'):
+   await state.clear(); return await m.answer('دسترسی قیمت‌گذاری نمایندگی فعال نیست.')
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('تغییر قیمت لغو شد.')
+  try:
+   value=float(raw.replace(',','').replace('٪','').replace('%','').strip())
+   if not -500 <= value <= 500: raise ValueError('درصد باید بین ۵۰۰- تا ۵۰۰ باشد.')
+   await asyncio.to_thread(set_representative_markup,cfg.database_path,m.from_user.id,value)
+   await state.clear()
+   return await m.answer(f'✅ درصد قیمت عمومی روی {value:g}٪ تنظیم شد. قیمت پایه پنل تغییر نمی‌کند و این قانون فقط برای مشتریان شما اعمال می‌شود.',reply_markup=kb([[('🏷 مشاهده قیمت‌نامه','repbot:prices')],[('بازگشت','repbot:home')]]))
+  except Exception as exc:
+   return await m.answer('مقدار معتبر نیست: '+escape(str(exc)[:180])+'\nیک عدد بین ۵۰۰- تا ۵۰۰ بفرستید یا /cancel.')
+
+ @dp.message(Flow.rep_price_rule)
+ async def representative_price_rule_input(m:Message,state):
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep or not permission_enabled(rep,'sales'):
+   await state.clear(); return await m.answer('دسترسی قیمت‌گذاری نمایندگی فعال نیست.')
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('ثبت قیمت اختصاصی لغو شد.')
+  parts=[x.strip() for x in raw.split('|')]
+  if len(parts)!=3: return await m.answer('قالب صحیح: plan | کدپلن | قیمت یا protocol | vless | قیمت یا inbound | شناسه | قیمت')
+  try:
+   await asyncio.to_thread(set_representative_price_rule,cfg.database_path,m.from_user.id,parts[0],parts[1],int(parts[2].replace(',','')))
+   await state.clear()
+   return await m.answer('✅ قیمت اختصاصی ذخیره شد و فقط برای فروش‌های زیرمجموعه شما اعمال می‌شود.',reply_markup=kb([[('🏷 مشاهده قیمت‌نامه','repbot:prices')],[('بازگشت','repbot:home')]]))
+  except Exception as exc:
+   return await m.answer('ثبت قیمت انجام نشد: '+escape(str(exc)[:220])+'\nاطلاعات را اصلاح کنید یا /cancel بزنید.')
  @dp.message(Flow.rep_settlement_amount)
  async def representative_settlement_amount(m:Message,state):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
