@@ -30,7 +30,7 @@ from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -1323,7 +1323,13 @@ async def main():
   if action.startswith('plan:'):
    code=action[5:]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
    if not p: return await c.message.answer('پلن پیدا نشد.')
-   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+   description=str(p['description'] or '').strip() or 'ثبت نشده'
+   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nتوضیحات: {escape(description)}\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('📝 ویرایش توضیحات',f'admin:plandescr:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+  if action.startswith('plandescr:'):
+   code=action[len('plandescr:'):]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
+   if not p: return await c.message.answer('پلن پیدا نشد.')
+   await state.update_data(plan_code=code); await state.set_state(Flow.plan_description)
+   return await c.message.answer('توضیحات جدید پلن را وارد کنید (حداکثر ۱۰۰۰ نویسه). برای پاک‌کردن /clear و برای لغو /cancel را بفرستید:')
   if action.startswith('price:'):
    code=action[6:]; await state.update_data(plan_code=code); await state.set_state(Flow.plan_price); return await c.message.answer('قیمت جدید را فقط به تومان و به‌صورت عدد ارسال کنید:')
   if action.startswith('toggle:'):
@@ -1373,14 +1379,28 @@ async def main():
   if not t.isdigit() or not 0 <= int(t) <= 1000000000000:
    return await m.answer('قیمت باید عددی بین صفر تا یک تریلیون تومان باشد.')
   d=await state.get_data(); x=d.get('static_plan',{})
+  x['price']=int(t); await state.update_data(static_plan=x); await state.set_state(Flow.static_plan_description)
+  return await m.answer('توضیحات پلن را وارد کنید (حداکثر ۱۰۰۰ نویسه). برای بدون توضیح بودن - را بفرستید:')
+
+ @dp.message(Flow.static_plan_description)
+ async def static_plan_description(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear(); return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip()
+  if raw=='/cancel': await state.clear(); return await m.answer('ساخت پلن لغو شد.')
+  description='' if raw in ('-','/skip') else raw
+  if len(description)>1000: return await m.answer('توضیحات حداکثر ۱۰۰۰ نویسه باشد.')
+  d=await state.get_data(); x=d.get('static_plan',{})
+  if not all(k in x for k in ('protocol','inbound_id','volume_gb','months','price')):
+   await state.clear(); return await m.answer('اطلاعات ساخت پلن ناقص است؛ دوباره شروع کنید.')
   import secrets
   code='plan'+secrets.token_hex(4)
   async with connect(cfg.database_path) as db:
-   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES(?,?,?,?,?,?,1,?)',(code,x['protocol'],x['inbound_id'],x['volume_gb'],x['months'],int(t),x.get('transport','udp')))
+   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES(?,?,?,?,?,?,1,?,?)',(code,x['protocol'],x['inbound_id'],x['volume_gb'],x['months'],x['price'],x.get('transport','udp'),description))
    await db.commit()
   await state.clear()
   volume='نامحدود' if x['volume_gb']==0 else f"{volume_display_label(x['volume_gb'])}"
-  await m.answer(f"پلن ثابت ساخته شد.\nکد: {code}\nInbound: #{x['inbound_id']}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nحجم: {volume}\nمدت: {x['months']} ماه\nقیمت: {int(t):,} تومان",reply_markup=kb([[('📦 مدیریت پلن‌های ثابت','admin:plans')],[('⚙️ منوی مدیریت','admin:home')]]))
+  await m.answer(f"پلن ثابت ساخته شد.\nکد: {code}\nInbound: #{x['inbound_id']}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nحجم: {volume}\nمدت: {x['months']} ماه\nقیمت: {int(x['price']):,} تومان\nتوضیحات: {escape(description) if description else 'ثبت نشده'}",reply_markup=kb([[('📦 مدیریت پلن‌های ثابت','admin:plans')],[('⚙️ منوی مدیریت','admin:home')]]))
 
  @dp.message(Flow.svc_months)
  async def svc_months(m:Message,state):
@@ -1608,6 +1628,19 @@ async def main():
   await set_setting(cfg.database_path,'payment_instructions',value)
   await state.clear()
   await m.answer('راهنمای پرداخت ذخیره شد.',reply_markup=kb([[('ادامه تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
+ @dp.message(Flow.plan_description)
+ async def plan_description(m:Message,state):
+  if not admin(m.from_user.id):
+   await state.clear(); return await m.answer('دسترسی ندارید.')
+  raw=(m.text or '').strip(); data=await state.get_data(); code=data.get('plan_code')
+  if raw=='/cancel': await state.clear(); return await m.answer('ویرایش توضیحات لغو شد.')
+  description='' if raw=='/clear' else raw
+  if len(description)>1000: return await m.answer('توضیحات حداکثر ۱۰۰۰ نویسه باشد.')
+  async with connect(cfg.database_path) as db:
+   cur=await db.execute('UPDATE plans SET description=? WHERE code=?',(description,code)); await db.commit()
+  await state.clear()
+  return await m.answer('توضیحات پلن ذخیره شد.' if cur.rowcount else 'پلن پیدا نشد.',reply_markup=kb([[('↩️ بازگشت به پلن','admin:plan:'+str(code))],[('مدیریت پلن‌ها','admin:plans')]]))
+
  @dp.message(Flow.plan_price)
  async def save_plan_price(m:Message,state):
   if not admin(m.from_user.id): return
