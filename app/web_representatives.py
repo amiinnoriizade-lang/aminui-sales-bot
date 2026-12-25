@@ -28,6 +28,7 @@ from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from .order_labels import protocol_display_label
 from .representative_panel import list_representative_inbounds
 from .security import SecretBox
+from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema
 from .vpnui import VPNUIClient
 
 
@@ -104,6 +105,7 @@ def _rep_page(title, body):
         '<a href="/rep/finance">💰 کیف پول و تسویه</a>'
         '<a href="/rep/performance">📊 عملکرد فروش</a>'
         '<a href="/rep/branding">🎨 برند من</a>'
+        '<a href="/rep/telegram-bot">🤖 ربات اختصاصی تلگرام</a>'
         '<a href="/rep/password">🔐 تغییر رمز</a>'
         '<a href="/logout">↪ خروج</a></nav></aside>'
     )
@@ -532,6 +534,28 @@ def representatives_admin():
         f'<div><label>نماینده مقصد</label><select class="field" name="representative_id">{target_options}</select></div>'
         '<div><button class="btn">انتقال مشتری، سفارش‌ها و اشتراک‌ها</button></div></form></section>'
     )
+    with closing(db()) as conn:
+        ensure_representative_bot_schema(conn)
+        bot_rows = conn.execute("""SELECT b.representative_id,b.bot_username,b.active
+            FROM representative_telegram_bots b""").fetchall()
+    bot_by_rep = {int(x["representative_id"]): x for x in bot_rows}
+    bot_cards = ['<section class="glass panel"><h3>🤖 ربات اختصاصی تلگرام نمایندگان</h3><p class="muted">توکن را از نماینده دریافت کنید؛ سیستم آن را اعتبارسنجی و رمزنگاری می‌کند. توکن ذخیره‌شده هرگز نمایش داده نمی‌شود.</p><div class="grid">']
+    for rep in rows:
+        rid = int(rep["id"])
+        current = bot_by_rep.get(rid)
+        state_text = ("متصل · @" + escape(current["bot_username"]) if current and current["active"] else "هنوز متصل نشده")
+        bot_cards.append(
+            f'<article class="glass panel"><h4>{escape(rep["display_name"])} · #{rid}</h4><p>{state_text}</p>'
+            f'<form method="post" action="/representatives/{rid}/telegram-bot" class="form-grid">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            f'<div class="wide"><label>توکن BotFather نماینده</label><input class="field" type="password" name="bot_token" autocomplete="new-password" placeholder="توکن جدید را وارد کنید" required></div>'
+            '<div><button class="btn">اعتبارسنجی و اتصال / تغییر توکن</button></div></form>'
+            + (f'<form method="post" action="/representatives/{rid}/telegram-bot/unlink"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">قطع اتصال ربات</button></form>' if current else '')
+            + (f'<p><a href="https://t.me/{escape(current["bot_username"])}" target="_blank" rel="noopener">باز کردن ربات اختصاصی مشتریان</a></p>' if current and current["bot_username"] else '')
+            + '</article>'
+        )
+    bot_cards.append('</div></section>')
+    html += ''.join(bot_cards)
     return page("مدیریت نمایندگان", html)
 
 
@@ -575,8 +599,10 @@ def representative_telegram_link_manual(representative_id):
             str(session.get("user", session.get("staff_username", "admin")))
         )
         flash("شناسه تلگرام نماینده با موفقیت متصل شد.")
-    except Exception as exc:
+    except ValueError as exc:
         flash(str(exc)[:250])
+    except Exception:
+        flash("اعتبارسنجی ربات ناموفق بود؛ توکن و دسترسی اتصال تلگرام را بررسی کنید. توکن در گزارش‌ها ثبت نمی‌شود.")
     return redirect("/representatives")
 
 
@@ -2292,3 +2318,74 @@ def representative_transfer():
     except (ValueError, TypeError) as exc:
         flash(str(exc)[:250] or "اطلاعات انتقال نامعتبر است.")
     return redirect("/representatives")
+
+
+@app.post("/representatives/<int:rep_id>/telegram-bot")
+@auth
+def representative_bot_admin_save(rep_id):
+    check()
+    cfg = load_config()
+    raw = request.form.get("bot_token", "")
+    try:
+        result = save_representative_bot(dbpath(), cfg.encryption_key, rep_id, raw, int(cfg.bot_token.split(":", 1)[0]))
+        flash("ربات @" + result["username"] + " اعتبارسنجی و ذخیره شد. برای شروع دریافت پیام‌ها، سرویس ربات را یک‌بار restart کنید.")
+    except Exception as exc:
+        flash(str(exc)[:250])
+    return redirect("/representatives")
+
+
+@app.post("/representatives/<int:rep_id>/telegram-bot/unlink")
+@auth
+def representative_bot_admin_unlink(rep_id):
+    check()
+    remove_representative_bot(dbpath(), rep_id)
+    flash("اتصال ربات اختصاصی نماینده قطع شد. برای اعمال قطع اتصال، سرویس ربات را restart کنید.")
+    return redirect("/representatives")
+
+
+@app.get("/rep/telegram-bot")
+@rep_auth
+def representative_bot_self():
+    rid = _rep_id()
+    with closing(db()) as conn:
+        ensure_representative_bot_schema(conn)
+        row = conn.execute("SELECT bot_username,active FROM representative_telegram_bots WHERE representative_id=?", (rid,)).fetchone()
+        rep = conn.execute("SELECT referral_code FROM representatives WHERE id=?", (rid,)).fetchone()
+    status = ("متصل · @" + escape(row["bot_username"]) if row and row["active"] else "هنوز متصل نشده")
+    link = (f'<p>لینک ربات مشتریان: <a href="https://t.me/{escape(row["bot_username"])}" target="_blank" rel="noopener">https://t.me/{escape(row["bot_username"])}</a></p>' if row and row["bot_username"] else "")
+    body = (
+        '<section class="glass panel"><h3>🤖 ربات اختصاصی تلگرام</h3>'
+        '<p>وضعیت: ' + status + '</p>' + link +
+        '<p class="muted">توکن BotFather را وارد کنید. توکن پس از اعتبارسنجی به‌صورت رمزنگاری‌شده ذخیره می‌شود و دوباره نمایش داده نخواهد شد.</p>'
+        '<form method="post" action="/rep/telegram-bot" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div class="wide"><label>توکن ربات</label><input class="field" type="password" name="bot_token" autocomplete="new-password" required></div>'
+        '<div><button class="btn">اتصال / تغییر توکن</button></div></form>'
+        + ('<form method="post" action="/rep/telegram-bot/unlink"><input type="hidden" name="_csrf" value="' + token() + '"><button class="btn" style="border-color:#ff6588">قطع اتصال</button></form>' if row else '')
+        + '</section>'
+    )
+    return _rep_page("ربات اختصاصی تلگرام", body)
+
+
+@app.post("/rep/telegram-bot")
+@rep_auth
+def representative_bot_self_save():
+    check()
+    cfg = load_config()
+    try:
+        result = save_representative_bot(dbpath(), cfg.encryption_key, _rep_id(), request.form.get("bot_token", ""), int(cfg.bot_token.split(":", 1)[0]))
+        flash("ربات @" + result["username"] + " اعتبارسنجی و ذخیره شد. برای فعال‌شدن دریافت پیام‌ها، سرویس ربات را restart کنید.")
+    except ValueError as exc:
+        flash(str(exc)[:250])
+    except Exception:
+        flash("اعتبارسنجی ربات ناموفق بود؛ توکن و دسترسی اتصال تلگرام را بررسی کنید. توکن در گزارش‌ها ثبت نمی‌شود.")
+    return redirect("/rep/telegram-bot")
+
+
+@app.post("/rep/telegram-bot/unlink")
+@rep_auth
+def representative_bot_self_unlink():
+    check()
+    remove_representative_bot(dbpath(), _rep_id())
+    flash("اتصال ربات اختصاصی قطع شد. برای اعمال تغییر، سرویس ربات را restart کنید.")
+    return redirect("/rep/telegram-bot")

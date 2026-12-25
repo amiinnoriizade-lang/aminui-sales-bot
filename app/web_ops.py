@@ -12,6 +12,7 @@ from .db import (
     mark_order_unknown, release_order_for_retry,
 )
 from .security import SecretBox
+from .representative_bots import representative_bot_for
 from .service import (
     create_panel_account, render_connection, renew_panel_account,
     validate_openvpn_transport, get_connection_details,
@@ -33,6 +34,11 @@ async def _approve_order_async(order_id):
         order = await get_order(cfg.database_path, order_id)
         if not order:
             raise ValueError("سفارش پیدا نشد.")
+        if order["representative_id"] is not None:
+            dedicated_bot = representative_bot_for(cfg.database_path, cfg.encryption_key, int(order["representative_id"]))
+            if dedicated_bot is not None:
+                await bot.session.close()
+                bot = dedicated_bot
         # Renewals always return to the exact source panel recorded on the account.
         if order["renewal_account_id"]:
             async with connect(cfg.database_path) as db:
@@ -174,6 +180,7 @@ async def _approve_order_async(order_id):
 async def _reject_order_async(order_id):
     cfg = load_config()
     async with connect(cfg.database_path) as db:
+        order_owner = await (await db.execute("SELECT representative_id FROM orders WHERE id=?", (int(order_id),))).fetchone()
         star_payment = await (await db.execute(
             "SELECT status FROM telegram_star_payments WHERE order_id=?", (int(order_id),)
         )).fetchone()
@@ -199,6 +206,11 @@ async def _reject_order_async(order_id):
     if cur.rowcount != 1:
         raise ValueError("فقط سفارش‌های در انتظار بررسی قابل رد هستند.")
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    if order_owner and order_owner["representative_id"] is not None:
+        dedicated_bot = representative_bot_for(cfg.database_path, cfg.encryption_key, int(order_owner["representative_id"]))
+        if dedicated_bot is not None:
+            await bot.session.close()
+            bot = dedicated_bot
     try:
         await bot.send_message(order_user_id(cfg.database_path, order_id),
                                f"رسید سفارش #{order_id} رد شد. برای پیگیری با پشتیبانی تماس بگیرید.")

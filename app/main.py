@@ -29,13 +29,19 @@ from .telegram_staff import staff_for_telegram, staff_permissions, staff_has_per
 from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
+from .representative_bots import load_bots, representative_for_bot, BotProxy, BotContextMiddleware
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
  cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
- bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
+ main_bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
+ rep_bot_entries=await load_bots(cfg.database_path,cfg.encryption_key,main_bot.id)
+ rep_bots=[entry[1] for entry in rep_bot_entries]
+ rep_bot_map={entry[0]:entry[1] for entry in rep_bot_entries}
+ bot=BotProxy(main_bot,cfg.database_path,rep_bot_map,cfg.admin_ids)
+ dp.update.outer_middleware(BotContextMiddleware())
  panel=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,cfg.dry_run)
  def admin(uid): return uid in cfg.admin_ids
  async def bot_permission(uid, permission):
@@ -74,6 +80,11 @@ async def main():
   referral_code=payload[4:] if payload.startswith('ref_') else None
   friend_code=payload[7:] if payload.startswith('friend_') else None
   await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)
+  assigned_rep=representative_for_bot(cfg.database_path,m.bot.id)
+  if assigned_rep:
+   async with connect(cfg.database_path) as customer_db:
+    await customer_db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(assigned_rep,m.from_user.id))
+    await customer_db.commit()
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   rep_brand=await get_user_representative(cfg.database_path,m.from_user.id)
   if rep_brand:
@@ -2722,7 +2733,7 @@ async def main():
  quota_task=asyncio.create_task(quota_alert_worker())
  try:
   # Match the polling startup used by the previously working 22-Nov release.
-  await dp.start_polling(bot)
+  await dp.start_polling(main_bot,*rep_bots)
  finally:
   reminder_task.cancel()
   sales_task.cancel()
@@ -2734,5 +2745,7 @@ async def main():
    except asyncio.CancelledError:
     pass
   await panel.close()
-  await bot.session.close()
+  await main_bot.session.close()
+  for representative_bot in rep_bots:
+   await representative_bot.session.close()
 if __name__=='__main__': asyncio.run(main())

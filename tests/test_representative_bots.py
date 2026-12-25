@@ -1,0 +1,63 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from cryptography.fernet import Fernet
+from app.representative_bots import save_bot, remove_bot, load_bots, ensure_schema
+
+class RepresentativeTelegramBotTests(unittest.TestCase):
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False)
+        self.path = handle.name
+        handle.close()
+        self.key = Fernet.generate_key().decode()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""CREATE TABLE representatives(
+                id INTEGER PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL, referral_code TEXT NOT NULL UNIQUE,
+                active INTEGER NOT NULL DEFAULT 1)""")
+            conn.executemany(
+                "INSERT INTO representatives(id,username,password_hash,display_name,referral_code) VALUES(?,?,?,?,?)",
+                [(1,"rep1","hash","نماینده یک","ref-one"),(2,"rep2","hash","نماینده دو","ref-two")],
+            )
+            ensure_schema(conn)
+
+    def tearDown(self):
+        os.unlink(self.path)
+
+    def test_token_is_encrypted_and_bot_metadata_is_stored(self):
+        fake = SimpleNamespace(id=123456, username="rep_shop")
+        with patch("app.representative_bots.Bot.get_me", new=AsyncMock(return_value=fake)):
+            result = save_bot(self.path, self.key, 1, "123456:example-token", 999999)
+        self.assertEqual(result["username"], "rep_shop")
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute("SELECT bot_id,bot_username,token_enc FROM representative_telegram_bots").fetchone()
+        self.assertEqual(row[:2], (123456, "rep_shop"))
+        self.assertNotEqual(row[2], "123456:example-token")
+
+    def test_same_bot_cannot_be_assigned_to_two_representatives(self):
+        fake = SimpleNamespace(id=123456, username="rep_shop")
+        with patch("app.representative_bots.Bot.get_me", new=AsyncMock(return_value=fake)):
+            save_bot(self.path, self.key, 1, "123456:example-token", 999999)
+            with self.assertRaisesRegex(ValueError, "قبلاً"):
+                save_bot(self.path, self.key, 2, "123456:example-token", 999999)
+
+    def test_main_admin_bot_token_is_rejected(self):
+        fake = SimpleNamespace(id=999999, username="main_bot")
+        with patch("app.representative_bots.Bot.get_me", new=AsyncMock(return_value=fake)):
+            with self.assertRaisesRegex(ValueError, "اصلی"):
+                save_bot(self.path, self.key, 1, "999999:main-token", 999999)
+
+    def test_unlink_removes_only_bot_connection(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("INSERT INTO representative_telegram_bots(representative_id,bot_id,bot_username,token_enc) VALUES(1,123,'rep','encrypted')")
+        remove_bot(self.path, 1)
+        with sqlite3.connect(self.path) as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM representative_telegram_bots WHERE representative_id=1").fetchone())
+            self.assertIsNotNone(conn.execute("SELECT 1 FROM representatives WHERE id=1").fetchone())
+
+if __name__ == "__main__":
+    unittest.main()
