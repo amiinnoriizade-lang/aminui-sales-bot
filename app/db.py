@@ -89,6 +89,14 @@ CREATE TABLE IF NOT EXISTS customer_referrals(invited_telegram_id INTEGER PRIMAR
 CREATE TABLE IF NOT EXISTS customer_wallets(telegram_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS customer_wallet_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, amount INTEGER NOT NULL, reason TEXT NOT NULL, referral_user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(reason,referral_user_id));
 CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(telegram_id);
+CREATE TABLE IF NOT EXISTS representative_telegram_bots(
+ representative_id INTEGER PRIMARY KEY,
+ bot_id INTEGER NOT NULL UNIQUE,
+ bot_username TEXT NOT NULL,
+ token_enc TEXT NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+ connected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS representative_plans(
  id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
  name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
