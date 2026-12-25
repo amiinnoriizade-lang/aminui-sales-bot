@@ -30,7 +30,7 @@ from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -75,7 +75,11 @@ async def main():
   friend_code=payload[7:] if payload.startswith('friend_') else None
   await save_user(cfg.database_path,m.from_user,referral_code=referral_code,customer_referral_code=friend_code)
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
-  await m.answer(escape(welcome),reply_markup=persistent_menu_kb())
+  rep_brand=await get_user_representative(cfg.database_path,m.from_user.id)
+  if rep_brand:
+   brand_name=str(rep_brand['brand_name'] or rep_brand['display_name'] or '').strip()
+   if brand_name: welcome='<b>'+escape(brand_name)+'</b>\n\n'+(str(rep_brand['welcome_message'] or '').strip() or welcome)
+  await m.answer(welcome if rep_brand else escape(welcome),reply_markup=persistent_menu_kb())
   await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
 
  @dp.callback_query(F.data=='repapp:request')
@@ -203,6 +207,8 @@ async def main():
   await c.answer()
   representative_plans=await representative_catalog(cfg.database_path,c.from_user.id)
   if representative_plans is not None:
+   rep_brand=await get_user_representative(cfg.database_path,c.from_user.id)
+   brand_name=str((rep_brand['brand_name'] or rep_brand['display_name']) if rep_brand else 'فروشگاه نماینده').strip()
    rows=[]
    for p in representative_plans:
     volume=(f"انتخاب حجم {persian_number(p['min_gb'])} تا {persian_number(p['max_gb'])} گیگابایت" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"))
@@ -211,7 +217,7 @@ async def main():
     rows.append([(label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
-   return await c.message.answer('پلن‌های اختصاصی نماینده شما:',reply_markup=kb(rows))
+   return await c.message.answer('🛍 فروشگاه <b>'+escape(brand_name)+'</b>\nپلن‌های اختصاصی:',reply_markup=kb(rows))
   services=await dynamic_services(cfg.database_path)
   ps=await plans(cfg.database_path)
   rows=[]
@@ -983,9 +989,18 @@ async def main():
   if action=='representatives':
    reps=await asyncio.to_thread(representative_list,cfg.database_path); buttons=[]
    for r in reps:
-    buttons.append([(f"{'🟢' if r['active'] else '🔴'} {r['display_name']} | {r['telegram_id'] or 'بدون اتصال'}",f"admin:replink:{r['id']}")])
+    buttons.append([(f"{'🟢' if r['active'] else '🔴'} {r['display_name']} | {r['telegram_id'] or 'بدون اتصال'}",f"admin:replink:{r['id']}"),("🎨 برند",f"admin:repbrand:{r['id']}")])
    buttons.append([('⬅️ بازگشت','admin:home')])
    return await c.message.answer('نماینده را برای اتصال شناسه تلگرام انتخاب کنید:',reply_markup=kb(buttons))
+  if action.startswith('repbrand:'):
+   try: rid=int(action.split(':',1)[1])
+   except (ValueError,IndexError): return await c.message.answer('شناسه نماینده نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    row=await (await db.execute('SELECT display_name,brand_name FROM representatives WHERE id=?',(rid,))).fetchone()
+   if not row: return await c.message.answer('نماینده پیدا نشد.')
+   await state.update_data(rep_brand_admin_id=rid)
+   await state.set_state(Flow.rep_brand_name)
+   return await c.message.answer('نام برند اختصاصی این نماینده را وارد کنید (۲ تا ۴۰ نویسه). نام فعلی: '+escape(row['brand_name'] or row['display_name'])+'\nلغو: /cancel')
   if action.startswith('replink:'):
    try: rid=int(action.split(':',1)[1])
    except (ValueError,IndexError): return await c.message.answer('شناسه نماینده نامعتبر است.')
@@ -1679,7 +1694,7 @@ async def main():
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
-  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
  @dp.callback_query(F.data.startswith('repbot:'))
  async def representative_bot_menu(c:CallbackQuery,state):
@@ -1699,6 +1714,10 @@ async def main():
     buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
+  if action=='branding':
+   await state.update_data(rep_brand_admin_id=None)
+   await state.set_state(Flow.rep_brand_name)
+   return await c.message.answer('نام برند فروشگاه خود را وارد کنید (۲ تا ۴۰ نویسه). نام فعلی: '+escape(str(rep.get('brand_name') or rep.get('display_name') or ''))+'\nلغو: /cancel')
   if action=='home':
    x=await asyncio.to_thread(representative_dashboard,cfg.database_path,rid)
    if not x: return await c.message.answer('حساب نمایندگی غیرفعال است.')
