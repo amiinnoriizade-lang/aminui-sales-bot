@@ -836,82 +836,53 @@ def representative_dashboard():
 def representative_plans_page():
     import json
     with closing(db()) as conn:
-        rep = conn.execute(
-            "SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?",
-            (_rep_id(),),
-        ).fetchone()
-        rows = conn.execute(
-            "SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC",
-            (_rep_id(),),
-        ).fetchall()
-    if not rep:
-        abort(403)
-    try:
-        protocols = json.loads(rep["allowed_protocols_json"] or "[]")
-    except (TypeError, ValueError):
-        protocols = []
-    try:
-        allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
-    except (TypeError, ValueError):
-        allowed_inbounds = set()
-    try:
-        live = fetch_live_inbounds() or []
-    except Exception:
-        live = []
+        rep = conn.execute("SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?", (_rep_id(),)).fetchone()
+        rows = conn.execute("SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC", (_rep_id(),)).fetchall()
+    if not rep: abort(403)
+    try: protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+    except (TypeError, ValueError): protocols = []
+    try: allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
+    except (TypeError, ValueError): allowed_inbounds = set()
+    try: live = fetch_live_inbounds() or []
+    except Exception: live = []
     choices = []
     for item in live:
-        try:
-            iid = int(item.get("id"))
-        except (TypeError, ValueError):
-            continue
-        if iid <= 0 or (allowed_inbounds and iid not in allowed_inbounds):
-            continue
+        try: iid = int(item.get("id"))
+        except (TypeError, ValueError): continue
         proto = str(item.get("protocol") or "").lower()
-        if protocols and proto not in {str(x).lower() for x in protocols}:
-            continue
+        if iid <= 0 or (allowed_inbounds and iid not in allowed_inbounds): continue
+        if protocols and proto not in {str(x).lower() for x in protocols}: continue
         label = f"#{iid} · {proto.upper()} · {str(item.get('remark') or item.get('tag') or '')}"
-        choices.append(f'<option value="{iid}">{escape(label)}</option>')
-    if not protocols:
-        protocols = ["vless", "l2tp", "openvpn"]
-    protocol_options = "".join(
-        f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>'
-        for p in protocols if str(p).lower() in ("vless", "l2tp", "openvpn")
-    )
-    inbound_options = '<option value="0">پیش‌فرض / بدون شناسه (OpenVPN)</option>' + "".join(choices)
+        choices.append(f'<option value="{iid}" data-protocol="{escape(proto, quote=True)}">{escape(label)}</option>')
+    if not protocols: protocols = ["vless", "l2tp", "openvpn"]
+    protocol_options = "".join(f'<option value="{escape(str(p), quote=True)}">{escape(str(p).upper())}</option>' for p in protocols if str(p).lower() in ("vless","l2tp","openvpn"))
+    inbound_options = "".join(choices)
     body = (
         '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
-        '<p>قیمت پلن مستقل از تعرفه مدیر است. در حالت قیمت ثابت، مبلغ نهایی همان مبلغ واردشده است؛ '
-        'در حالت هر گیگ، قیمت = نرخ هر گیگ × حجم × ماه.</p>'
-        '<form method="post" action="/rep/plans" class="form-grid">'
+        '<p>فقط نوع پلن را انتخاب کن و فیلدهای ساده را پر کن. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>'
+        '<form method="post" action="/rep/plans" class="form-grid" id="rep-plan-form">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
-        '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
-        '<div><label>پروتکل</label><select class="field" name="protocol" required>' + protocol_options + '</select></div>'
-        '<div><label>Inbound مجاز</label><select class="field" name="inbound_id" required>' + inbound_options + '</select></div>'
-        '<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="10" required></div>'
-        '<div><label>حداقل حجم برای قیمت‌گذاری هر گیگ</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="1" required></div>'
-        '<div><label>حداکثر حجم قابل انتخاب مشتری</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="1000" required></div>'
-        '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
-        '<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed">قیمت ثابت</option><option value="per_gb">قیمت هر گیگ در ماه</option></select></div>'
-        '<div><label>مبلغ / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" required></div>'
-        '<div class="wide"><label>توضیحات</label><textarea class="field" name="description" maxlength="500"></textarea></div>'
-        '<div><button class="btn">ساخت پلن</button></div></form></section>'
-        '<section class="glass panel"><h3>پلن‌های ساخته‌شده</h3>'
-        '<table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
+        '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" placeholder="مثلاً v2ray-50gig" required></div>'
+        '<div><label>پروتکل</label><select class="field" name="protocol" id="rep-protocol" required>' + protocol_options + '</select></div>'
+        '<div class="wide"><label>سرور / Inbound</label><select class="field" name="inbound_id" id="rep-inbound" required>' + inbound_options + '</select><small>فقط سرورهایی نمایش داده می‌شوند که مدیر برای شما مجاز کرده است.</small></div>'
+        '<div class="wide"><label>نوع پلن</label><div style="display:flex;gap:12px;flex-wrap:wrap"><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="fixed" checked> پلن ثابت</label><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="per_gb"> پلن حجمی (انتخاب حجم توسط مشتری)</label></div></div>'
+        '<div id="rep-fixed-fields"><label>حجم پلن (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="50"></div>'
+        '<div id="rep-volume-fields" style="display:none"><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="10"></div>'
+        '<div id="rep-volume-max" style="display:none"><label>حداکثر حجم (GB)</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="100"></div>'
+        '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
+        '<div><label id="rep-price-label">قیمت کل پلن (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" placeholder="مثلاً 250000" required></div>'
+        '<div class="wide"><label>توضیحات پلن (اختیاری)</label><textarea class="field" name="description" maxlength="500" placeholder="مثلاً مخصوص اندروید و روتر"></textarea></div>'
+        '<div class="wide"><button class="btn">ساخت پلن</button></div></form>'
+        '<script>(function(){const f=document.getElementById("rep-plan-form");if(!f)return;const radios=f.querySelectorAll('"'"'input[name="pricing_mode"]'"'"');const fixed=document.getElementById("rep-fixed-fields"),min=document.getElementById("rep-volume-fields"),max=document.getElementById("rep-volume-max"),label=document.getElementById("rep-price-label");function sync(){const v=f.querySelector('"'"'input[name="pricing_mode"]:checked'"'"').value;const volume=v==="per_gb";fixed.style.display=volume?"none":"block";min.style.display=max.style.display=volume?"block":"none";f.elements.min_gb.required=volume;f.elements.max_gb.required=volume;f.elements.volume_gb.required=!volume;label.textContent=volume?"قیمت هر گیگابایت برای هر ماه (تومان)":"قیمت کل پلن (تومان)";}radios.forEach(x=>x.addEventListener("change",sync));sync();const proto=document.getElementById("rep-protocol"),inbound=document.getElementById("rep-inbound");function filter(){let first=null;Array.from(inbound.options).forEach(o=>{const show=o.dataset.protocol===proto.value;o.hidden=!show;if(show&&first===null)first=o;});if(first)inbound.value=first.value;}proto.addEventListener("change",filter);filter();})();</script>'
+        '</section><section class="glass panel"><h3>پلن‌های ساخته‌شده</h3><div style="overflow-x:auto"><table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for row in rows:
         volume = (f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB' if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
         price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
-        body += (
-            f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td>'
-            f'<td>{volume}</td><td>{row["months"]}</td><td>{price}</td>'
-            f'<td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
-            f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> '
-            f'<form method="post" action="/rep/plans/{row["id"]}/toggle">'
-            f'<input type="hidden" name="_csrf" value="{token()}">'
-            f'<button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form></td></tr>'
-        )
-    return _rep_page("پلن‌های اختصاصی من", body + "</table></section>")
-
+        body += (f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
+          f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
+    body += '</table></div></section>'
+    return _rep_page("پلن‌های اختصاصی من", body)
 
 @app.post("/rep/plans")
 @rep_auth
