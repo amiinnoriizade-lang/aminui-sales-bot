@@ -1150,163 +1150,6 @@ async def main():
   if action.startswith('svcdelconfirm:'):
    code=action.split(':',1)[1]; n=await delete_dynamic_service(cfg.database_path,code)
    return await c.message.answer('سرویس غیرفعال شد؛ سوابق آن حفظ شدند.' if n else 'سرویس پیدا نشد.',reply_markup=kb([[('مدیریت سرویس‌ها','admin:services')]]))
-  if action=='plans':
-   rows=await all_plans(cfg.database_path); buttons=[]
-   for p in rows:
-    status='🟢' if p['enabled'] else '🔴'; buttons.append([(f"{status} {p['code']} | {p['price']:,} تومان",f"admin:plan:{p['code']}")])
-   buttons.append([('➕ افزودن پلن ثابت','admin:staticadd')]); buttons.append([('⬅️ بازگشت','admin:home')])
-   return await c.message.answer('مدیریت پلن‌ها (برای ویرایش هر پلن انتخاب کنید):',reply_markup=kb(buttons))
-  if action=='staticadd':
-   await state.clear()
-   try: entries=await panel.list_inbounds()
-   except Exception as e: return await c.message.answer('دریافت Inboundها ناموفق بود: '+escape(str(e)[:250]))
-   buttons=[]
-   for entry in entries:
-    proto=str(entry.get('protocol') or '').lower()
-    if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
-     buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:staticproto:{entry.get('id')}:{proto}")])
-   buttons.append([('لغو','admin:plans')])
-   return await c.message.answer('Inbound پلن ثابت را انتخاب کنید:',reply_markup=kb(buttons))
-  if action.startswith('staticproto:'):
-   parts=action.split(':')
-   if len(parts)!=3: return await c.message.answer('Inbound پلن نامعتبر است.')
-   iid=int(parts[1]); proto=parts[2]
-   try:
-    obj=await panel.get_inbound(iid)
-    if not obj.get('enable') or str(obj.get('protocol','')).lower()!=proto: raise ValueError('Inbound غیرفعال یا نامعتبر است.')
-   except Exception as e: return await c.message.answer('Inbound پلن معتبر نیست: '+escape(str(e)[:250]))
-   await state.clear()
-   static_plan={'protocol':proto,'inbound_id':iid,'transport':'udp'}
-   await state.update_data(static_plan=static_plan)
-   if proto=='openvpn':
-    return await c.message.answer('نوع اتصال این پلن را مدیر انتخاب می‌کند:',reply_markup=kb([[('OpenVPN UDP','admin:statictransport:udp'),('OpenVPN TCP','admin:statictransport:tcp')],[('لغو','admin:plans')]]))
-   await state.set_state(Flow.static_plan_volume)
-   return await c.message.answer(f'Inbound #{iid} انتخاب شد. حجم پلن را به گیگابایت وارد کنید؛ برای نامحدود عدد ۰ را بفرستید (حداکثر ۱۰۰۰):')
-  if action.startswith('statictransport:'):
-   transport=action.split(':',1)[1]
-   if transport not in ('tcp','udp'): return await c.message.answer('نوع اتصال نامعتبر است.')
-   data=await state.get_data(); x=data.get('static_plan')
-   if not x or x.get('protocol')!='openvpn': return await c.message.answer('فرایند ساخت پلن منقضی شده است.')
-   x['transport']=transport; await state.update_data(static_plan=x); await state.set_state(Flow.static_plan_volume)
-   return await c.message.answer(f'OpenVPN {transport.upper()} انتخاب شد. حجم پلن را به گیگابایت وارد کنید؛ برای نامحدود عدد ۰ را بفرستید:')
-  if action.startswith('planinbound:'):
-   code=action.split(':',1)[1]
-   try: entries=await panel.list_inbounds()
-   except Exception as e: return await c.message.answer('دریافت Inboundها ناموفق بود: '+escape(str(e)[:250]))
-   buttons=[]
-   for entry in entries:
-    proto=str(entry.get('protocol') or '').lower()
-    if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
-     buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:plansetinbound:{code}:{entry.get('id')}:{proto}")])
-   buttons.append([('لغو','admin:plan:'+code)])
-   return await c.message.answer('Inbound جدید پلن را انتخاب کنید:',reply_markup=kb(buttons))
-  if action.startswith('plansetinbound:'):
-   parts=action.split(':')
-   if len(parts)!=4: return await c.message.answer('درخواست تغییر Inbound نامعتبر است.')
-   code,iid_raw,proto=parts[1],parts[2],parts[3]
-   try:
-    iid=int(iid_raw); obj=await panel.get_inbound(iid)
-    if not obj.get('enable') or str(obj.get('protocol','')).lower()!=proto: raise ValueError('Inbound انتخابی فعال یا معتبر نیست.')
-    async with connect(cfg.database_path) as db:
-     cur=await db.execute('UPDATE plans SET protocol=?,inbound_id=? WHERE code=?',(proto,iid,code)); await db.commit()
-    if not cur.rowcount: raise ValueError('پلن پیدا نشد.')
-    return await c.message.answer(f'Inbound پلن به #{iid} تغییر کرد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
-   except Exception as e: return await c.message.answer('تغییر Inbound انجام نشد: '+escape(str(e)[:250]))
-  if action.startswith('plantransport:'):
-   code=action.split(':',1)[1]; rows=await all_plans(cfg.database_path); p=next((z for z in rows if z['code']==code),None)
-   if not p: return await c.message.answer('پلن پیدا نشد.')
-   if p['protocol']!='openvpn': return await c.message.answer('این گزینه فقط برای پلن OpenVPN است.')
-   return await c.message.answer('نوع اتصال پلن را انتخاب کنید:',reply_markup=kb([[('UDP',f'admin:plansettransport:{code}:udp'),('TCP',f'admin:plansettransport:{code}:tcp')],[('لغو','admin:plan:'+code)]]))
-  if action.startswith('plansettransport:'):
-   parts=action.split(':')
-   if len(parts)!=3 or parts[2] not in ('tcp','udp'): return await c.message.answer('درخواست نامعتبر است.')
-   code,transport=parts[1],parts[2]
-   async with connect(cfg.database_path) as db:
-    cur=await db.execute('UPDATE plans SET transport=? WHERE code=?',(transport,code)); await db.commit()
-   return await c.message.answer('نوع اتصال پلن ذخیره شد.' if cur.rowcount else 'پلن پیدا نشد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
-  if action=='branding':
-   name=await get_setting(cfg.database_path,'brand_name','AMIN SALES')
-   tagline=await get_setting(cfg.database_path,'brand_tagline','مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل')
-   primary=await get_setting(cfg.database_path,'brand_primary','#37E8EF')
-   secondary=await get_setting(cfg.database_path,'brand_secondary','#A879FF')
-   public_url=(await get_setting(cfg.database_path,'brand_public_url','')).strip() or os.getenv('WEB_PUBLIC_URL','')
-   logo=await get_setting(cfg.database_path,'brand_logo_data','')
-   return await c.message.answer(
-    f"🎨 <b>شخصی‌سازی برند</b>\nنام: {escape(name)}\nشعار: {escape(tagline)}\nرنگ اصلی: <code>{escape(primary)}</code>\nرنگ دوم: <code>{escape(secondary)}</code>\nدامنه عمومی: <code>{escape(public_url or 'تنظیم نشده')}</code>\nلوگو: {'ثبت شده' if logo else 'ثبت نشده'}",
-    reply_markup=kb([[('✏️ نام برند','admin:brandname'),('✏️ شعار','admin:brandtagline')],[('🎨 رنگ اصلی','admin:brandprimary'),('🎨 رنگ دوم','admin:brandsecondary')],[('🌐 دامنه عمومی','admin:brandurl')],[('🖼 ارسال لوگو','admin:brandlogo'),('🗑 حذف لوگو','admin:brandclearlogo')],[('⬅️ بازگشت','admin:home')]])
-   )
-  if action=='brandname':
-   await state.set_state(Flow.brand_name); return await c.message.answer('نام برند را وارد کنید (۲ تا ۴۰ نویسه). لغو: /cancel')
-  if action=='brandtagline':
-   await state.set_state(Flow.brand_tagline); return await c.message.answer('شعار کوتاه برند را وارد کنید (حداکثر ۱۲۰ نویسه). لغو: /cancel')
-  if action=='brandprimary':
-   await state.set_state(Flow.brand_primary); return await c.message.answer('رنگ اصلی را با HEX وارد کنید؛ مثال #37E8EF. لغو: /cancel')
-  if action=='brandsecondary':
-   await state.set_state(Flow.brand_secondary); return await c.message.answer('رنگ دوم را با HEX وارد کنید؛ مثال #A879FF. لغو: /cancel')
-  if action=='brandurl':
-   await state.set_state(Flow.brand_public_url); return await c.message.answer('دامنه عمومی HTTPS پنل مشتری را وارد کنید یا برای استفاده از WEB_PUBLIC_URL مقدار /clear را بفرستید. لغو: /cancel')
-  if action=='brandlogo':
-   await state.set_state(Flow.brand_logo); return await c.message.answer('لوگوی PNG، JPEG یا WebP حداکثر ۲۵۰ کیلوبایت را به‌صورت عکس ارسال کنید. لغو: /cancel')
-  if action=='brandclearlogo':
-   await set_setting(cfg.database_path,'brand_logo_data',''); await set_setting(cfg.database_path,'brand_logo_mime','')
-   return await c.message.answer('لوگوی برند حذف شد.',reply_markup=kb([[('بازگشت به شخصی‌سازی برند','admin:branding')]]))
-  if action=='payment':
-   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
-   card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
-   holder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
-   status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
-   card_hint=('•••• •••• •••• '+str(card)[-4:] if len(str(card))>=4 else 'ثبت نشده')
-   return await c.message.answer(
-    f"💳 <b>تنظیمات پرداخت کارت‌به‌کارت</b>\nوضعیت: <b>{status}</b>\nشماره کارت: <code>{escape(card_hint)}</code>\nصاحب کارت: {escape(str(holder) or 'ثبت نشده')}\n\nمشتری هنگام خرید در ربات شماره کارت و مبلغ را می‌بیند و تصویر رسید را همان‌جا ارسال می‌کند. رسید در تلگرام و وب‌پنل برای بررسی مدیر نمایش داده می‌شود.",
-    reply_markup=kb([[('💳 تنظیم کارت‌به‌کارت','admin:cardpayment')],[('⬅️ بازگشت','admin:home')]])
-   )
-  if action=='cardpayment':
-   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
-   card=await get_setting(cfg.database_path,'card_number','')
-   holder=await get_setting(cfg.database_path,'cardholder_name','')
-   instructions=await get_setting(cfg.database_path,'payment_instructions','')
-   status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
-   card_hint=('•••• •••• •••• '+card[-4:] if len(card)>=4 else 'ثبت نشده')
-   toggle=('admin:carddisable' if manual_enabled=='1' else 'admin:cardenable')
-   toggle_label=('⛔ غیرفعال‌کردن کارت‌به‌کارت' if manual_enabled=='1' else '🟢 فعال‌کردن کارت‌به‌کارت')
-   return await c.message.answer(
-    f"💳 <b>تنظیم کارت‌به‌کارت برای ربات و وب‌پنل</b>\nوضعیت: {status}\nشماره کارت: <code>{escape(card_hint)}</code>\nصاحب کارت: {escape(holder or 'ثبت نشده')}\nراهنما: {escape(instructions or 'ثبت نشده')}\n\nتا زمانی که مدیر رسید را بررسی و تأیید نکند، سرویسی تحویل نمی‌شود.",
-    reply_markup=kb([[('✏️ ثبت/تغییر شماره کارت','admin:cardnumber')],[('✏️ نام صاحب کارت','admin:cardholder')],[('📝 راهنمای پرداخت','admin:paymenttext')],[(toggle_label,toggle)],[('⬅️ بازگشت به پرداخت‌ها','admin:payment')]])
-   )
-  if action in ('cardenable','carddisable'):
-   if action=='cardenable':
-    card=await get_setting(cfg.database_path,'card_number','')
-    holder=await get_setting(cfg.database_path,'cardholder_name','')
-    digits=''.join(ch for ch in card if ch.isdigit())
-    if len(digits)!=16 or not holder.strip():
-     return await c.message.answer('برای فعال‌سازی ابتدا شماره کارت ۱۶ رقمی و نام صاحب کارت را کامل ثبت کنید.',reply_markup=kb([[('تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
-    await set_setting(cfg.database_path,'manual_payment_enabled','1')
-    message='کارت‌به‌کارت برای ربات و وب‌پنل فعال شد؛ رسیدها در هر دو مسیر قابل بررسی هستند.'
-   else:
-    await set_setting(cfg.database_path,'manual_payment_enabled','0')
-    message='کارت‌به‌کارت غیرفعال شد؛ اطلاعات ذخیره‌شده حذف نشدند.'
-   return await c.message.answer(message,reply_markup=kb([[('مشاهده تنظیمات کارت‌به‌کارت','admin:cardpayment')],[('بازگشت به پرداخت‌ها','admin:payment')]]))
-  if action=='cardnumber':
-   await state.set_state(Flow.card_number)
-   return await c.message.answer('شماره کارت مقصد ۱۶ رقمی را ارسال کنید. برای لغو /cancel')
-  if action=='cardholder':
-   await state.set_state(Flow.cardholder)
-   return await c.message.answer('نام صاحب کارت را ارسال کنید (۲ تا ۱۰۰ نویسه). برای لغو /cancel')
-  if action=='paymenttext':
-   await state.set_state(Flow.payment_text)
-   return await c.message.answer('راهنمای پرداخت را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای لغو /cancel')
-  if action=='plans':
-   if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
-   async with connect(cfg.database_path) as db:
-    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled FROM representative_plans WHERE representative_id=? ORDER BY id DESC',(rid,))).fetchall()
-   lines=[]; buttons=[[('➕ ساخت پلن جدید','repplan:create')]]
-   for p in rows:
-    volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']}GB" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']}GB"))
-    price=(f"هر گیگ/ماه {int(p['price']):,}" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
-    lines.append(f"#{p['id']} · {escape(p['name'])} · {protocol_display_label(p['protocol'])} · {volume} · {p['months']} ماه · {price} · {'فعال' if p['enabled'] else 'غیرفعال'}")
-    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}")])
-   buttons.append([('بازگشت','repbot:home')])
-   return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
   if action=='orders':
    rows=await orders_review(cfg.database_path)
    if not rows: return await c.message.answer('سفارش در انتظار بررسی وجود ندارد.')
@@ -1665,6 +1508,163 @@ async def main():
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id)
   if not rep: return await c.message.answer('حساب نمایندگی فعال و متصل به تلگرام پیدا نشد.')
   rid=int(rep['id']); action=c.data.split(':',1)[1]
+  if action=='plans':
+   rows=await all_plans(cfg.database_path); buttons=[]
+   for p in rows:
+    status='🟢' if p['enabled'] else '🔴'; buttons.append([(f"{status} {p['code']} | {p['price']:,} تومان",f"admin:plan:{p['code']}")])
+   buttons.append([('➕ افزودن پلن ثابت','admin:staticadd')]); buttons.append([('⬅️ بازگشت','admin:home')])
+   return await c.message.answer('مدیریت پلن‌ها (برای ویرایش هر پلن انتخاب کنید):',reply_markup=kb(buttons))
+  if action=='staticadd':
+   await state.clear()
+   try: entries=await panel.list_inbounds()
+   except Exception as e: return await c.message.answer('دریافت Inboundها ناموفق بود: '+escape(str(e)[:250]))
+   buttons=[]
+   for entry in entries:
+    proto=str(entry.get('protocol') or '').lower()
+    if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
+     buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:staticproto:{entry.get('id')}:{proto}")])
+   buttons.append([('لغو','admin:plans')])
+   return await c.message.answer('Inbound پلن ثابت را انتخاب کنید:',reply_markup=kb(buttons))
+  if action.startswith('staticproto:'):
+   parts=action.split(':')
+   if len(parts)!=3: return await c.message.answer('Inbound پلن نامعتبر است.')
+   iid=int(parts[1]); proto=parts[2]
+   try:
+    obj=await panel.get_inbound(iid)
+    if not obj.get('enable') or str(obj.get('protocol','')).lower()!=proto: raise ValueError('Inbound غیرفعال یا نامعتبر است.')
+   except Exception as e: return await c.message.answer('Inbound پلن معتبر نیست: '+escape(str(e)[:250]))
+   await state.clear()
+   static_plan={'protocol':proto,'inbound_id':iid,'transport':'udp'}
+   await state.update_data(static_plan=static_plan)
+   if proto=='openvpn':
+    return await c.message.answer('نوع اتصال این پلن را مدیر انتخاب می‌کند:',reply_markup=kb([[('OpenVPN UDP','admin:statictransport:udp'),('OpenVPN TCP','admin:statictransport:tcp')],[('لغو','admin:plans')]]))
+   await state.set_state(Flow.static_plan_volume)
+   return await c.message.answer(f'Inbound #{iid} انتخاب شد. حجم پلن را به گیگابایت وارد کنید؛ برای نامحدود عدد ۰ را بفرستید (حداکثر ۱۰۰۰):')
+  if action.startswith('statictransport:'):
+   transport=action.split(':',1)[1]
+   if transport not in ('tcp','udp'): return await c.message.answer('نوع اتصال نامعتبر است.')
+   data=await state.get_data(); x=data.get('static_plan')
+   if not x or x.get('protocol')!='openvpn': return await c.message.answer('فرایند ساخت پلن منقضی شده است.')
+   x['transport']=transport; await state.update_data(static_plan=x); await state.set_state(Flow.static_plan_volume)
+   return await c.message.answer(f'OpenVPN {transport.upper()} انتخاب شد. حجم پلن را به گیگابایت وارد کنید؛ برای نامحدود عدد ۰ را بفرستید:')
+  if action.startswith('planinbound:'):
+   code=action.split(':',1)[1]
+   try: entries=await panel.list_inbounds()
+   except Exception as e: return await c.message.answer('دریافت Inboundها ناموفق بود: '+escape(str(e)[:250]))
+   buttons=[]
+   for entry in entries:
+    proto=str(entry.get('protocol') or '').lower()
+    if proto in SUPPORTED_PROTOCOLS and entry.get('enable'):
+     buttons.append([(f"#{entry.get('id')} {proto.upper()}:{entry.get('port','-')}",f"admin:plansetinbound:{code}:{entry.get('id')}:{proto}")])
+   buttons.append([('لغو','admin:plan:'+code)])
+   return await c.message.answer('Inbound جدید پلن را انتخاب کنید:',reply_markup=kb(buttons))
+  if action.startswith('plansetinbound:'):
+   parts=action.split(':')
+   if len(parts)!=4: return await c.message.answer('درخواست تغییر Inbound نامعتبر است.')
+   code,iid_raw,proto=parts[1],parts[2],parts[3]
+   try:
+    iid=int(iid_raw); obj=await panel.get_inbound(iid)
+    if not obj.get('enable') or str(obj.get('protocol','')).lower()!=proto: raise ValueError('Inbound انتخابی فعال یا معتبر نیست.')
+    async with connect(cfg.database_path) as db:
+     cur=await db.execute('UPDATE plans SET protocol=?,inbound_id=? WHERE code=?',(proto,iid,code)); await db.commit()
+    if not cur.rowcount: raise ValueError('پلن پیدا نشد.')
+    return await c.message.answer(f'Inbound پلن به #{iid} تغییر کرد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
+   except Exception as e: return await c.message.answer('تغییر Inbound انجام نشد: '+escape(str(e)[:250]))
+  if action.startswith('plantransport:'):
+   code=action.split(':',1)[1]; rows=await all_plans(cfg.database_path); p=next((z for z in rows if z['code']==code),None)
+   if not p: return await c.message.answer('پلن پیدا نشد.')
+   if p['protocol']!='openvpn': return await c.message.answer('این گزینه فقط برای پلن OpenVPN است.')
+   return await c.message.answer('نوع اتصال پلن را انتخاب کنید:',reply_markup=kb([[('UDP',f'admin:plansettransport:{code}:udp'),('TCP',f'admin:plansettransport:{code}:tcp')],[('لغو','admin:plan:'+code)]]))
+  if action.startswith('plansettransport:'):
+   parts=action.split(':')
+   if len(parts)!=3 or parts[2] not in ('tcp','udp'): return await c.message.answer('درخواست نامعتبر است.')
+   code,transport=parts[1],parts[2]
+   async with connect(cfg.database_path) as db:
+    cur=await db.execute('UPDATE plans SET transport=? WHERE code=?',(transport,code)); await db.commit()
+   return await c.message.answer('نوع اتصال پلن ذخیره شد.' if cur.rowcount else 'پلن پیدا نشد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
+  if action=='branding':
+   name=await get_setting(cfg.database_path,'brand_name','AMIN SALES')
+   tagline=await get_setting(cfg.database_path,'brand_tagline','مدیریت یکپارچه فروش ربات تلگرام و وب‌پنل')
+   primary=await get_setting(cfg.database_path,'brand_primary','#37E8EF')
+   secondary=await get_setting(cfg.database_path,'brand_secondary','#A879FF')
+   public_url=(await get_setting(cfg.database_path,'brand_public_url','')).strip() or os.getenv('WEB_PUBLIC_URL','')
+   logo=await get_setting(cfg.database_path,'brand_logo_data','')
+   return await c.message.answer(
+    f"🎨 <b>شخصی‌سازی برند</b>\nنام: {escape(name)}\nشعار: {escape(tagline)}\nرنگ اصلی: <code>{escape(primary)}</code>\nرنگ دوم: <code>{escape(secondary)}</code>\nدامنه عمومی: <code>{escape(public_url or 'تنظیم نشده')}</code>\nلوگو: {'ثبت شده' if logo else 'ثبت نشده'}",
+    reply_markup=kb([[('✏️ نام برند','admin:brandname'),('✏️ شعار','admin:brandtagline')],[('🎨 رنگ اصلی','admin:brandprimary'),('🎨 رنگ دوم','admin:brandsecondary')],[('🌐 دامنه عمومی','admin:brandurl')],[('🖼 ارسال لوگو','admin:brandlogo'),('🗑 حذف لوگو','admin:brandclearlogo')],[('⬅️ بازگشت','admin:home')]])
+   )
+  if action=='brandname':
+   await state.set_state(Flow.brand_name); return await c.message.answer('نام برند را وارد کنید (۲ تا ۴۰ نویسه). لغو: /cancel')
+  if action=='brandtagline':
+   await state.set_state(Flow.brand_tagline); return await c.message.answer('شعار کوتاه برند را وارد کنید (حداکثر ۱۲۰ نویسه). لغو: /cancel')
+  if action=='brandprimary':
+   await state.set_state(Flow.brand_primary); return await c.message.answer('رنگ اصلی را با HEX وارد کنید؛ مثال #37E8EF. لغو: /cancel')
+  if action=='brandsecondary':
+   await state.set_state(Flow.brand_secondary); return await c.message.answer('رنگ دوم را با HEX وارد کنید؛ مثال #A879FF. لغو: /cancel')
+  if action=='brandurl':
+   await state.set_state(Flow.brand_public_url); return await c.message.answer('دامنه عمومی HTTPS پنل مشتری را وارد کنید یا برای استفاده از WEB_PUBLIC_URL مقدار /clear را بفرستید. لغو: /cancel')
+  if action=='brandlogo':
+   await state.set_state(Flow.brand_logo); return await c.message.answer('لوگوی PNG، JPEG یا WebP حداکثر ۲۵۰ کیلوبایت را به‌صورت عکس ارسال کنید. لغو: /cancel')
+  if action=='brandclearlogo':
+   await set_setting(cfg.database_path,'brand_logo_data',''); await set_setting(cfg.database_path,'brand_logo_mime','')
+   return await c.message.answer('لوگوی برند حذف شد.',reply_markup=kb([[('بازگشت به شخصی‌سازی برند','admin:branding')]]))
+  if action=='payment':
+   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
+   card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+   holder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+   status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
+   card_hint=('•••• •••• •••• '+str(card)[-4:] if len(str(card))>=4 else 'ثبت نشده')
+   return await c.message.answer(
+    f"💳 <b>تنظیمات پرداخت کارت‌به‌کارت</b>\nوضعیت: <b>{status}</b>\nشماره کارت: <code>{escape(card_hint)}</code>\nصاحب کارت: {escape(str(holder) or 'ثبت نشده')}\n\nمشتری هنگام خرید در ربات شماره کارت و مبلغ را می‌بیند و تصویر رسید را همان‌جا ارسال می‌کند. رسید در تلگرام و وب‌پنل برای بررسی مدیر نمایش داده می‌شود.",
+    reply_markup=kb([[('💳 تنظیم کارت‌به‌کارت','admin:cardpayment')],[('⬅️ بازگشت','admin:home')]])
+   )
+  if action=='cardpayment':
+   manual_enabled=await get_setting(cfg.database_path,'manual_payment_enabled','0')
+   card=await get_setting(cfg.database_path,'card_number','')
+   holder=await get_setting(cfg.database_path,'cardholder_name','')
+   instructions=await get_setting(cfg.database_path,'payment_instructions','')
+   status='🟢 فعال' if manual_enabled=='1' else '🔴 غیرفعال'
+   card_hint=('•••• •••• •••• '+card[-4:] if len(card)>=4 else 'ثبت نشده')
+   toggle=('admin:carddisable' if manual_enabled=='1' else 'admin:cardenable')
+   toggle_label=('⛔ غیرفعال‌کردن کارت‌به‌کارت' if manual_enabled=='1' else '🟢 فعال‌کردن کارت‌به‌کارت')
+   return await c.message.answer(
+    f"💳 <b>تنظیم کارت‌به‌کارت برای ربات و وب‌پنل</b>\nوضعیت: {status}\nشماره کارت: <code>{escape(card_hint)}</code>\nصاحب کارت: {escape(holder or 'ثبت نشده')}\nراهنما: {escape(instructions or 'ثبت نشده')}\n\nتا زمانی که مدیر رسید را بررسی و تأیید نکند، سرویسی تحویل نمی‌شود.",
+    reply_markup=kb([[('✏️ ثبت/تغییر شماره کارت','admin:cardnumber')],[('✏️ نام صاحب کارت','admin:cardholder')],[('📝 راهنمای پرداخت','admin:paymenttext')],[(toggle_label,toggle)],[('⬅️ بازگشت به پرداخت‌ها','admin:payment')]])
+   )
+  if action in ('cardenable','carddisable'):
+   if action=='cardenable':
+    card=await get_setting(cfg.database_path,'card_number','')
+    holder=await get_setting(cfg.database_path,'cardholder_name','')
+    digits=''.join(ch for ch in card if ch.isdigit())
+    if len(digits)!=16 or not holder.strip():
+     return await c.message.answer('برای فعال‌سازی ابتدا شماره کارت ۱۶ رقمی و نام صاحب کارت را کامل ثبت کنید.',reply_markup=kb([[('تنظیم کارت‌به‌کارت','admin:cardpayment')]]))
+    await set_setting(cfg.database_path,'manual_payment_enabled','1')
+    message='کارت‌به‌کارت برای ربات و وب‌پنل فعال شد؛ رسیدها در هر دو مسیر قابل بررسی هستند.'
+   else:
+    await set_setting(cfg.database_path,'manual_payment_enabled','0')
+    message='کارت‌به‌کارت غیرفعال شد؛ اطلاعات ذخیره‌شده حذف نشدند.'
+   return await c.message.answer(message,reply_markup=kb([[('مشاهده تنظیمات کارت‌به‌کارت','admin:cardpayment')],[('بازگشت به پرداخت‌ها','admin:payment')]]))
+  if action=='cardnumber':
+   await state.set_state(Flow.card_number)
+   return await c.message.answer('شماره کارت مقصد ۱۶ رقمی را ارسال کنید. برای لغو /cancel')
+  if action=='cardholder':
+   await state.set_state(Flow.cardholder)
+   return await c.message.answer('نام صاحب کارت را ارسال کنید (۲ تا ۱۰۰ نویسه). برای لغو /cancel')
+  if action=='paymenttext':
+   await state.set_state(Flow.payment_text)
+   return await c.message.answer('راهنمای پرداخت را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای لغو /cancel')
+  if action=='plans':
+   if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
+   async with connect(cfg.database_path) as db:
+    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled FROM representative_plans WHERE representative_id=? ORDER BY id DESC',(rid,))).fetchall()
+   lines=[]; buttons=[[('➕ ساخت پلن جدید','repplan:create')]]
+   for p in rows:
+    volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']}GB" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']}GB"))
+    price=(f"هر گیگ/ماه {int(p['price']):,}" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
+    lines.append(f"#{p['id']} · {escape(p['name'])} · {protocol_display_label(p['protocol'])} · {volume} · {p['months']} ماه · {price} · {'فعال' if p['enabled'] else 'غیرفعال'}")
+    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}")])
+   buttons.append([('بازگشت','repbot:home')])
+   return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
   if action=='home':
    x=await asyncio.to_thread(representative_dashboard,cfg.database_path,rid)
    if not x: return await c.message.answer('حساب نمایندگی غیرفعال است.')
@@ -1802,9 +1802,10 @@ async def main():
   if name=='/cancel': await state.clear(); return await m.answer('ساخت پلن لغو شد.')
   if not 2<=len(name)<=80: return await m.answer('نام پلن باید بین ۲ تا ۸۰ کاراکتر باشد.')
   await state.update_data(rep_plan_name=name)
-  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   import json
-  try: allowed=json.loads(rep['allowed_protocols_json'] or '[]') if rep else []
+  async with connect(cfg.database_path) as db:
+   row=await (await db.execute('SELECT allowed_protocols_json FROM representatives WHERE telegram_id=? AND active=1',(m.from_user.id,))).fetchone()
+  try: allowed=json.loads(row['allowed_protocols_json'] or '[]') if row else []
   except (TypeError,ValueError): allowed=[]
   options=[x for x in ('vless','l2tp','openvpn') if not allowed or x in [str(v).lower() for v in allowed]]
   buttons=[[(protocol_display_label(x),f'repplan:proto:{x}')] for x in options]
