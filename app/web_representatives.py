@@ -85,7 +85,7 @@ def _can(permission):
 def _rep_page(title, body):
     nav = (
         '<nav style="display:flex;gap:12px;flex-wrap:wrap;margin:15px 0">'
-        '<a href="/rep">داشبورد</a><a href="/rep/plans">پلن‌های من</a><a href="/rep/payments">روش پرداخت</a><a href="/rep/orders">سفارش‌های من</a>'
+        '<a href="/rep">داشبورد</a><a href="/rep/branding">برند من</a><a href="/rep/plans">پلن‌های من</a><a href="/rep/payments">روش پرداخت</a><a href="/rep/orders">سفارش‌های من</a>'
         '<a href="/rep/customers">مشتریان من</a><a href="/rep/accounts">اشتراک‌های من</a>'
         '<a href="/rep/finance">کیف پول و تسویه</a><a href="/rep/performance">عملکرد فروش</a><a href="/rep/password">تغییر رمز</a><a href="/logout">خروج</a></nav>'
     )
@@ -438,7 +438,8 @@ def representatives_admin():
             f'<form method="post" action="/representatives/{rid}/toggle" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
-            f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
+            f'<a class="pill" href="/representatives/{rid}/branding">برند نماینده</a> '
+            + f'<a class="pill" href="/representatives/{rid}/settings">تنظیمات و محدودیت‌ها</a> '
             + f'<a class="pill" href="/representatives/{rid}/finance">کیف پول و تسویه</a> '+ f'<a class="pill" href="/representatives/{rid}/payments">روش‌های پرداخت</a> '
             + f'<a class="pill" href="/representatives/{rid}/price-book">قیمت‌نامه اختصاصی</a> '
             + f'<a class="pill" href="/representatives/{rid}/performance">عملکرد فروش</a> '
