@@ -35,3 +35,19 @@ USERNAME_PROTOCOLS = frozenset({
     "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ssh"
 })
 GENERATED_CONFIG_PROTOCOLS = frozenset({"wg-c", "awg", "gre", "ssh"})
+
+
+# VPN-UI forks expose the same tunnel under different protocol identifiers.
+PROTOCOL_ALIASES = {
+    "wireguard": "wg-c",
+    "wireguard-go": "wg-c",
+    "wireguard-go-udp": "wg-c",
+    "amneziawg": "awg",
+    "amnezia-wg": "awg",
+    "v2ray": "vmess",
+}
+
+
+def normalize_protocol(value):
+    raw = str(value or "").strip().lower().replace("_", "-")
+    return PROTOCOL_ALIASES.get(raw, raw)
