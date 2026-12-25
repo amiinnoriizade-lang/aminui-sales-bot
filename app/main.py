@@ -1868,6 +1868,26 @@ async def main():
   data=await state.get_data()
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep or not permission_enabled(rep,'sales'): await state.clear(); return await m.answer('دسترسی نمایندگی فعال نیست.')
+  import json
+  async with connect(cfg.database_path) as db:
+   permissions=await (await db.execute('SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
+  try: allowed_protocols=json.loads(permissions['allowed_protocols_json'] or '[]') if permissions else []
+  except (TypeError,ValueError): allowed_protocols=[]
+  try: allowed_inbounds={int(x) for x in json.loads(permissions['allowed_inbounds_json'] or '[]')} if permissions else set()
+  except (TypeError,ValueError): allowed_inbounds=set()
+  protocol=str(data.get('rep_plan_protocol') or '').lower(); inbound_id=int(data.get('rep_plan_inbound',0))
+  if allowed_protocols and protocol not in [str(x).lower() for x in allowed_protocols]:
+   await state.clear(); return await m.answer('این پروتکل دیگر در قرارداد نمایندگی شما مجاز نیست.')
+  if protocol=='openvpn':
+   if inbound_id!=0: await state.clear(); return await m.answer('شناسه Inbound برای OpenVPN باید صفر باشد.')
+  else:
+   if inbound_id<=0 or (allowed_inbounds and inbound_id not in allowed_inbounds):
+    await state.clear(); return await m.answer('سرور انتخابی در دسترسی نمایندگی شما نیست.')
+   try: live=await panel.list_inbounds()
+   except Exception as exc:
+    await state.clear(); return await m.answer('بررسی سرور ناموفق بود: '+escape(str(exc)[:160]))
+   if not any(int(x.get('id') or 0)==inbound_id and str(x.get('protocol') or '').lower()==protocol for x in (live or []) if str(x.get('id') or '').isdigit()):
+    await state.clear(); return await m.answer('سرور انتخابی دیگر فعال یا معتبر نیست.')
   mode=data.get('rep_plan_mode','fixed'); volume=int(data.get('rep_plan_volume',0)); minimum=int(data.get('rep_plan_min_gb',max(1,volume))); maximum=int(data.get('rep_plan_max_gb',max(1,volume)))
   if mode=='fixed': minimum=maximum=max(1,volume)
   try:
