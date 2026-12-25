@@ -1663,7 +1663,7 @@ async def main():
     volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']}GB" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']}GB"))
     price=(f"هر گیگ/ماه {int(p['price']):,}" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
     lines.append(f"#{p['id']} · {escape(p['name'])} · {protocol_display_label(p['protocol'])} · {volume} · {p['months']} ماه · {price} · {'فعال' if p['enabled'] else 'غیرفعال'}")
-    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}")])
+    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
   if action=='home':
@@ -1756,6 +1756,26 @@ async def main():
     await db.execute("INSERT INTO representative_audit (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,'representative',?,?, 'representative_plan',?,?)",(int(rep['id']),str(rep['id']),'plan_enabled' if enabled else 'plan_disabled',str(plan_id),row['name']))
     await db.commit()
    return await c.message.answer('وضعیت پلن تغییر کرد.',reply_markup=kb([[('🧩 بازگشت به پلن‌های من','repbot:plans')]]))
+  if len(action)==3 and action[1]=='delete':
+   try: plan_id=int(action[2])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    row=await (await db.execute('SELECT name FROM representative_plans WHERE id=? AND representative_id=?',(plan_id,int(rep['id'])))).fetchone()
+   if not row: return await c.message.answer('پلن پیدا نشد یا متعلق به شما نیست.')
+   return await c.message.answer(
+    f"⚠️ حذف کامل پلن «{escape(row['name'])}»؟\nاین کار قابل بازگشت نیست. سفارش‌ها و سوابق قبلی حذف نمی‌شوند.",
+    reply_markup=kb([[('🗑 بله، حذف کامل',f'repplan:deleteconfirm:{plan_id}'),('انصراف','repbot:plans')]])
+   )
+  if len(action)==3 and action[1]=='deleteconfirm':
+   try: plan_id=int(action[2])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    row=await (await db.execute('SELECT name FROM representative_plans WHERE id=? AND representative_id=?',(plan_id,int(rep['id'])))).fetchone()
+    if not row: return await c.message.answer('پلن پیدا نشد یا قبلاً حذف شده است.')
+    await db.execute('DELETE FROM representative_plans WHERE id=? AND representative_id=?',(plan_id,int(rep['id'])))
+    await db.execute("INSERT INTO representative_audit (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail) VALUES(?,'representative',?,'plan_deleted','representative_plan',?,?)",(int(rep['id']),str(rep['id']),str(plan_id),row['name']))
+    await db.commit()
+   return await c.message.answer('پلن به‌طور کامل حذف شد؛ سفارش‌ها و سوابق قبلی حفظ شدند.',reply_markup=kb([[('🧩 بازگشت به پلن‌های من','repbot:plans')]]))
   if len(action)==3 and action[1]=='proto':
    protocol=normalize_protocol(action[2])
    if protocol not in SUPPORTED_PROTOCOLS: return await c.message.answer('ساخت پلن برای این پروتکل هنوز پشتیبانی نمی‌شود.')
