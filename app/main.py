@@ -1535,6 +1535,37 @@ async def main():
   await state.clear()
   return await m.answer('متن خوش‌آمدگویی ذخیره شد. از این پس در /start نمایش داده می‌شود.',reply_markup=kb([[('⚙️ منوی مدیریت','admin:home')]]))
 
+ @dp.message(Flow.rep_brand_name)
+ async def save_representative_brand_name(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear()
+   return await m.answer('تنظیم نام برند لغو شد.')
+  try:
+   value=validate_brand_name(raw)
+  except ValueError as exc:
+   return await m.answer(str(exc))
+  data=await state.get_data()
+  admin_rep_id=data.get('rep_brand_admin_id')
+  if admin_rep_id is not None:
+   if not admin(m.from_user.id):
+    await state.clear()
+    return await m.answer('دسترسی ندارید.')
+   rid=int(admin_rep_id)
+  else:
+   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+   if not rep:
+    await state.clear()
+    return await m.answer('حساب نمایندگی معتبر پیدا نشد.')
+   rid=int(rep['id'])
+  async with connect(cfg.database_path) as db:
+   cur=await db.execute("UPDATE representatives SET brand_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(value,rid))
+   await db.commit()
+  await state.clear()
+  if not cur.rowcount:
+   return await m.answer('نماینده پیدا نشد.')
+  await m.answer('نام برند اختصاصی ذخیره شد. از این پس مشتریان لینک شما این نام را در فروشگاه می‌بینند.',reply_markup=kb([[('🏢 پنل نماینده','repbot:home')],[('⚙️ مدیریت نمایندگان','admin:representatives')]] if admin(m.from_user.id) else [[('🏢 پنل نماینده','repbot:home')]]))
+
  @dp.message(Flow.brand_name)
  async def save_brand_name(m:Message,state):
   if not admin(m.from_user.id): await state.clear(); return
