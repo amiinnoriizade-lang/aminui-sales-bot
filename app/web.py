@@ -653,14 +653,11 @@ def plan_delete(code):
   if not exists:
    conn.rollback()
    abort(404)
-  has_orders=conn.execute("SELECT 1 FROM orders WHERE plan_code=? LIMIT 1",(code,)).fetchone()
-  if has_orders:
-   conn.rollback()
-   flash("این پلن سابقه سفارش دارد؛ برای حفظ سوابق، حذف نمی‌شود. می‌توانید آن را غیرفعال کنید.")
-   return redirect("/plans")
+  # Historical orders keep their own protocol/volume/month/price/inbound snapshots.
+  # Remove only the catalog entry so it disappears from management and sales lists.
   conn.execute("DELETE FROM plans WHERE code=?",(code,))
   conn.commit()
- flash("پلن با موفقیت حذف شد.")
+ flash("پلن از فهرست به‌طور کامل حذف شد؛ سفارش‌ها و سوابق قبلی بدون تغییر حفظ شدند.")
  return redirect("/plans")
 
 @app.errorhandler(400)
