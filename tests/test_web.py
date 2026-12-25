@@ -366,6 +366,29 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b'name="description"', response.data)
         self.assertIn("برای این پلن هنوز توضیحی ثبت نشده است.".encode(), response.data)
 
+    def test_plan_delete_is_available_in_web_panel(self):
+        page = self.client.get("/plans")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"/plans/basic/delete", page.data)
+        self.assertIn("حذف پلن".encode(), page.data)
+
+    def test_plan_delete_removes_only_unused_catalog_plan(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES('unused-plan','vless',4,5,1,50000,1,'udp','')")
+            db.commit()
+        response = self.client.post("/plans/unused-plan/delete", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM plans WHERE code='unused-plan'").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM orders WHERE id=7").fetchone())
+
+    def test_plan_with_order_history_cannot_be_deleted(self):
+        response = self.client.post("/plans/basic/delete", data={"_csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertIsNotNone(db.execute("SELECT 1 FROM plans WHERE code='basic'").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM orders WHERE plan_code='basic'").fetchone())
+
     def test_plan_description_can_be_saved_and_rendered_in_full(self):
         description = "مخصوص آیفون و روتر؛ برای اندروید از پلن VLESS استفاده کنید.\nپشتیبانی از اتصال هم‌زمان دو دستگاه."
         response = self.client.post("/plans/basic", data={
