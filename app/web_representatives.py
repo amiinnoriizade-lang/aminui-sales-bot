@@ -892,7 +892,7 @@ def representative_plans_page():
         volume = (f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB' if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
         price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
         body += (f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
-          f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form></td></tr>')
+          f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form> <form method="post" action="/rep/plans/{row["id"]}/delete" onsubmit="return confirm(\'این پلن برای همیشه حذف شود؟ سفارش‌های قبلی حفظ می‌شوند.\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="background:#9f3030">حذف کامل</button></form></td></tr>')
     body += '</table></div></section>'
     return _rep_page("پلن‌های اختصاصی من", body)
 
@@ -1086,6 +1086,32 @@ def representative_plan_toggle(plan_id):
         )
         conn.commit()
     flash("وضعیت پلن تغییر کرد.")
+    return redirect("/rep/plans")
+
+
+@app.post("/rep/plans/<int:plan_id>/delete")
+@rep_auth
+def representative_plan_delete(plan_id):
+    check()
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT name FROM representative_plans WHERE id=? AND representative_id=?",
+            (plan_id, _rep_id()),
+        ).fetchone()
+        if not row:
+            abort(404)
+        conn.execute(
+            "DELETE FROM representative_plans WHERE id=? AND representative_id=?",
+            (plan_id, _rep_id()),
+        )
+        conn.execute(
+            """INSERT INTO representative_audit
+            (representative_id,actor_type,actor_id,action,entity_type,entity_id,detail)
+            VALUES(?,'representative',?,'plan_deleted','representative_plan',?,?)""",
+            (_rep_id(), str(_rep_id()), str(plan_id), row["name"]),
+        )
+        conn.commit()
+    flash("پلن به‌طور کامل حذف شد؛ سفارش‌ها و سوابق قبلی حفظ شدند.")
     return redirect("/rep/plans")
 
 

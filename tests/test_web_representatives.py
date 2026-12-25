@@ -488,6 +488,60 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("Custom 20G", 120000, 20, 3, 0))
 
+    def test_rep_can_delete_own_plan_without_deleting_historical_orders(self):
+        with sqlite3.connect(self.path) as conn:
+            cur = conn.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(?, 'Delete Me', 'vless', 4, 10, 1, 'fixed', 10000)
+            """, (self.rep_a,))
+            plan_id = cur.lastrowid
+            conn.execute("""
+                INSERT INTO orders
+                (telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,
+                 representative_id,representative_plan_id)
+                VALUES(1001, ?, 'historical-user', 'vless', 4, 10, 1, 10000, ?, ?)
+            """, (f"rep-{plan_id}", self.rep_a, plan_id))
+            conn.commit()
+        response = self.client.post(
+            f"/rep/plans/{plan_id}/delete", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            plan = conn.execute(
+                "SELECT 1 FROM representative_plans WHERE id=?", (plan_id,)
+            ).fetchone()
+            order = conn.execute(
+                "SELECT representative_plan_id,username FROM orders WHERE representative_plan_id=?",
+                (plan_id,),
+            ).fetchone()
+            audit = conn.execute(
+                "SELECT action FROM representative_audit WHERE entity_id=? ORDER BY id DESC LIMIT 1",
+                (str(plan_id),),
+            ).fetchone()
+        self.assertIsNone(plan)
+        self.assertEqual(order, (plan_id, "historical-user"))
+        self.assertEqual(audit[0], "plan_deleted")
+
+    def test_rep_cannot_delete_another_representatives_plan(self):
+        with sqlite3.connect(self.path) as conn:
+            cur = conn.execute("""
+                INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
+                VALUES(?, 'Other Rep Plan', 'vless', 4, 10, 1, 'fixed', 10000)
+            """, (self.rep_b,))
+            plan_id = cur.lastrowid
+            conn.commit()
+        response = self.client.post(
+            f"/rep/plans/{plan_id}/delete", data={"_csrf": "test-csrf"}
+        )
+        self.assertEqual(response.status_code, 404)
+        with sqlite3.connect(self.path) as conn:
+            plan = conn.execute(
+                "SELECT representative_id FROM representative_plans WHERE id=?", (plan_id,)
+            ).fetchone()
+        self.assertEqual(plan[0], self.rep_b)
+
     def test_rep_can_create_plan_for_any_inbound_visible_in_own_panel(self):
         from unittest.mock import patch
         with sqlite3.connect(self.path) as conn:
