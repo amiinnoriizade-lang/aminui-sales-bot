@@ -902,7 +902,7 @@ def representative_plan_create():
     try:
         name = " ".join(request.form.get("name", "").split())
         description = request.form.get("description", "").strip()
-        protocol = request.form.get("protocol", "").strip().lower()
+        protocol = normalize_protocol(request.form.get("protocol", ""))
         inbound_id = int(request.form.get("inbound_id", "0"))
         volume_gb = int(request.form.get("volume_gb", "0"))
         months = int(request.form.get("months", "1"))
@@ -912,7 +912,7 @@ def representative_plan_create():
         max_gb = int(request.form.get("max_gb", "10000"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
-        if protocol not in ("vless", "l2tp", "openvpn"):
+        if protocol not in SUPPORTED_PROTOCOLS:
             raise ValueError("پروتکل پشتیبانی نمی‌شود.")
         if not 0 <= volume_gb <= 10000 or not 1 <= months <= 120:
             raise ValueError("حجم یا مدت پلن خارج از محدوده است.")
@@ -933,25 +933,21 @@ def representative_plan_create():
             ).fetchone()
             if not rep or not rep["active"]:
                 abort(403)
-            allowed_protocols = json.loads(rep["allowed_protocols_json"] or "[]")
+            allowed_protocols = {normalize_protocol(x) for x in json.loads(rep["allowed_protocols_json"] or "[]")}
             allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
-            if allowed_protocols and protocol not in {str(x).lower() for x in allowed_protocols}:
+            if allowed_protocols and protocol not in allowed_protocols:
                 raise ValueError("این پروتکل در دسترسی مدیر برای شما مجاز نیست.")
-            if protocol == "openvpn":
-                if inbound_id != 0:
-                    raise ValueError("برای OpenVPN شناسه Inbound باید صفر باشد.")
-            else:
-                live = fetch_live_inbounds() or []
-                live_by_id = {}
-                for item in live:
-                    try:
-                        live_by_id[int(item.get("id"))] = str(item.get("protocol") or "").lower()
-                    except (TypeError, ValueError):
-                        continue
-                if inbound_id <= 0 or live_by_id.get(inbound_id) != protocol:
-                    raise ValueError("Inbound انتخاب‌شده وجود ندارد یا با پروتکل پلن سازگار نیست.")
-                if allowed_inbounds and inbound_id not in allowed_inbounds:
-                    raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
+            live = fetch_live_inbounds() or []
+            live_by_id = {}
+            for item in live:
+                try:
+                    live_by_id[int(item.get("id"))] = (normalize_protocol(item.get("protocol")), bool(item.get("enable")))
+                except (TypeError, ValueError):
+                    continue
+            if inbound_id <= 0 or live_by_id.get(inbound_id) != (protocol, True):
+                raise ValueError("Inbound انتخاب‌شده وجود ندارد، غیرفعال است یا با پروتکل پلن سازگار نیست.")
+            if allowed_inbounds and inbound_id not in allowed_inbounds:
+                raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             cur = conn.execute(
                 """INSERT INTO representative_plans
                 (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
