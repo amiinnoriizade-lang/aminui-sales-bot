@@ -842,10 +842,6 @@ def representative_plans_page():
         rep = conn.execute("SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?", (_rep_id(),)).fetchone()
         rows = conn.execute("SELECT * FROM representative_plans WHERE representative_id=? ORDER BY id DESC", (_rep_id(),)).fetchall()
     if not rep: abort(403)
-    try: protocols = {normalize_protocol(x) for x in json.loads(rep["allowed_protocols_json"] or "[]")}
-    except (TypeError, ValueError): protocols = set()
-    try: allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
-    except (TypeError, ValueError): allowed_inbounds = set()
     try:
         import asyncio
         live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
@@ -860,26 +856,25 @@ def representative_plans_page():
         try: iid = int(item.get("id"))
         except (TypeError, ValueError): continue
         proto = normalize_protocol(item.get("protocol"))
-        if iid <= 0 or not item.get("enable"): continue
-        if proto not in SUPPORTED_PROTOCOLS: continue
-        if allowed_inbounds and iid not in allowed_inbounds: continue
-        if protocols and proto not in protocols: continue
+        if iid <= 0: continue
         available_protocols.add(proto)
-        label = f'#{iid} · {protocol_display_label(proto)} · {int(item.get("port") or 0)} · {str(item.get("remark") or item.get("tag") or "")}'
-        choices.append(f'<option value="{iid}" data-protocol="{escape(proto, quote=True)}">{escape(label)}</option>')
+        status = "فعال" if item.get("enable") else "غیرفعال"
+        label = f'#{iid} · {protocol_display_label(proto)} · {int(item.get("port") or 0)} · {status} · {str(item.get("remark") or item.get("tag") or "")}'
+        disabled = "" if item.get("enable") else " disabled"
+        choices.append(f'<option value="{iid}" data-protocol="{escape(proto, quote=True)}"{disabled}>{escape(label)}</option>')
     protocol_options = "".join(
         f'<option value="{escape(p, quote=True)}">{escape(protocol_display_label(p))}</option>'
         for p in sorted(available_protocols)
     )
-    inbound_options = "".join(choices) or '<option value="">هیچ Inbound فعال و مجازی پیدا نشد</option>'
+    inbound_options = "".join(choices) or '<option value="">هیچ Inboundی در حساب VPN-UI متصل پیدا نشد</option>'
     body = (
         '<section class="glass panel"><h3>ساخت پلن اختصاصی</h3>'
-        f'<p>فقط Inboundهای فعال و مجاز حساب VPN-UI خودتان نمایش داده می‌شوند. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>{("<p>خطای دریافت Inboundها: " + escape(inbound_error) + "</p>") if inbound_error else ""}'
+        f'<p>تمام Inboundهای واقعی حساب VPN-UI خودتان نمایش داده می‌شوند؛ Inbound غیرفعال فقط جهت مشاهده است. قیمت و پلن‌های این بخش مستقل از تعرفه اصلی فروشگاه هستند.</p>{("<p>خطای دریافت Inboundها: " + escape(inbound_error) + "</p>") if inbound_error else ""}'
         '<form method="post" action="/rep/plans" class="form-grid" id="rep-plan-form">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" placeholder="مثلاً v2ray-50gig" required></div>'
         '<div><label>پروتکل</label><select class="field" name="protocol" id="rep-protocol" required>' + protocol_options + '</select></div>' +
-        '<div class="wide"><label>سرور / Inbound</label><select class="field" name="inbound_id" id="rep-inbound" required>' + inbound_options + '</select><small>فقط سرورهایی نمایش داده می‌شوند که مدیر برای شما مجاز کرده است.</small></div>' +
+        '<div class="wide"><label>سرور / Inbound</label><select class="field" name="inbound_id" id="rep-inbound" required>' + inbound_options + '</select><small>فهرست دقیقاً از Inboundهای حساب متصل شما خوانده می‌شود.</small></div>' +
         '<div class="wide"><label>نوع پلن</label><div style="display:flex;gap:12px;flex-wrap:wrap"><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="fixed" checked> پلن ثابت</label><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="per_gb"> پلن حجمی (انتخاب حجم توسط مشتری)</label></div></div>'
         '<div id="rep-fixed-fields"><label>حجم پلن (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="50"></div>'
         '<div id="rep-volume-fields" style="display:none"><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="10"></div>'
@@ -938,10 +933,6 @@ def representative_plan_create():
             ).fetchone()
             if not rep or not rep["active"]:
                 abort(403)
-            allowed_protocols = {normalize_protocol(x) for x in json.loads(rep["allowed_protocols_json"] or "[]")}
-            allowed_inbounds = {int(x) for x in json.loads(rep["allowed_inbounds_json"] or "[]")}
-            if allowed_protocols and protocol not in allowed_protocols:
-                raise ValueError("این پروتکل در دسترسی مدیر برای شما مجاز نیست.")
             import asyncio
             live = asyncio.run(list_representative_inbounds(load_config(), _rep_id())) or []
             live_by_id = {}
@@ -952,8 +943,6 @@ def representative_plan_create():
                     continue
             if inbound_id <= 0 or live_by_id.get(inbound_id) != (protocol, True):
                 raise ValueError("Inbound انتخاب‌شده وجود ندارد، غیرفعال است یا با پروتکل پلن سازگار نیست.")
-            if allowed_inbounds and inbound_id not in allowed_inbounds:
-                raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             cur = conn.execute(
                 """INSERT INTO representative_plans
                 (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
@@ -1033,7 +1022,7 @@ def representative_plan_edit(plan_id):
             raise ValueError("قیمت پلن نامعتبر است.")
         with closing(db()) as conn:
             row = conn.execute(
-                """SELECT p.protocol,r.allowed_inbounds_json FROM representative_plans p
+                """SELECT p.protocol FROM representative_plans p
                 JOIN representatives r ON r.id=p.representative_id
                 WHERE p.id=? AND p.representative_id=? AND r.active=1""",
                 (plan_id, _rep_id()),
@@ -1050,12 +1039,6 @@ def representative_plan_edit(plan_id):
                     continue
             if inbound_id <= 0 or live_by_id.get(inbound_id) != (normalize_protocol(row["protocol"]), True):
                 raise ValueError("Inbound انتخاب‌شده معتبر یا فعال نیست.")
-            try:
-                allowed = {int(x) for x in json.loads(row["allowed_inbounds_json"] or "[]")}
-            except (TypeError, ValueError):
-                allowed = set()
-            if allowed and inbound_id not in allowed:
-                raise ValueError("این Inbound از طرف مدیر برای شما مجاز نشده است.")
             conn.execute(
                 """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
                 volume_gb=?,min_gb=?,max_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
