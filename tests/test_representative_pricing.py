@@ -186,7 +186,7 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
                 self.path, 500, plan_id, "too-small-volume", volume_gb=2
             )
 
-    async def test_custom_plan_inbound_must_be_allowed(self):
+    async def test_custom_plan_sale_uses_selected_live_inbound_not_legacy_allowlist(self):
         from app.db import add_representative_plan_order
         async with connect(self.path) as db:
             await db.execute("UPDATE representatives SET allowed_inbounds_json='[5]' WHERE id=1")
@@ -195,11 +195,17 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
             await db.execute("""
                 INSERT INTO representative_plans
                 (representative_id,name,protocol,inbound_id,volume_gb,months,pricing_mode,price)
-                VALUES(1,'Wrong Inbound','vless',99,10,1,'fixed',100000)
+                VALUES(1,'Visible Inbound','vless',99,10,1,'fixed',100000)
             """)
             await db.commit()
-        with self.assertRaisesRegex(ValueError, "Inbound"):
-            await add_representative_plan_order(self.path, 500, 1, "wrong-inbound")
+        order_id, _ = await add_representative_plan_order(
+            self.path, 500, 1, "visible-inbound"
+        )
+        async with connect(self.path) as db:
+            row = await (await db.execute(
+                "SELECT inbound_id FROM orders WHERE id=?", (order_id,)
+            )).fetchone()
+        self.assertEqual(row["inbound_id"], 99)
 
     async def test_custom_plan_sale_has_full_profit_and_no_commission(self):
         from app.db import add_representative_plan_order, attach_receipt, claim_order, finish_order

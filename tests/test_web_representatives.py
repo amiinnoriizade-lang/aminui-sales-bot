@@ -488,7 +488,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("Custom 20G", 120000, 20, 3, 0))
 
-    def test_rep_cannot_create_plan_on_inbound_not_allowed_by_admin(self):
+    def test_rep_can_create_plan_for_any_inbound_visible_in_own_panel(self):
         from unittest.mock import patch
         with sqlite3.connect(self.path) as conn:
             conn.execute(
@@ -500,7 +500,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             {"id": 4, "protocol": "vless", "enable": True},
         ]):
             response = self.client.post("/rep/plans", data={
-                "_csrf": "test-csrf", "name": "Forbidden", "description": "",
+                "_csrf": "test-csrf", "name": "Visible Inbound", "description": "",
                 "protocol": "vless", "inbound_id": "4", "volume_gb": "10",
                 "months": "1", "pricing_mode": "fixed", "price": "10000",
             })
@@ -510,7 +510,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
                 "SELECT COUNT(*) FROM representative_plans WHERE representative_id=?",
                 (self.rep_a,),
             ).fetchone()[0]
-        self.assertEqual(count, 0)
+        self.assertEqual(count, 1)
 
 
     def test_rep_can_manage_own_card_payment_method(self):
