@@ -3,6 +3,7 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import AsyncMock
 
 os.environ.setdefault("WEB_ADMIN_PASSWORD", "test-only-password")
 os.environ.setdefault("WEB_ADMIN_USER", "test")
