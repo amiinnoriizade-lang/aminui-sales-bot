@@ -299,3 +299,12 @@ def create_tenant_checkout_link(db_path, order_id, provider, owner_type, owner_i
         raise
     finally:
         conn.close()
+
+
+def initialize_tenant_gateway_storage(db_path):
+    conn = sqlite3.connect(str(db_path), timeout=15)
+    try:
+        ensure_tenant_gateway_payment_table(conn)
+        conn.commit()
+    finally:
+        conn.close()
