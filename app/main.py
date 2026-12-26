@@ -1438,46 +1438,6 @@ async def main():
   if action.startswith('svcdelconfirm:'):
    code=action.split(':',1)[1]; n=await delete_dynamic_service(cfg.database_path,code)
    return await c.message.answer('سرویس غیرفعال شد؛ سوابق آن حفظ شدند.' if n else 'سرویس پیدا نشد.',reply_markup=kb([[('مدیریت سرویس‌ها','admin:services')]]))
-  if action=='quota':
-   try:
-    opt=await asyncio.to_thread(rep_quota_options,cfg.database_path)
-    rows=[]
-    if opt['custom_enabled']: rows.append([('خرید حجم دلخواه','repbot:quota_custom')])
-    for p in opt['packages']: rows.append([(f"{p['name']} · {p['volume_gb']} GB · {int(p['price_toman']):,} تومان",f"repbot:quota_pkg:{p['id']}")])
-    pending_receipts=await asyncio.to_thread(rep_quota_awaiting_receipts,cfg.database_path,rid,20)
-    if pending_receipts: rows.append([('🧾 ارسال رسید سفارش قبلی','repbot:quota_receipts')])
-    rows.append([('بازگشت','repbot:home')])
-    if not opt['custom_enabled'] and not opt['packages']: return await c.message.answer('مدیر هنوز قیمت یا بسته خرید اعتبار تعریف نکرده است.')
-    return await c.message.answer(f"خرید اعتبار Reseller VPN-UI\nقیمت هر GB: {opt['price_per_gb']:,} تومان\nمحدوده خرید دلخواه: {opt['min_gb']} تا {opt['max_gb']} GB\nاین اعتبار به سهمیه فروش خود شما اضافه می‌شود، نه به اکانت مشتری.",reply_markup=kb(rows))
-   except Exception as exc: return await c.message.answer('دریافت شرایط خرید ناموفق بود: '+escape(str(exc)[:200]))
-  if action=='quota_receipts':
-   items=await asyncio.to_thread(rep_quota_awaiting_receipts,cfg.database_path,rid,20)
-   if not items: return await c.message.answer('سفارش در انتظار رسید ندارید.')
-   rows=[]
-   for item in items:
-    label=f"#{item['id']} · {item['volume_gb']} GB · {int(item['amount']):,} تومان"
-    rows.append([(label,f"repbot:quota_receipt:{item['id']}")])
-   rows.append([('بازگشت','repbot:quota')])
-   return await c.message.answer('سفارشی را که می‌خواهید رسیدش را ارسال کنید انتخاب کنید:',reply_markup=kb(rows))
-  if action.startswith('quota_receipt:'):
-   try: oid=int(action.split(':',1)[1])
-   except ValueError: return await c.message.answer('شناسه سفارش نامعتبر است.')
-   items=await asyncio.to_thread(rep_quota_awaiting_receipts,cfg.database_path,rid,50)
-   if not any(int(x['id'])==oid for x in items): return await c.message.answer('این سفارش در انتظار رسید نیست یا متعلق به شما نیست.')
-   await state.update_data(rep_quota_order_id=oid); await state.set_state(Flow.rep_quota_receipt)
-   return await c.message.answer(f'تصویر رسید پرداخت سفارش #{oid} را ارسال کنید. لغو: /cancel')
-  if action=='quota_custom':
-   opt=await asyncio.to_thread(rep_quota_options,cfg.database_path)
-   if not opt['custom_enabled']: return await c.message.answer('خرید حجم دلخواه فعال نیست.')
-   await state.set_state(Flow.rep_quota_amount)
-   return await c.message.answer(f"حجم موردنظر را به GB و عدد صحیح وارد کنید (حداقل {opt['min_gb']}، حداکثر {opt['max_gb']}). لغو: /cancel")
-  if action.startswith('quota_pkg:'):
-   try: package_id=int(action.split(':',1)[1])
-   except ValueError: return await c.message.answer('شناسه بسته نامعتبر است.')
-   try:
-    oid,info=await asyncio.to_thread(create_rep_quota_order,cfg.database_path,rid,None,package_id)
-    return await send_rep_quota_payment(c.message,oid,info,state)
-   except Exception as exc: return await c.message.answer('ثبت سفارش اعتبار ناموفق بود: '+escape(str(exc)[:220]))
   if action=='plans':
    rows=await all_plans(cfg.database_path); buttons=[]
    for p in rows:
@@ -2045,6 +2005,46 @@ async def main():
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id)
   if not rep: return await c.message.answer('حساب نمایندگی فعال و متصل به تلگرام پیدا نشد.')
   rid=int(rep['id']); action=c.data.split(':',1)[1]
+  if action=='quota':
+   try:
+    opt=await asyncio.to_thread(rep_quota_options,cfg.database_path)
+    rows=[]
+    if opt['custom_enabled']: rows.append([('خرید حجم دلخواه','repbot:quota_custom')])
+    for p in opt['packages']: rows.append([(f"{p['name']} · {p['volume_gb']} GB · {int(p['price_toman']):,} تومان",f"repbot:quota_pkg:{p['id']}")])
+    pending_receipts=await asyncio.to_thread(rep_quota_awaiting_receipts,cfg.database_path,rid,20)
+    if pending_receipts: rows.append([('🧾 ارسال رسید سفارش قبلی','repbot:quota_receipts')])
+    rows.append([('بازگشت','repbot:home')])
+    if not opt['custom_enabled'] and not opt['packages']: return await c.message.answer('مدیر هنوز قیمت یا بسته خرید اعتبار تعریف نکرده است.')
+    return await c.message.answer(f"خرید اعتبار Reseller VPN-UI\nقیمت هر GB: {opt['price_per_gb']:,} تومان\nمحدوده خرید دلخواه: {opt['min_gb']} تا {opt['max_gb']} GB\nاین اعتبار به سهمیه فروش خود شما اضافه می‌شود، نه به اکانت مشتری.",reply_markup=kb(rows))
+   except Exception as exc: return await c.message.answer('دریافت شرایط خرید ناموفق بود: '+escape(str(exc)[:200]))
+  if action=='quota_receipts':
+   items=await asyncio.to_thread(rep_quota_awaiting_receipts,cfg.database_path,rid,20)
+   if not items: return await c.message.answer('سفارش در انتظار رسید ندارید.')
+   rows=[]
+   for item in items:
+    label=f"#{item['id']} · {item['volume_gb']} GB · {int(item['amount']):,} تومان"
+    rows.append([(label,f"repbot:quota_receipt:{item['id']}")])
+   rows.append([('بازگشت','repbot:quota')])
+   return await c.message.answer('سفارشی را که می‌خواهید رسیدش را ارسال کنید انتخاب کنید:',reply_markup=kb(rows))
+  if action.startswith('quota_receipt:'):
+   try: oid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه سفارش نامعتبر است.')
+   items=await asyncio.to_thread(rep_quota_awaiting_receipts,cfg.database_path,rid,50)
+   if not any(int(x['id'])==oid for x in items): return await c.message.answer('این سفارش در انتظار رسید نیست یا متعلق به شما نیست.')
+   await state.update_data(rep_quota_order_id=oid); await state.set_state(Flow.rep_quota_receipt)
+   return await c.message.answer(f'تصویر رسید پرداخت سفارش #{oid} را ارسال کنید. لغو: /cancel')
+  if action=='quota_custom':
+   opt=await asyncio.to_thread(rep_quota_options,cfg.database_path)
+   if not opt['custom_enabled']: return await c.message.answer('خرید حجم دلخواه فعال نیست.')
+   await state.set_state(Flow.rep_quota_amount)
+   return await c.message.answer(f"حجم موردنظر را به GB و عدد صحیح وارد کنید (حداقل {opt['min_gb']}، حداکثر {opt['max_gb']}). لغو: /cancel")
+  if action.startswith('quota_pkg:'):
+   try: package_id=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه بسته نامعتبر است.')
+   try:
+    oid,info=await asyncio.to_thread(create_rep_quota_order,cfg.database_path,rid,None,package_id)
+    return await send_rep_quota_payment(c.message,oid,info,state)
+   except Exception as exc: return await c.message.answer('ثبت سفارش اعتبار ناموفق بود: '+escape(str(exc)[:220]))
   if action=='plans':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
    async with connect(cfg.database_path) as db:
