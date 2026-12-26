@@ -29,7 +29,7 @@ from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from .order_labels import protocol_display_label
 from .representative_panel import list_representative_inbounds
 from .security import SecretBox
-from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link
+from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
 from .vpnui import VPNUIClient
 
 
@@ -447,12 +447,15 @@ def representatives_admin():
         linked_bots = conn.execute(
             "SELECT representative_id,bot_username,active FROM representative_telegram_bots"
         ).fetchall()
+    from .telegram_identity import resolve_bot_username
+    main_bot_name = resolve_bot_username()
     bot_by_rep = {int(item["representative_id"]): item for item in linked_bots}
     for row in rows:
         rid = int(row["id"])
         assigned_bot = bot_by_rep.get(rid)
-        bot_name = (assigned_bot["bot_username"] or "").strip().lstrip("@") if assigned_bot and assigned_bot["active"] else ""
-        link = representative_referral_link(bot_name, row["referral_code"]) or f"ربات اختصاصی متصل نیست · کد: {row['referral_code']}"
+        registered_bot_name = (assigned_bot["bot_username"] or "") if assigned_bot and assigned_bot["active"] else ""
+        bot_name = referral_bot_username(registered_bot_name, main_bot_name)
+        link = representative_referral_link(bot_name, row["referral_code"]) or f"ref_{row['referral_code']}"
         status = "فعال" if row["active"] else "معلق"
         html += (
             f'<tr><td>{rid}</td><td>{escape(row["display_name"])}</td>'
@@ -2480,7 +2483,10 @@ def representative_bot_self():
         row = conn.execute("SELECT bot_username,active FROM representative_telegram_bots WHERE representative_id=?", (rid,)).fetchone()
         rep = conn.execute("SELECT referral_code FROM representatives WHERE id=?", (rid,)).fetchone()
     status = ("متصل · @" + escape(row["bot_username"]) if row and row["active"] else "هنوز متصل نشده")
-    referral_url = representative_referral_link(row["bot_username"], rep["referral_code"]) if row and row["bot_username"] and rep else None
+    from .telegram_identity import resolve_bot_username
+    registered_bot_name = row["bot_username"] if row and row["active"] else ""
+    referral_bot_name = referral_bot_username(registered_bot_name, resolve_bot_username())
+    referral_url = representative_referral_link(referral_bot_name, rep["referral_code"]) if rep else None
     link = (f'<p>لینک اختصاصی ارجاع مشتریان: <a href="{escape(referral_url, quote=True)}" target="_blank" rel="noopener">{escape(referral_url)}</a></p>' if referral_url else "")
     body = (
         '<section class="glass panel"><h3>🤖 ربات اختصاصی تلگرام</h3>'
