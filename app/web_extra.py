@@ -719,6 +719,8 @@ def dynamic_service_admin():
            '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div>'
            '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="1" required></div>'
            '<div><label>حداکثر حجم (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="1000" value="100" required></div>'
+           '<div><label>آستانه تخفیف حجمی (GB؛ صفر = غیرفعال)</label><input class="field" type="number" name="discount_from_gb" min="0" max="10000" value="50"></div>'
+           '<div><label>نرخ هر گیگ از آستانه به بالا (تومان)</label><input class="field" type="number" name="discount_rate" min="0" max="10000000" value="7500"></div>'
            '<div class="wide"><label>توضیحات سرویس (اختیاری، حداکثر ۱۰۰۰ نویسه)</label><textarea class="field" name="description" maxlength="1000" rows="3" placeholder="مثلاً مناسب اندروید و ویندوز"></textarea></div>'
            '<div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>'
            '<div><button class="btn" '+("disabled" if not saleable else "")+'>＋ افزودن سرویس حجمی</button></div></form>'
