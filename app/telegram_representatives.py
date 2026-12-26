@@ -416,7 +416,7 @@ def submit_representative_application(path: str, telegram_id: int, full_name: st
                     raise ValueError("تعداد اکانت در محدوده پلن نمایندگی نیست.")
             elif selected_plan["plan_type"] == "volume":
                 max_gb = int(selected_plan["max_gb"] or 0)
-                if int(requested_quantity) < int(selected_plan["min_gb"]) or (max_gb and int(requested_quantity) > max_gb):
+                if int(requested_quantity) < int(selected_plan["min_gb"]) or int(requested_quantity) > 10**9 or (max_gb and int(requested_quantity) > max_gb):
                     conn.rollback()
                     raise ValueError("حجم در محدوده پلن حجمی نمایندگی نیست.")
             else:
@@ -511,7 +511,7 @@ def review_representative_application(path: str, application_id: int, approve: b
                     amount = int(plan["price_per_account"]) * quantity
                 else:
                     max_gb = int(plan["max_gb"] or 0)
-                    if quantity < int(plan["min_gb"]) or (max_gb and quantity > max_gb):
+                    if quantity < int(plan["min_gb"]) or quantity > 10**9 or (max_gb and quantity > max_gb):
                         conn.rollback()
                         raise ValueError("حجم درخواستی با محدوده فعلی پلن حجمی سازگار نیست.")
                     amount = int(plan["price_per_gb_month"]) * quantity * int(plan["duration_months"])
