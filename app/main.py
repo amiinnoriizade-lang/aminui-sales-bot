@@ -557,12 +557,20 @@ async def main():
   cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
   paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
   digits=''.join(ch for ch in str(card_number) if ch.isdigit())
-  if len(digits)!=16 or not str(cardholder).strip():
+  async with connect(cfg.database_path) as db:
+   manager_gateway_providers=[str(x['provider']) for x in await (await db.execute(
+    "SELECT provider FROM tenant_gateway_configs WHERE owner_type='manager' AND owner_id=0 AND enabled=1 ORDER BY provider")).fetchall()]
+  choices=[]
+  if len(digits)==16 and str(cardholder).strip():
+   choices.append([('💳 کارت‌به‌کارت',f'paymethod:card:{oid}')])
+  gateway_labels={'idpay':'آیدی‌پی','payping':'پی‌پینگ','nextpay':'نکست‌پی','vandar':'وند‌ار'}
+  for provider in manager_gateway_providers:
+   choices.append([(f'🏦 پرداخت آنلاین · {gateway_labels.get(provider,provider)}',f'paygateway:{oid}:{provider}')])
+  if not choices:
    await state.clear()
-   return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه تکمیل شود.')
-  await state.set_state(Flow.receipt)
-  card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+   return await m.answer('پرداخت فعلاً آماده نیست؛ مدیر باید کارت یا حداقل یک درگاه بانکی فعال کند.')
+  await state.set_state(Flow.payment_choice)
+  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\nروش پرداخت را انتخاب کنید:',reply_markup=kb(choices))
 
  @dp.callback_query(F.data.startswith('reppay:'))
  async def representative_payment_choice(c:CallbackQuery,state):
