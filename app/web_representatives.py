@@ -337,7 +337,7 @@ def representative_contract_assign():
                 amount = int(plan["price_per_account"]) * quantity
             else:
                 max_gb = int(plan["max_gb"] or 0)
-                if quantity < int(plan["min_gb"]) or (max_gb and quantity > max_gb):
+                if quantity < int(plan["min_gb"]) or quantity > 10**9 or (max_gb and quantity > max_gb):
                     raise ValueError("حجم باید در محدوده مجاز پلن حجمی باشد.")
                 amount = int(plan["price_per_gb_month"]) * quantity * int(plan["duration_months"])
             if amount <= 0 or amount > 10**12:
