@@ -237,7 +237,7 @@ async def main():
    rep_contract_plan_type=plan['plan_type'],rep_contract_min=int(plan['min_accounts']),
    rep_contract_max=int(plan['max_accounts']),rep_contract_min_gb=int(plan['min_gb']),
    rep_contract_max_gb=int(plan['max_gb'] or 0),
-   rep_contract_unit_price=int(plan['price'] if plan['plan_type']=='monthly' else (plan['price_per_account'] if plan['plan_type']=='per_account' else plan['price_per_gb_month')),
+   rep_contract_unit_price=int(plan['price'] if plan['plan_type']=='monthly' else (plan['price_per_account'] if plan['plan_type']=='per_account' else plan['price_per_gb_month'])),
    rep_contract_duration=int(plan['duration_months']))
   if plan['plan_type'] in ('per_account','volume'):
    await state.set_state(Flow.rep_application_quantity)
@@ -314,7 +314,7 @@ async def main():
    contract=creds.get('contract')
    contract_line=(f'\nپلن: {escape(contract["plan_name"])} · {contract["duration_months"]} ماه · '
     f'{contract["amount"]:,} تومان · انقضا: {escape(contract["expires_at"][:10])}'
-    + (f' · ظرفیت {contract["quantity"]} اکانت' if contract["plan_type"]=="per_account" else ' · ساخت اکانت نامحدود') ) if contract else ''
+    + (f' · ظرفیت {contract["quantity"]} اکانت' if contract["plan_type"]=="per_account" else (f' · حجم {contract["quantity"]} GB' if contract["plan_type"]=="volume" else ' · ساخت اکانت نامحدود')) ) if contract else ''
    message=(f'درخواست نمایندگی شما تأیید شد.\nنام کاربری پنل: <code>{escape(creds["username"])}</code>\n'
     f'رمز عبور موقت: <code>{escape(creds["password"])}</code>\nکد معرفی: <code>{escape(creds["referral_code"])}</code>'
     f'{contract_line}\nاین رمز را در جای امن نگه دارید و پس از ورود تغییر دهید.')
