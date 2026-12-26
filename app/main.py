@@ -2026,6 +2026,17 @@ async def main():
    msg=(f"🏢 <b>{escape(rep['display_name'])}</b>\nمشتریان: {x['customers']} | سفارش‌ها: {x['orders']}\n"
     f"اشتراک فعال: {x['active_accounts']}\nفروش قطعی: {x['sales']:,} تومان\nکمیسیون: {x['commission']:,} تومان\n"
     f"کیف پول: {x['wallet']:,} | قابل تسویه: {x['available']:,} تومان")
+   rb=x.get('reseller_balance')
+   if rb:
+    if rb['unlimited']:
+     msg += "\nاعتبار حجم VPN-UI: نامحدود"
+    else:
+     msg += (f"\nاعتبار کل VPN-UI: {rb['allowance_gb']:,.2f} GB"
+      f"\nحجم تخصیص‌یافته: {rb['spent_gb']:,.2f} GB"
+      f"\nمانده قابل تخصیص: {rb['available_gb']:,.2f} GB")
+   else:
+    msg += "\n⚠️ همگام‌سازی اعتبار VPN-UI ناموفق است؛ مانده فعلی قابل تأیید نیست."
+   msg += "\nاین عدد حجم تخصیص‌یافته از اعتبار است، نه مصرف ترافیک کاربران."
    return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
   if action=='orders':
    if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')

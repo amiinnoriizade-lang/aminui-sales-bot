@@ -6,6 +6,7 @@ by an administrator. Financial mutations reuse the shared audited ledger helpers
 from __future__ import annotations
 
 import calendar
+import asyncio
 import hashlib
 import json
 import secrets
@@ -14,6 +15,8 @@ from datetime import datetime, timezone
 from contextlib import closing
 
 from .resellers import ensure_schema, hash_password
+from .representative_panel import representative_reseller_balance
+from .config import load_config
 from .plan_catalog import ensure_plan_catalog_schema, manager_plan_catalog_filter
 from .representative_finance import (
     available_balance,
@@ -82,7 +85,18 @@ def dashboard(path: str, representative_id: int):
             "available": available_balance(conn, rid),
             "credit_limit": int(rep["credit_limit"] or 0),
         }
-        return {"representative": _dict(rep), **{k: int(v or 0) for k, v in values.items()}}
+        result = {"representative": _dict(rep), **{k: int(v or 0) for k, v in values.items()}}
+    # dashboard() is called via asyncio.to_thread from the Telegram handler;
+    # use VPN-UI as the sole source of truth for shared allocated volume.
+    try:
+        result["reseller_balance"] = asyncio.run(
+            representative_reseller_balance(load_config(), rid)
+        )
+        result["reseller_balance_error"] = ""
+    except Exception as exc:
+        result["reseller_balance"] = None
+        result["reseller_balance_error"] = str(exc)[:180]
+    return result
 
 
 def representative_orders(path: str, representative_id: int, limit: int = 20):
