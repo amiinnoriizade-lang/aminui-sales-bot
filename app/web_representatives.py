@@ -1996,9 +1996,16 @@ def representative_settings_save(rep_id):
             raise ValueError("درصد افزایش یا تخفیف نامعتبر است.")
         if not 0 <= commission <= 50:
             raise ValueError("درصد کمیسیون باید بین صفر تا ۵۰ باشد.")
-        price_rules_json = json.dumps(
-            {"markup_percent": markup, "discount_percent": discount}
-        )
+        with closing(db()) as conn:
+            existing_rules_row = conn.execute(
+                "SELECT price_rules_json FROM representatives WHERE id=?", (rep_id,)
+            ).fetchone()
+        try:
+            price_rules = json.loads(existing_rules_row["price_rules_json"] or "{}") if existing_rules_row else {}
+        except (TypeError, ValueError):
+            price_rules = {}
+        price_rules.update({"markup_percent": markup, "discount_percent": discount})
+        price_rules_json = json.dumps(price_rules, ensure_ascii=False)
         values = (
             json.dumps(permissions, ensure_ascii=False),
             price_rules_json,
