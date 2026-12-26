@@ -137,7 +137,7 @@ def representative_contract_plans_admin():
         '<div><label>قیمت کل پنل ماهانه نامحدود (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
         '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
         '<div data-contract-account-fields hidden><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
-        '<div data-contract-account-fields hidden><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
+        '<div data-contract-account-fields hidden><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="0" value="1000"></div>'
         '<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="0"></div>'
         '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="100"></div>'
         '<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="0"></div>'
@@ -148,7 +148,7 @@ def representative_contract_plans_admin():
         if p["plan_type"] == "monthly":
             amount, bounds, kind = f'{int(p["price"]):,} تومان', "—", "اشتراکی نامحدود"
         elif p["plan_type"] == "per_account":
-            amount, bounds, kind = f'{int(p["price_per_account"]):,} تومان / اکانت', f'{p["min_accounts"]} تا {p["max_accounts"]} اکانت', "تعداد اکانت"
+            amount, bounds, kind = f'{int(p["price_per_account"]):,} تومان / اکانت', (f'حداقل {p["min_accounts"]} · بدون سقف' if int(p["max_accounts"] or 0)==0 else f'{p["min_accounts"]} تا {p["max_accounts"]} اکانت'), "تعداد اکانت"
         else:
             amount = f'{int(p["price_per_gb_month"]):,} تومان / GB / ماه'
             bounds = f'حداقل {p["min_gb"]} GB · ' + (f'حداکثر {p["max_gb"]} GB' if int(p["max_gb"] or 0) else 'بدون سقف')
@@ -203,7 +203,7 @@ def representative_contract_plan_create():
                 raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
             rate, minimum, maximum, gb_rate, min_gb, max_gb = 0, 1, 1, 0, 1, 0
         elif plan_type == "per_account":
-            if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
+            if not 1 <= rate <= 10**12 or not 1 <= minimum <= 100000 or (maximum != 0 and not minimum <= maximum <= 100000):
                 raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
             price, gb_rate, min_gb, max_gb = 0, 0, 1, 0
         elif plan_type == "volume":
@@ -241,7 +241,7 @@ def representative_contract_plan_edit_page(plan_id):
         f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
         f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
         f'<div data-contract-account-fields hidden><label>حداقل تعداد</label><input class="field" type="number" name="min_accounts" min="1" value="{row["min_accounts"]}"></div>'
-        f'<div data-contract-account-fields hidden><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="1" value="{row["max_accounts"]}"></div>'
+        f'<div data-contract-account-fields hidden><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="0" value="{row["max_accounts"]}"></div>'
         f'<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="{row["price_per_gb_month"]}"></div>'
         f'<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="{row["min_gb"]}"></div>'
         f'<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="{row["max_gb"]}"></div>'
@@ -273,7 +273,7 @@ def representative_contract_plan_edit(plan_id):
                 raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
             rate, minimum, maximum, gb_rate, min_gb, max_gb = 0, 1, 1, 0, 1, 0
         elif plan_type == "per_account":
-            if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
+            if not 1 <= rate <= 10**12 or not 1 <= minimum <= 100000 or (maximum != 0 and not minimum <= maximum <= 100000):
                 raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
             price, gb_rate, min_gb, max_gb = 0, 0, 1, 0
         elif plan_type == "volume":
@@ -1036,7 +1036,7 @@ def representative_plans_page():
         '<div class="wide"><label>نوع پلن</label><div style="display:flex;gap:12px;flex-wrap:wrap"><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="fixed" checked> پلن ثابت</label><label class="glass" style="padding:12px;flex:1"><input type="radio" name="pricing_mode" value="per_gb"> پلن حجمی (انتخاب حجم توسط مشتری)</label></div></div>'
         '<div id="rep-fixed-fields"><label>حجم پلن (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="50"></div>'
         '<div id="rep-volume-fields" style="display:none"><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="10"></div>'
-        '<div id="rep-volume-max" style="display:none"><label>حداکثر حجم (GB)</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="100"></div>'
+        '<div id="rep-volume-max" style="display:none"><label>حداکثر حجم (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="10000" value="100"></div>'
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
         '<div><label id="rep-price-label">قیمت کل پلن (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" placeholder="مثلاً 250000" required></div>'
         '<div class="wide"><label>توضیحات پلن (اختیاری)</label><textarea class="field" name="description" maxlength="500" placeholder="مثلاً مخصوص اندروید و روتر"></textarea></div>'
@@ -1045,7 +1045,7 @@ def representative_plans_page():
         '</section><section class="glass panel"><h3>پلن‌های ساخته‌شده</h3><div style="overflow-x:auto"><table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for row in rows:
-        volume = (f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB' if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
+        volume = ((f'انتخاب مشتری: حداقل {row["min_gb"]} GB · بدون سقف' if int(row["max_gb"] or 0)==0 else f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB') if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
         price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
         body += (f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
           f'<a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form> <form method="post" action="/rep/plans/{row["id"]}/delete" onsubmit="return confirm(\'این پلن برای همیشه حذف شود؟ سفارش‌های قبلی حفظ می‌شوند.\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="background:#9f3030">حذف کامل</button></form></td></tr>')
@@ -1077,7 +1077,7 @@ def representative_plan_create():
         if pricing_mode not in ("fixed", "per_gb"):
             raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
         if pricing_mode == "per_gb":
-            if not 1 <= min_gb <= max_gb <= 10000:
+            if not 1 <= min_gb <= 10000 or (max_gb != 0 and not min_gb <= max_gb <= 10000):
                 raise ValueError("بازه حجم انتخابی باید بین ۱ تا ۱۰۰۰۰ گیگابایت باشد.")
             volume_gb = max_gb
         else:
@@ -1141,7 +1141,7 @@ def representative_plan_edit_page(plan_id):
         f'<div><label>Inbound</label><input class="field" type="number" name="inbound_id" min="0" value="{row["inbound_id"]}" required></div>'
         f'<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
         f'<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="10000" value="{row["min_gb"]}" required></div>'
-        f'<div><label>حداکثر حجم قابل انتخاب (GB)</label><input class="field" type="number" name="max_gb" min="1" max="10000" value="{row["max_gb"]}" required></div>'
+        f'<div><label>حداکثر حجم قابل انتخاب (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="10000" value="{row["max_gb"]}" required></div>'
         f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="{row["months"]}" required></div>'
         f'<div><label>نوع قیمت</label><select class="field" name="pricing_mode"><option value="fixed" {"selected" if row["pricing_mode"]=="fixed" else ""}>قیمت ثابت</option><option value="per_gb" {"selected" if row["pricing_mode"]=="per_gb" else ""}>هر گیگ در ماه</option></select></div>'
         f'<div><label>قیمت / نرخ (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" value="{row["price"]}" required></div>'
@@ -1171,7 +1171,7 @@ def representative_plan_edit(plan_id):
         if pricing_mode not in ("fixed", "per_gb"):
             raise ValueError("نوع قیمت‌گذاری نامعتبر است.")
         if pricing_mode == "per_gb":
-            if not 1 <= min_gb <= max_gb <= 10000:
+            if not 1 <= min_gb <= 10000 or (max_gb != 0 and not min_gb <= max_gb <= 10000):
                 raise ValueError("بازه حجم انتخابی باید بین ۱ تا ۱۰۰۰۰ گیگابایت باشد.")
             volume_gb = max_gb
         else:
@@ -2014,19 +2014,19 @@ def representative_settings(rep_id):
     def checked(key):
         return "checked" if permissions.get(key, True) else ""
     fields = [
-        ("حداکثر مشتری", "max_customers", row["max_customers"]),
-        ("حداکثر اشتراک فعال", "max_active_accounts", row["max_active_accounts"]),
-        ("سقف فروش روزانه (تعداد)", "daily_sales_limit", row["daily_sales_limit"]),
-        ("سقف فروش ماهانه (تعداد)", "monthly_sales_limit", row["monthly_sales_limit"]),
-        ("سقف مبلغ فروش روزانه (تومان)", "daily_sales_amount_limit", row["daily_sales_amount_limit"]),
-        ("سقف مبلغ فروش ماهانه (تومان)", "monthly_sales_amount_limit", row["monthly_sales_amount_limit"]),
-        ("حداکثر سفارش‌های در انتظار", "max_pending_orders", row["max_pending_orders"]),
-        ("حداکثر مبلغ هر سفارش (تومان)", "max_order_amount", row["max_order_amount"]),
-        ("سقف کل تعداد اکانت‌های فروخته‌شده", "max_total_accounts", row["max_total_accounts"]),
-        ("سقف کل حجم فروش (GB)", "max_total_volume_gb", row["max_total_volume_gb"]),
-        ("سقف حجم فروش روزانه (GB)", "daily_volume_limit_gb", row["daily_volume_limit_gb"]),
-        ("سقف حجم فروش ماهانه (GB)", "monthly_volume_limit_gb", row["monthly_volume_limit_gb"]),
-        ("سقف مصرف واقعی همه اکانت‌ها (GB)", "max_actual_usage_gb", row["max_actual_usage_gb"]),
+        ("حداکثر مشتری (۰ = نامحدود)", "max_customers", row["max_customers"]),
+        ("حداکثر اشتراک فعال (۰ = نامحدود)", "max_active_accounts", row["max_active_accounts"]),
+        ("سقف فروش روزانه (تعداد؛ ۰ = نامحدود)", "daily_sales_limit", row["daily_sales_limit"]),
+        ("سقف فروش ماهانه (تعداد؛ ۰ = نامحدود)", "monthly_sales_limit", row["monthly_sales_limit"]),
+        ("سقف مبلغ فروش روزانه (تومان؛ ۰ = نامحدود)", "daily_sales_amount_limit", row["daily_sales_amount_limit"]),
+        ("سقف مبلغ فروش ماهانه (تومان؛ ۰ = نامحدود)", "monthly_sales_amount_limit", row["monthly_sales_amount_limit"]),
+        ("حداکثر سفارش‌های در انتظار (۰ = نامحدود)", "max_pending_orders", row["max_pending_orders"]),
+        ("حداکثر مبلغ هر سفارش (تومان؛ ۰ = نامحدود)", "max_order_amount", row["max_order_amount"]),
+        ("سقف کل تعداد اکانت‌های فروخته‌شده (۰ = نامحدود)", "max_total_accounts", row["max_total_accounts"]),
+        ("سقف کل حجم فروش (GB؛ ۰ = نامحدود)", "max_total_volume_gb", row["max_total_volume_gb"]),
+        ("سقف حجم فروش روزانه (GB؛ ۰ = نامحدود)", "daily_volume_limit_gb", row["daily_volume_limit_gb"]),
+        ("سقف حجم فروش ماهانه (GB؛ ۰ = نامحدود)", "monthly_volume_limit_gb", row["monthly_volume_limit_gb"]),
+        ("سقف مصرف واقعی همه اکانت‌ها (GB؛ ۰ = نامحدود)", "max_actual_usage_gb", row["max_actual_usage_gb"]),
         ("سقف اعتبار باز (تومان؛ صفر = نامحدود)", "credit_limit", row["credit_limit"]),
         ("درصد کمیسیون نماینده (۰ تا ۵۰)", "commission_percent", row["commission_percent"]),
     ]
