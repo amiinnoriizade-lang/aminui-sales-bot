@@ -476,17 +476,18 @@ def orders():
  with db() as c: rows=c.execute("select * from orders order by id desc limit 300").fetchall()
  html='<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
  for r in rows:
+  order_type=r["order_type"] if "order_type" in r.keys() else "sale"
   rid=int(r["id"]); status=escape(str(r["status"])); receipt=f'<a href="/orders/{rid}/receipt" target="_blank" rel="noopener"><img src="/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" style="width:92px;height:68px;object-fit:cover;border-radius:10px;border:1px solid #6f91b5"></a>' if r["receipt_file_id"] else '—'
   actions='—'
   if r["status"]=="review":
-   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if r["order_type"] == "topup" else "تأیید و ساخت/تمدید" }</button></form> '
+   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if order_type == "topup" else "تأیید و ساخت/تمدید" }</button></form> '
             f'<form method="post" action="/orders/{rid}/reject" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>')
   elif r["status"]=="provisioning_unknown":
    actions='<span class="pill" style="color:#ffb36b">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
   if r["status"] not in ("processing","provisioning_unknown"):
    actions += (f'<form method="post" action="/orders/{rid}/delete" style="display:inline" onsubmit="return confirm(\'این سفارش فقط از دیتابیس ربات حذف می‌شود. ادامه می‌دهید؟\')">'
                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف سفارش</button></form>')
-  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
+  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{"—" if order_type == "topup" else r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
  return page("سفارش‌ها و رسیدها",html+'</table></section>')
 
 @app.post("/orders/<int:order_id>/delete")
