@@ -1379,6 +1379,7 @@ def representative_orders():
         ).fetchall()
     body = '<section class="glass panel"><p>رسیدها را از همین صفحه باز کنید و سفارش‌های در انتظار بررسی را تأیید یا رد کنید.</p><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
     for row in rows:
+        order_type = row["order_type"] if "order_type" in row.keys() else "sale"
         rid=int(row["id"])
         receipt = (f'<a href="/rep/orders/{rid}/receipt" target="_blank" rel="noopener">'
                    f'<img src="/rep/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" '
@@ -1390,7 +1391,7 @@ def representative_orders():
         if row["status"] == "review":
             actions = (
                 f'<form method="post" action="/rep/orders/{rid}/approve" style="display:inline">'
-                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if row["order_type"] == "topup" else "تأیید و ساخت اکانت" }</button></form> '
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if order_type == "topup" else "تأیید و ساخت اکانت" }</button></form> '
                 f'<form method="post" action="/rep/orders/{rid}/reject" style="display:inline">'
                 f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>'
             )
@@ -1400,7 +1401,7 @@ def representative_orders():
             f'<tr><td>{rid}</td><td>{row["telegram_id"]}</td>'
             f'<td>{escape(str(row["username"]))}</td><td>{escape(order_display_label(row))}</td>'
             f'<td>{"نامحدود" if int(row["volume_gb"] or 0)==0 else str(row["volume_gb"])+" GB"}</td>'
-            f'<td>{"—" if row["order_type"] == "topup" else str(row["months"]) + " ماه"}</td><td>{row["amount"]:,} تومان</td>'
+            f'<td>{"—" if order_type == "topup" else str(row["months"]) + " ماه"}</td><td>{row["amount"]:,} تومان</td>'
             f'<td>{escape(status)}</td><td>{receipt}</td><td>{actions}</td></tr>'
         )
     return _rep_page("سفارش‌های نمایندگی", body + "</table></section>")
