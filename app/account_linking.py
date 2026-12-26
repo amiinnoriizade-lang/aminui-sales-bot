@@ -40,7 +40,7 @@ def resolve_telegram_identity(database_path: str, identity: str | int,
     return int(user["telegram_id"])
 
 
-def link_existing_account(database_path: str, account_id: int, telegram_id: int,
+def link_existing_account(database_path: str, account_id: int, telegram_id: str | int,
                           representative_id: int | None = None) -> str:
     """Attach an unassigned account to an existing Telegram customer.
 
@@ -116,7 +116,7 @@ def link_existing_account(database_path: str, account_id: int, telegram_id: int,
 
 async def import_existing_panel_account(database_path: str, panel, secret_box,
                                         inbound_id: int, email: str,
-                                        telegram_id: int,
+                                        telegram_id: str | int,
                                         representative_id: int | None = None,
                                         panel_id: int | None = None) -> str:
     """Import one exact existing VPN-UI client without changing it in the panel."""
