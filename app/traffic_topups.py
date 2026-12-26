@@ -12,8 +12,8 @@ def _positive_gb(value):
     if not raw.isdigit():
         raise ValueError("حجم افزایش باید یک عدد صحیح و حداقل ۱ گیگابایت باشد.")
     amount = int(raw)
-    if amount < 1 or amount > 10**7:
-        raise ValueError("حجم باید حداقل ۱ گیگابایت باشد و از محدوده فنی مجاز بیشتر نباشد.")
+    if amount < 1 or amount > 2**63 - 1:
+        raise ValueError("حجم باید حداقل ۱ گیگابایت و در محدوده عددی قابل پشتیبانی باشد.")
     return amount
 
 
@@ -61,7 +61,7 @@ async def create_topup_order(path, telegram_id, account_id, gigabytes):
                 raise ValueError("مالکیت مشتری و اکانت با نمایندگی یکسان نیست.")
         price = await topup_price_per_gb(path, int(rep_id) if rep_id is not None else None)
         total = gb * price
-        if total <= 0 or total > 10**12:
+        if total <= 0 or total > 2**63 - 1:
             raise ValueError("مبلغ سفارش خارج از محدوده مجاز است.")
         if rep_id is not None:
             await _validate_representative_sale(
