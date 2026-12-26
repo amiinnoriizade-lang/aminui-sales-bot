@@ -188,6 +188,26 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  # Expand legacy representative contract plans to include volume contracts.
+  contract_sql_row = await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_contract_plans'")).fetchone()
+  contract_sql = contract_sql_row[0] if contract_sql_row else ""
+  if contract_sql and "'volume'" not in contract_sql:
+   await db.execute("ALTER TABLE representative_contract_plans RENAME TO representative_contract_plans_legacy")
+   await db.execute("""CREATE TABLE representative_contract_plans(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL DEFAULT '',plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account','volume')),
+    duration_months INTEGER NOT NULL DEFAULT 1 CHECK(duration_months BETWEEN 1 AND 120),
+    price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0),price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
+    min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+    price_per_gb_month INTEGER NOT NULL DEFAULT 0 CHECK(price_per_gb_month>=0),
+    min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),max_gb INTEGER NOT NULL DEFAULT 0 CHECK(max_gb=0 OR max_gb>=min_gb),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+   await db.execute("""INSERT INTO representative_contract_plans
+    (id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,enabled,created_at,updated_at)
+    SELECT id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,enabled,created_at,updated_at
+    FROM representative_contract_plans_legacy""")
+   await db.execute("DROP TABLE representative_contract_plans_legacy")
   # Additive migration: preserve existing volume services and their order history.
   service_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(dynamic_services)')).fetchall()}
   if 'description' not in service_cols:
