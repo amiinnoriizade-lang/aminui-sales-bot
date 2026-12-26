@@ -322,6 +322,39 @@ async def get_connection_details(
     text = render_connection(cfg, protocol, inbound_obj, username, credential, identity)
     return text, None, None
 
+ 
+async def topup_panel_account(panel, account, gigabytes):
+    """Add quota to an existing VPN-UI client without resetting usage or expiry."""
+    gigabytes = int(gigabytes)
+    if gigabytes < 1:
+        raise ValueError("افزایش حجم باید حداقل ۱ گیگابایت باشد.")
+    inbound = await panel.get_inbound(account["inbound_id"])
+    settings = _json_object(inbound.get("settings"))
+    protocol = str(account["protocol"]).lower()
+    identity_field = IDENTITY_FIELD.get(protocol)
+    if not identity_field:
+        raise VPNUIError(f"فیلد هویت پروتکل {protocol} ناشناخته است.")
+    match = next(
+        (client for client in settings.get("clients", [])
+         if isinstance(client, dict)
+         and str(client.get(identity_field, "")) == str(account["panel_identity"])),
+        None,
+    )
+    if match is None:
+        raise VPNUIError("حساب مقصد در Inbound پنل پیدا نشد؛ افزایش حجم متوقف شد.")
+    current_total = int(match.get("totalGB") or 0)
+    if current_total <= 0:
+        raise VPNUIError("حساب نامحدود است یا سقف حجم آن در VPN-UI قابل تشخیص نیست.")
+    new_total = current_total + gb_bytes(gigabytes)
+    if new_total <= current_total:
+        raise VPNUIError("محاسبه حجم جدید معتبر نیست.")
+    # Do not touch expiryTime, up/down counters, reset, or enable state.
+    match["totalGB"] = new_total
+    result = await panel.update_client(account["inbound_id"], account["panel_identity"], match)
+    if not isinstance(result, dict) or result.get("success") is False or result.get("dry_run"):
+        raise VPNUIError("پنل افزایش حجم را تأیید نکرد.")
+    return int(account["volume_gb"] or 0) + gigabytes
+
 
 async def renew_panel_account(panel, account, months, volume_gb):
     inbound = await panel.get_inbound(account["inbound_id"])
