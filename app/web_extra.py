@@ -748,6 +748,8 @@ def dynamic_service_admin():
           f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="{r["months"]}" required></div>'
           f'<div><label>حداقل حجم قابل انتخاب (GB)</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="{r["min_gb"]}" required></div>'
           f'<div><label>حداکثر حجم قابل انتخاب (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="1000" value="{r["max_gb"]}" required></div>'
+          f'<div><label>آستانه تخفیف حجمی (GB؛ صفر = غیرفعال)</label><input class="field" type="number" name="discount_from_gb" min="0" max="10000" value="{r["discount_from_gb"]}" required></div>'
+          f'<div><label>نرخ هر گیگ از آستانه به بالا (تومان)</label><input class="field" type="number" name="discount_rate" min="0" max="10000000" value="{r["discount_rate"]}" required></div>'
           f'<div class="wide"><label>توضیحات سرویس (حداکثر ۱۰۰۰ نویسه)</label><textarea class="field" name="description" maxlength="1000" rows="3">{escape(str(r["description"] or ""))}</textarea></div>'
           f'<div><label>انتقال</label><select class="field" name="transport"><option value="udp" {"selected" if r["transport"]=="udp" else ""}>UDP</option><option value="tcp" {"selected" if r["transport"]=="tcp" else ""}>TCP</option></select></div>'
           f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
@@ -766,11 +768,12 @@ def dynamic_service_add():
         inbound_id=int(request.form.get("inbound_id",""))
         rate=int(request.form.get("rate","")); months=int(request.form.get("months",""))
         minimum=int(request.form.get("min_gb","")); maximum=int(request.form.get("max_gb",""))
+        discount_from=int(request.form.get("discount_from_gb",0) or 0); discount_rate=int(request.form.get("discount_rate",0) or 0)
         description=request.form.get("description","").strip()
         if len(description)>1000: raise ValueError("توضیحات حداکثر ۱۰۰۰ نویسه باشد.")
         transport=request.form.get("transport","udp")
         if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}",code): raise ValueError("کد سرویس نامعتبر است.")
-        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=1000 and (maximum==0 or minimum<=maximum<=1000)): raise ValueError("مقادیر قیمت، مدت یا حجم نامعتبر است.")
+        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=1000 and (maximum==0 or minimum<=maximum<=1000) and 0<=discount_from<=10000 and ((discount_from==0 and discount_rate==0) or (discount_from>0 and 1<=discount_rate<rate))): raise ValueError("مقادیر قیمت، مدت، حجم یا تخفیف نامعتبر است.")
         if transport not in ("tcp","udp"): raise ValueError("نوع انتقال نامعتبر است.")
         from .web import live_plan_inbounds, saleable_inbounds
         selected=next((x for x in saleable_inbounds(live_plan_inbounds()) if x["id"]==inbound_id),None)
@@ -778,8 +781,8 @@ def dynamic_service_add():
         if selected["protocol"]!="openvpn": transport="udp"
         with closing(db()) as c:
             _ensure_dynamic_service_description(c)
-            c.execute("INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description) VALUES(?,?,?,?,?,?,?,1,?,?)",
-                      (code,selected["protocol"],inbound_id,months,rate,minimum,maximum,transport,description))
+            c.execute("INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description,discount_from_gb,discount_rate) VALUES(?,?,?,?,?,?,?,1,?,?,?,?)",
+                      (code,selected["protocol"],inbound_id,months,rate,minimum,maximum,transport,description,discount_from,discount_rate))
             c.commit()
         _audit("service.create",f"dynamic service {code} created")
         flash("سرویس حجمی جدید اضافه شد.")
@@ -799,11 +802,12 @@ def dynamic_service_update(code):
     try:
         rate=int(request.form["rate"]); months=int(request.form["months"])
         minimum=int(request.form["min_gb"]); maximum=int(request.form["max_gb"])
+        discount_from=int(request.form.get("discount_from_gb",0) or 0); discount_rate=int(request.form.get("discount_rate",0) or 0)
         enabled=int(request.form["enabled"]); inbound_id=int(request.form["inbound_id"])
         description=request.form.get("description","").strip()
         if len(description)>1000: raise ValueError()
         transport=request.form.get("transport","udp")
-        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=1000 and (maximum==0 or minimum<=maximum<=1000) and enabled in (0,1)):
+        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=1000 and (maximum==0 or minimum<=maximum<=1000) and enabled in (0,1) and 0<=discount_from<=10000 and ((discount_from==0 and discount_rate==0) or (discount_from>0 and 1<=discount_rate<rate))):
             raise ValueError()
         if transport not in ("tcp","udp"): raise ValueError()
         with closing(db()) as c:
@@ -816,8 +820,8 @@ def dynamic_service_update(code):
             raise ValueError("Inbound باید فعال و هم‌پروتکل با سرویس باشد.")
         if old["protocol"]!="openvpn": transport="udp"
         with closing(db()) as c:
-            cur=c.execute("UPDATE dynamic_services SET inbound_id=?,rate=?,months=?,min_gb=?,max_gb=?,enabled=?,transport=?,description=? WHERE code=?",
-                          (inbound_id,rate,months,minimum,maximum,enabled,transport,description,code))
+            cur=c.execute("UPDATE dynamic_services SET inbound_id=?,rate=?,months=?,min_gb=?,max_gb=?,enabled=?,transport=?,description=?,discount_from_gb=?,discount_rate=? WHERE code=?",
+                          (inbound_id,rate,months,minimum,maximum,enabled,transport,description,discount_from,discount_rate,code))
             c.commit()
         if not cur.rowcount: abort(404)
         _audit("service.update",f"dynamic service {code} updated")
