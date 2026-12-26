@@ -175,6 +175,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             representative_id INTEGER NOT NULL,
             name TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
+            show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)),
             protocol TEXT NOT NULL,
             inbound_id INTEGER NOT NULL,
             volume_gb INTEGER NOT NULL CHECK(volume_gb >= 0),
@@ -196,6 +197,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE representative_plans ADD COLUMN min_gb INTEGER NOT NULL DEFAULT 1")
     if "max_gb" not in plan_columns:
         conn.execute("ALTER TABLE representative_plans ADD COLUMN max_gb INTEGER NOT NULL DEFAULT 10000")
+    if "show_description" not in plan_columns:
+        conn.execute("ALTER TABLE representative_plans ADD COLUMN show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1))")
     conn.execute("UPDATE representative_plans SET min_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 1 END WHERE min_gb=1")
     conn.execute("UPDATE representative_plans SET max_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 10000 END WHERE max_gb=10000")
     plan_sql_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_plans'").fetchone()
@@ -204,7 +207,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE representative_plans RENAME TO representative_plans_legacy")
         conn.execute("""CREATE TABLE representative_plans (
             id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
-            name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL,
+            name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), protocol TEXT NOT NULL,
             inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL CHECK(volume_gb >= 0),
             months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
             min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb >= 1),
@@ -216,9 +219,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(representative_id,name COLLATE NOCASE))""")
         conn.execute("""INSERT INTO representative_plans
-            (id,representative_id,name,description,protocol,inbound_id,volume_gb,months,
+            (id,representative_id,name,description,show_description,protocol,inbound_id,volume_gb,months,
              min_gb,max_gb,pricing_mode,price,enabled,created_at,updated_at)
-            SELECT id,representative_id,name,description,protocol,inbound_id,volume_gb,months,
+            SELECT id,representative_id,name,description,show_description,protocol,inbound_id,volume_gb,months,
              min_gb,max_gb,pricing_mode,price,enabled,created_at,updated_at
             FROM representative_plans_legacy""")
         conn.execute("DROP TABLE representative_plans_legacy")

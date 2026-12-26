@@ -1039,7 +1039,7 @@ def representative_plans_page():
         '<div id="rep-volume-max" style="display:none"><label>حداکثر حجم (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="10000" value="100"></div>'
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="months" min="1" max="120" value="1" required></div>'
         '<div><label id="rep-price-label">قیمت کل پلن (تومان)</label><input class="field" type="number" name="price" min="1" max="1000000000000" placeholder="مثلاً 250000" required></div>'
-        '<div class="wide"><label>توضیحات پلن (اختیاری)</label><textarea class="field" name="description" maxlength="500" placeholder="مثلاً مخصوص اندروید و روتر"></textarea></div>'
+        '<div class="wide"><label>توضیحات پلن (اختیاری)</label><textarea class="field" name="description" maxlength="500" placeholder="مثلاً مخصوص اندروید و روتر"></textarea><label style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="show_description" value="1" checked> نمایش توضیحات به مشتری</label></div>'
         '<div class="wide"><button class="btn" ' + ('disabled' if not active_choices else '') + '>ساخت پلن</button></div></form>'
         '<script>(function(){const f=document.getElementById("rep-plan-form");if(!f)return;const radios=f.querySelectorAll("input[name=pricing_mode]");const fixed=document.getElementById("rep-fixed-fields"),min=document.getElementById("rep-volume-fields"),max=document.getElementById("rep-volume-max"),label=document.getElementById("rep-price-label");function sync(){const v=f.querySelector("input[name=pricing_mode]:checked").value;const volume=v==="per_gb";fixed.style.display=volume?"none":"block";min.style.display=max.style.display=volume?"block":"none";f.elements.min_gb.required=volume;f.elements.max_gb.required=volume;f.elements.volume_gb.required=!volume;label.textContent=volume?"قیمت هر گیگابایت برای هر ماه (تومان)":"قیمت کل پلن (تومان)";}radios.forEach(x=>x.addEventListener("change",sync));sync();const proto=document.getElementById("rep-protocol"),inbound=document.getElementById("rep-inbound");function filter(){let first=null;Array.from(inbound.options).forEach(o=>{const show=o.dataset.protocol===proto.value;o.hidden=!show;if(show&&!o.disabled&&first===null)first=o;});inbound.value=first?first.value:"";}proto.addEventListener("change",filter);filter();})();</script>'
         '</section><section class="glass panel"><h3>پلن‌های ساخته‌شده</h3><div style="overflow-x:auto"><table><tr><th>نام</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>وضعیت</th><th>عملیات</th></tr>'
@@ -1060,6 +1060,7 @@ def representative_plan_create():
     try:
         name = " ".join(request.form.get("name", "").split())
         description = request.form.get("description", "").strip()
+        show_description = 1 if request.form.get("show_description") == "1" else 0
         protocol = normalize_protocol(request.form.get("protocol", ""))
         inbound_id = int(request.form.get("inbound_id", "0"))
         volume_gb = int(request.form.get("volume_gb", "0"))
@@ -1103,9 +1104,9 @@ def representative_plan_create():
                 raise ValueError("Inbound انتخاب‌شده وجود ندارد، غیرفعال است یا با پروتکل پلن سازگار نیست.")
             cur = conn.execute(
                 """INSERT INTO representative_plans
-                (representative_id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
-                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                (_rep_id(), name, description, protocol, inbound_id, volume_gb,min_gb,max_gb,
+                (representative_id,name,description,show_description,protocol,inbound_id,volume_gb,min_gb,max_gb,
+                 months,pricing_mode,price) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (_rep_id(), name, description, show_description, protocol, inbound_id, volume_gb,min_gb,max_gb,
                  months, pricing_mode, price),
             )
             plan_id = int(cur.lastrowid)
@@ -1136,7 +1137,7 @@ def representative_plan_edit_page(plan_id):
         '<section class="glass panel"><form method="post" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
-        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
+        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"><label style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="show_description" value="1" {"checked" if int(row["show_description"] or 0) else ""}> نمایش توضیحات به مشتری</label></div>'
         f'<div><label>پروتکل</label><input class="field" value="{escape(row["protocol"].upper())}" disabled></div>'
         f'<div><label>Inbound</label><input class="field" type="number" name="inbound_id" min="0" value="{row["inbound_id"]}" required></div>'
         f'<div><label>حجم ثابت (GB؛ صفر = نامحدود)</label><input class="field" type="number" name="volume_gb" min="0" max="10000" value="{row["volume_gb"]}" required></div>'
@@ -1157,6 +1158,7 @@ def representative_plan_edit(plan_id):
     try:
         name = " ".join(request.form.get("name", "").split())
         description = request.form.get("description", "").strip()
+        show_description = 1 if request.form.get("show_description") == "1" else 0
         inbound_id = int(request.form.get("inbound_id", "0"))
         volume_gb = int(request.form.get("volume_gb", "0"))
         months = int(request.form.get("months", "1"))
@@ -1198,10 +1200,10 @@ def representative_plan_edit(plan_id):
             if inbound_id <= 0 or live_by_id.get(inbound_id) != (normalize_protocol(row["protocol"]), True):
                 raise ValueError("Inbound انتخاب‌شده معتبر یا فعال نیست.")
             conn.execute(
-                """UPDATE representative_plans SET name=?,description=?,inbound_id=?,
+                """UPDATE representative_plans SET name=?,description=?,show_description=?,inbound_id=?,
                 volume_gb=?,min_gb=?,max_gb=?,months=?,pricing_mode=?,price=?,updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND representative_id=?""",
-                (name, description, inbound_id, volume_gb,min_gb,max_gb,months,pricing_mode,
+                (name, description, show_description, inbound_id, volume_gb,min_gb,max_gb,months,pricing_mode,
                  price, plan_id, _rep_id()),
             )
             conn.execute(
