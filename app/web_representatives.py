@@ -26,7 +26,7 @@ from .resellers import (
 from .telegram_representatives import (review_representative_application, link_representative_telegram, issue_representative_telegram_token, unlink_representative_telegram)
 from .config import load_config
 from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
-from .order_labels import protocol_display_label
+from .order_labels import protocol_display_label, order_display_label
 from .representative_panel import list_representative_inbounds
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
@@ -1398,9 +1398,9 @@ def representative_orders():
             actions = '<span class="pill">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
         body += (
             f'<tr><td>{rid}</td><td>{row["telegram_id"]}</td>'
-            f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]).upper())}</td>'
+            f'<td>{escape(str(row["username"]))}</td><td>{escape(order_display_label(row))}</td>'
             f'<td>{"نامحدود" if int(row["volume_gb"] or 0)==0 else str(row["volume_gb"])+" GB"}</td>'
-            f'<td>{row["months"]} ماه</td><td>{row["amount"]:,} تومان</td>'
+            f'<td>{"—" if row["order_type"] == "topup" else str(row["months"]) + " ماه"}</td><td>{row["amount"]:,} تومان</td>'
             f'<td>{escape(status)}</td><td>{receipt}</td><td>{actions}</td></tr>'
         )
     return _rep_page("سفارش‌های نمایندگی", body + "</table></section>")
