@@ -165,3 +165,8 @@ async def referral_link_for_bot(bot, referral_code):
     """Build the invite URL from the exact bot that received this update."""
     identity = await bot.get_me()
     return referral_link(identity.username, referral_code)
+
+async def representative_referral_link(bot_map, representative_id, fallback_bot, referral_code):
+    """Prefer the registered dedicated bot, even when the menu was opened on the main bot."""
+    selected = (bot_map or {}).get(int(representative_id)) or fallback_bot
+    return await referral_link_for_bot(selected, referral_code)
