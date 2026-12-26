@@ -365,7 +365,9 @@ async def main():
   if services:
    rows.append([('── سرویس‌های انتخاب حجم ──','noop')])
    for x in services:
-    rows.append([(f"{protocol_display_label(x['protocol'])}{(' '+x['transport'].upper()) if x['protocol']=='openvpn' else ''} | {x['months']} ماه | هر گیگ/ماه {x['rate']:,} تومان",f"service:{x['code']}")])
+    cap=(f"{persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگ" if int(x['max_gb'] or 0)>0 else f"از {persian_number(x['min_gb'])} گیگ به بالا")
+    label=f"{protocol_display_label(x['protocol'])} | حجمی {cap} | {persian_number(x['months'])} ماه | هر گیگ {persian_number(f\"{int(x['rate']):,}\")} تومان"
+    rows.append([(label[:64],f"service:{x['code']}")])
   if ps:
    rows.append([('── پلن‌های آماده ──','noop')])
    for p in ps:
@@ -436,8 +438,8 @@ async def main():
   if not svc: return await c.message.answer('این سرویس در دسترس نیست.')
   await state.update_data(service_code=code)
   await state.set_state(Flow.volume)
-  cap=f"حداکثر: {svc['max_gb']} GB" if int(svc['max_gb'] or 0)>0 else "حداکثر: بدون سقف"
-  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} گیگ\n{cap}\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {persian_number(svc['months'])} ماه"+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
+  cap=f"حداکثر: {persian_number(svc['max_gb'])} گیگابایت" if int(svc['max_gb'] or 0)>0 else "حداکثر: بدون سقف"
+  await c.message.answer(f"📦 <b>سرویس حجمی {escape(protocol_display_label(svc['protocol']))}</b>\nاین پلن یک‌گیگابایتی ثابت نیست؛ حجم دلخواه خود را وارد کنید.\nحداقل حجم: {persian_number(svc['min_gb'])} گیگابایت\n{cap}\nنرخ هر گیگابایت در هر ماه: {persian_number(f\"{int(svc['rate']):,}\")} تومان\nمدت اشتراک: {persian_number(svc['months'])} ماه\nمبلغ نهایی = حجم انتخابی × نرخ هر گیگ × مدت اشتراک."+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
  @dp.message(Flow.volume)
  async def choose_volume(m:Message,state):
   raw=(m.text or '').strip()
@@ -449,7 +451,7 @@ async def main():
   amount=volume*svc['rate']*svc['months']
   await state.update_data(volume_gb=volume,estimated_amount=amount)
   await state.set_state(Flow.username)
-  await m.answer(f"حجم انتخابی: {volume_display_label(volume)}\nمدت: {persian_number(svc['months'])} ماه\nمبلغ: {amount:,} تومان\n\nحالا نام کاربری دلخواه را وارد کنید:")
+  await m.answer(f"✅ جزئیات سفارش حجمی\nحجم انتخابی: {persian_number(volume)} گیگابایت\nمدت اشتراک: {persian_number(svc['months'])} ماه\nنرخ هر گیگابایت در هر ماه: {persian_number(f\"{int(svc['rate']):,}\")} تومان\nمبلغ نهایی: <b>{persian_number(f\"{amount:,}\")} تومان</b>\n\nحالا نام کاربری دلخواه را وارد کنید:")
  @dp.callback_query(F.data.startswith('buy:'))
  async def buy(c:CallbackQuery,state):
   await c.answer(); code=c.data[4:]; ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==code),None)
@@ -1523,7 +1525,9 @@ async def main():
    await state.set_state(Flow.welcome_text); return await c.message.answer('متن جدید خوش‌آمدگویی را ارسال کنید. برای لغو /cancel را بفرستید.\n\nمتن فعلی:\n'+escape(current))
   if action=='services':
    rows=await dynamic_services(cfg.database_path,False); buttons=[]
-   for x in rows: buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {protocol_display_label(x['protocol'])}{(' '+x['transport'].upper()) if x['protocol']=='openvpn' else ''} / Inbound #{x['inbound_id']} | {x['months']} ماه | {x['rate']:,} تومان/گیگ",f"admin:svc:{x['code']}")])
+   for x in rows:
+     cap=(f"{x['min_gb']} تا {x['max_gb']}GB" if int(x['max_gb'] or 0)>0 else f"از {x['min_gb']}GB")
+     buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {protocol_display_label(x['protocol'])} | {cap} | {x['months']} ماه | {x['rate']:,}/GB",f"admin:svc:{x['code']}")])
    buttons.append([('➕ افزودن سرویس','admin:svcadd'),('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت سرویس‌های قیمت‌گذاری حجمی:',reply_markup=kb(buttons))
   if action=='svcadd':
