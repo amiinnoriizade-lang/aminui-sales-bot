@@ -192,9 +192,10 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             data = _json(client.post("https://api.idpay.ir/v1.1/payment/verify",
                 headers=headers, json={"id": returned_id, "order_id": str(order_id)}))
             paid = data.get("status") in (100, "100", 101, "101")
+            verified_order = str(data.get("order_id") or "")
             actual = int(data.get("amount") or 0)
-            return (paid and actual == amount * 10,
-                    str(data.get("track_id") or returned_id) if paid and actual == amount * 10 else "verification_failed")
+            return (paid and verified_order == str(order_id) and actual == amount * 10,
+                    str(data.get("track_id") or returned_id) if paid and verified_order == str(order_id) and actual == amount * 10 else "verification_failed")
         if provider == "payping":
             returned = dict(callback_data)
             nested = returned.get("data")
@@ -225,13 +226,13 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                 return False, "order_mismatch"
             data = _json(client.post("https://nextpay.org/nx/gateway/verify",
                 data={"api_key": secret, "trans_id": trans_id, "amount": amount, "currency": "IRT"}))
-            actual = int(data.get("amount") or amount)
-            same_order = not data.get("order_id") or str(data.get("order_id")) == str(order_id)
+            actual = int(data.get("amount") or 0)
+            same_order = str(data.get("order_id") or "") == str(order_id)
             ok = data.get("code") in (0, "0") and actual == amount and same_order
             return ok, str(data.get("Shaparak_Ref_Id") or trans_id) if ok else "verification_failed"
         if provider == "vandar":
             token = str(callback_data.get("token") or gateway_token)
-            if callback_data.get("payment_status") not in (None, "", "OK"):
+            if callback_data.get("payment_status") != "OK":
                 return False, "payment_not_successful"
             data = _json(client.post("https://ipg.vandar.io/api/v3/verify",
                 json={"api_key": secret, "token": token}))
@@ -242,7 +243,7 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                 actual_rial = int(float(data.get("amount") or 0))
             except (TypeError, ValueError):
                 return False, "verification_failed"
-            same_order = not data.get("factorNumber") or str(data.get("factorNumber")) == str(order_id)
+            same_order = str(data.get("factorNumber") or "") == str(order_id)
             ok = ok and actual_rial == amount * 10 and same_order
             return ok, str(data.get("transId") or token) if ok else "verification_failed"
     raise ValueError("درگاه پشتیبانی نمی‌شود.")
