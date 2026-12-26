@@ -353,7 +353,7 @@ async def main():
     rows.append([(label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
-   visible_descriptions=[p for p in representative_plans if int(p.get('show_description',0) or 0)==1 and str(p.get('description') or '').strip()]
+   visible_descriptions=[p for p in representative_plans if int(p['show_description'] or 0)==1 and str(p.get('description') or '').strip()]
    if visible_descriptions:
     guide='📋 <b>توضیحات پلن‌ها</b>\n'+'\n\n'.join('• <b>'+escape(str(p['name']))+'</b>\n'+escape(str(p['description'])) for p in visible_descriptions)
     await c.message.answer(guide[:3900])
@@ -373,7 +373,7 @@ async def main():
   if not rows: return await c.message.answer('فعلاً سرویسی تعریف نشده است.')
   guide=[]
   for svc in services:
-   if int(svc.get('show_description',0) or 0)!=1: continue
+   if int(svc['show_description'] or 0)!=1: continue
    description=str(svc['description'] or '').strip()
    if description:
     guide.append(f"• <b>{escape(protocol_display_label(svc['protocol']))}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description)}")
@@ -1735,7 +1735,7 @@ async def main():
    code=action[5:]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
    if not p: return await c.message.answer('پلن پیدا نشد.')
    description=str(p['description'] or '').strip() or 'ثبت نشده'
-   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nتوضیحات: {escape(description)}\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('📝 ویرایش توضیحات',f'admin:plandescr:{code}')],[('نمایش توضیحات: '+('روشن' if int(p.get('show_description',1) or 0) else 'خاموش'),f'admin:planshow:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nتوضیحات: {escape(description)}\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('📝 ویرایش توضیحات',f'admin:plandescr:{code}')],[('نمایش توضیحات: '+('روشن' if int(p['show_description'] or 0) else 'خاموش'),f'admin:planshow:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
   if action.startswith('planshow:'):
    code=action[len('planshow:'):]
    async with connect(cfg.database_path) as db:
