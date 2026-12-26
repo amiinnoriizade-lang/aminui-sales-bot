@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_finance_adjustments_type ON finance_adjustments(e
 
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
-CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 0 CHECK(show_description IN (0,1)));
+CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)));
 CREATE TABLE IF NOT EXISTS support_messages(
  id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL,
  created_at TEXT DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL DEFAULT 'open',
@@ -206,7 +206,7 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("ALTER TABLE representative_plans RENAME TO representative_plans_legacy")
    await db.execute("""CREATE TABLE representative_plans(
     id INTEGER PRIMARY KEY AUTOINCREMENT,representative_id INTEGER NOT NULL,
-    name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',show_description INTEGER NOT NULL DEFAULT 0 CHECK(show_description IN (0,1)),protocol TEXT NOT NULL,inbound_id INTEGER NOT NULL,
+    name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)),protocol TEXT NOT NULL,inbound_id INTEGER NOT NULL,
     volume_gb INTEGER NOT NULL CHECK(volume_gb>=0),months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
     min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb=0 OR max_gb>=min_gb),
     pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),price INTEGER NOT NULL CHECK(price>0),
