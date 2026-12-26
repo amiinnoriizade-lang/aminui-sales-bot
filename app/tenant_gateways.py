@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
+import sqlite3
 from urllib.parse import quote
 
 import httpx
@@ -232,3 +233,69 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
 def new_tenant_checkout_token():
     raw = secrets.token_urlsafe(32)
     return raw, hashlib.sha256(raw.encode()).hexdigest()
+
+
+def ensure_tenant_gateway_payment_table(conn):
+    ensure_tenant_gateway_tables(conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS tenant_gateway_payments(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL UNIQUE,
+        owner_type TEXT NOT NULL CHECK(owner_type IN ('manager','representative')),
+        owner_id INTEGER NOT NULL CHECK(owner_id>=0),
+        provider TEXT NOT NULL CHECK(provider IN ('idpay','payping','nextpay','vandar')),
+        token_hash TEXT NOT NULL UNIQUE,
+        gateway_token TEXT NOT NULL DEFAULT '',
+        checkout_url TEXT NOT NULL DEFAULT '',
+        amount_toman INTEGER NOT NULL CHECK(amount_toman>0),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','failed')),
+        reference TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        paid_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK((owner_type='manager' AND owner_id=0) OR
+              (owner_type='representative' AND owner_id>0))
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tenant_gateway_payments_status ON tenant_gateway_payments(status,created_at)")
+
+
+def create_tenant_checkout_link(db_path, order_id, provider, owner_type, owner_id):
+    """Create an unguessable checkout URL only for the true owner of an order."""
+    from urllib.parse import urlparse
+    base = os.getenv("WEB_PUBLIC_URL", "").strip().rstrip("/")
+    if urlparse(base).scheme != "https" or not urlparse(base).netloc:
+        raise RuntimeError("WEB_PUBLIC_URL باید یک دامنه عمومی HTTPS باشد.")
+    kind, ident = _owner(owner_type, owner_id)
+    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ensure_tenant_gateway_payment_table(conn)
+        order = conn.execute("SELECT id,amount,status,representative_id FROM orders WHERE id=?", (int(order_id),)).fetchone()
+        if not order or order["status"] != "awaiting_receipt":
+            raise ValueError("سفارش پیدا نشد یا در انتظار پرداخت نیست.")
+        actual_kind = "representative" if order["representative_id"] else "manager"
+        actual_id = int(order["representative_id"] or 0)
+        if (actual_kind, actual_id) != (kind, ident):
+            raise ValueError("این سفارش متعلق به حساب شما نیست.")
+        config = get_tenant_gateway_config(conn, kind, ident, provider)
+        if not config or not config["enabled"]:
+            raise ValueError("این درگاه برای مالک سفارش تنظیم و فعال نشده است.")
+        existing = conn.execute("SELECT status FROM tenant_gateway_payments WHERE order_id=?", (int(order_id),)).fetchone()
+        if existing and existing["status"] == "paid":
+            raise ValueError("این سفارش قبلاً پرداخت شده است.")
+        raw, digest = new_tenant_checkout_token()
+        conn.execute("""INSERT INTO tenant_gateway_payments
+            (order_id,owner_type,owner_id,provider,token_hash,amount_toman,status)
+            VALUES(?,?,?,?,?,?,'pending')
+            ON CONFLICT(order_id) DO UPDATE SET owner_type=excluded.owner_type,
+              owner_id=excluded.owner_id,provider=excluded.provider,token_hash=excluded.token_hash,
+              gateway_token='',checkout_url='',amount_toman=excluded.amount_toman,
+              status='pending',reference='',updated_at=CURRENT_TIMESTAMP""",
+            (int(order_id), kind, ident, str(provider), digest, int(order["amount"])))
+        conn.commit()
+        return base + "/tenant-checkout/" + raw
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
