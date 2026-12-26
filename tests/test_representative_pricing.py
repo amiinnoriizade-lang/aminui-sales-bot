@@ -56,6 +56,7 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
     async def test_representative_price_rule_cannot_target_legacy_rep_only_plan(self):
         from app.telegram_representatives import set_representative_price_rule
         async with connect(self.path) as db:
+            await db.execute("UPDATE representatives SET telegram_id=500 WHERE id=1")
             await db.execute("""
                 INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport)
                 VALUES('rep-dyn-legacy','vless',5,20,1,20000,1,'udp')
