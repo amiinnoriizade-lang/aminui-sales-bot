@@ -943,6 +943,7 @@ from . import web_payment_hub  # noqa: E402,F401
 
 from . import host_monitor  # noqa: E402,F401
 from . import web_representatives  # noqa: E402,F401
+from . import web_tenant_gateways  # noqa: E402,F401
 from . import web_rep_branding  # noqa: E402,F401
 from . import web_crm  # noqa: E402,F401
 from . import web_finance  # noqa: E402,F401
