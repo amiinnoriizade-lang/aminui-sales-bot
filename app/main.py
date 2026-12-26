@@ -110,8 +110,13 @@ async def main():
    return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
   actor=int(m.from_user.id)
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
+  bot_rep_id=await asyncio.to_thread(representative_for_bot,cfg.database_path,m.bot.id)
   rep_id=None
-  if not admin(actor):
+  if bot_rep_id:
+   if not rep or int(rep['id'])!=int(bot_rep_id) or not permission_enabled(rep,'accounts.manage'):
+    return await m.answer('فقط مدیر همین ربات نمایندگی با دسترسی مدیریت حساب می‌تواند اتصال انجام دهد.')
+   rep_id=int(bot_rep_id)
+  elif not admin(actor):
    if not rep or not permission_enabled(rep,'accounts.manage'):
     return await m.answer('دسترسی اتصال حساب ندارید.')
    rep_id=int(rep['id'])
