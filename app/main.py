@@ -18,7 +18,7 @@ from .representative_panel import list_representative_inbounds
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
-from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number
+from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number, volume_service_button_label
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, set_representative_markup, set_representative_price_rule, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -368,11 +368,8 @@ async def main():
   if services:
    rows.append([('── سرویس‌های انتخاب حجم ──','noop')])
    for x in services:
-    cap=(f"{persian_number(x['min_gb'])}–{persian_number(x['max_gb'])}GB" if int(x['max_gb'] or 0)>0 else f"{persian_number(x['min_gb'])}GB+")
-    base_rate=f"{persian_number(format(int(x['rate']), ','))}/GB"
-    tier=(f" | {persian_number(x['discount_from_gb'])}+:{persian_number(format(int(x['discount_rate']), ','))}/GB" if int(x['discount_from_gb'] or 0)>0 and int(x['discount_rate'] or 0)>0 else '')
-    label=f"{protocol_display_label(x['protocol'])} | {cap} | {base_rate}{tier} | {persian_number(x['months'])}ماه"
-    rows.append([(label,f"service:{x['code']}")])
+    label=volume_service_button_label(dict(x))
+    rows.append([(label[:64],f"service:{x['code']}")])
   if ps:
    rows.append([('── پلن‌های آماده ──','noop')])
    for p in ps:

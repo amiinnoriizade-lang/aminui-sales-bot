@@ -61,3 +61,18 @@ def order_display_label(order):
     if months:
         parts.append(f"{persian_number(months)} ماه")
     return " · ".join(parts)
+
+
+
+def volume_service_button_label(service):
+    """Show only the selectable volume range and base per-GB price in the catalog."""
+    protocol = protocol_display_label(service.get("protocol"))
+    minimum = int(service.get("min_gb") or 1)
+    maximum = int(service.get("max_gb") or 0)
+    rate = int(service.get("rate") or 0)
+    price = persian_number(format(rate, ","))
+    if maximum > 0:
+        volume_range = f"از {persian_number(minimum)} تا {persian_number(maximum)} گیگ"
+    else:
+        volume_range = f"از {persian_number(minimum)} گیگ به بالا"
+    return f"{protocol} | {volume_range} | هر گیگ {price} تومان"
