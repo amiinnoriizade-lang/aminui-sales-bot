@@ -1655,7 +1655,7 @@ def representative_account_link(account_id):
         abort(403)
     try:
         from .account_linking import link_existing_account
-        telegram_id = int(request.form.get("telegram_id", "0"))
+        telegram_id = request.form.get("telegram_id", "").strip()
         message = link_existing_account(
             str(dbpath()), account_id, telegram_id, representative_id=_rep_id()
         )
