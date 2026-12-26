@@ -125,7 +125,7 @@ def representative_contract_plans_admin():
           FROM representative_contracts c JOIN representatives r ON r.id=c.representative_id
           JOIN representative_contract_plans p ON p.id=c.plan_id ORDER BY c.id DESC LIMIT 200""").fetchall()
     rep_options = "".join(f'<option value="{r["id"]}">{escape(r["display_name"])}</option>' for r in reps)
-    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {{"monthly":"ماهانه نامحدود","per_account":"تعداد اکانت","volume":"حجمی"}}[p["plan_type"]]}</option>' for p in plans if p["enabled"])
+    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {("ماهانه نامحدود" if p["plan_type"]=="monthly" else "تعداد اکانت" if p["plan_type"]=="per_account" else "حجمی")}</option>' for p in plans if p["enabled"])
     body = (
         '<section class="glass panel"><h3>ساخت پلن نمایندگی</h3>'
         '<form method="post" action="/representative-contract-plans/create" class="form-grid">'
@@ -140,7 +140,7 @@ def representative_contract_plans_admin():
         '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
         '<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="0"></div>'
         '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="100"></div>'
-        '<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="0"></div>''
+        '<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="0"></div>'
         '<div><button class="btn">ثبت پلن</button></div></form></section>'
         '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده / حجم</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
@@ -191,9 +191,6 @@ def representative_contract_plan_create():
         rate = int(request.form.get("price_per_account", "0"))
         minimum = int(request.form.get("min_accounts", "1"))
         maximum = int(request.form.get("max_accounts", "1"))
-        gb_rate = int(request.form.get("price_per_gb_month", "0"))
-        min_gb = int(request.form.get("min_gb", "1"))
-        max_gb = int(request.form.get("max_gb", "0"))
         gb_rate = int(request.form.get("price_per_gb_month", "0"))
         min_gb = int(request.form.get("min_gb", "1"))
         max_gb = int(request.form.get("max_gb", "0"))
@@ -266,6 +263,9 @@ def representative_contract_plan_edit(plan_id):
         rate = int(request.form.get("price_per_account", "0"))
         minimum = int(request.form.get("min_accounts", "1"))
         maximum = int(request.form.get("max_accounts", "1"))
+        gb_rate = int(request.form.get("price_per_gb_month", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "0"))
         if not 2 <= len(name) <= 80 or len(description) > 500 or not 1 <= duration <= 120:
             raise ValueError("نام، توضیحات یا مدت پلن معتبر نیست.")
         if plan_type == "monthly":
@@ -373,7 +373,7 @@ def representative_applications_admin():
     with closing(db()) as conn:
         ensure_schema(conn)
         rows = conn.execute("""SELECT a.*,p.name AS plan_name,p.plan_type,
-            p.duration_months,p.price,p.price_per_account
+            p.duration_months,p.price,p.price_per_account,p.price_per_gb_month,p.min_gb,p.max_gb
             FROM representative_applications a
             LEFT JOIN representative_contract_plans p ON p.id=a.contract_plan_id
             ORDER BY CASE a.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
