@@ -179,9 +179,71 @@ class TestDB(unittest.TestCase):
    self.assertEqual(len(rows),1)
    self.assertEqual(rows[0]['code'],'legacy')
    self.assertEqual(rows[0]['inbound_id'],32)
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("UPDATE dynamic_services SET max_gb=0 WHERE code='legacy'")
+    await db.commit()
+    row=await (await db.execute("SELECT max_gb FROM dynamic_services WHERE code='legacy'")).fetchone()
+    self.assertEqual(row['max_gb'],0)
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_dynamic_service_zero_max_gb_means_unlimited(self):
+  async def go():
+   from app.db import add_custom_order,connect
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   await add_dynamic_service(f,'unlimited-volume','vless',1,100,1,0,7)
+   oid,_=await add_custom_order(f,7001,'unlimited-volume',1500,'largevolume',7)
+   async with connect(f) as db:
+    row=await (await db.execute("SELECT volume_gb FROM orders WHERE id=?",(oid,))).fetchone()
+    self.assertEqual(row['volume_gb'],1500)
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_legacy_representative_plan_max_gb_migrates_zero_as_unlimited(self):
+  async def go():
+   import sqlite3
+   f=tempfile.mktemp()
+   c=sqlite3.connect(f)
+   c.execute("""CREATE TABLE representative_plans(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,representative_id INTEGER NOT NULL,name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',protocol TEXT NOT NULL,inbound_id INTEGER NOT NULL,
+    volume_gb INTEGER NOT NULL CHECK(volume_gb>=0),months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
+    min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb>=min_gb),
+    pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),price INTEGER NOT NULL CHECK(price>0),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(representative_id,name COLLATE NOCASE))""")
+   c.execute("""INSERT INTO representative_plans
+    (representative_id,name,protocol,inbound_id,volume_gb,months,min_gb,max_gb,pricing_mode,price)
+    VALUES(1,'Legacy Plan','vless',5,50,1,1,50,'per_gb',1000)""")
+   c.commit();c.close()
+   await init_db(f,[])
+   async with __import__('app.db',fromlist=['connect']).connect(f) as db:
+    await db.execute("""INSERT INTO representative_plans
+     (representative_id,name,protocol,inbound_id,volume_gb,months,min_gb,max_gb,pricing_mode,price)
+     VALUES(1,'Unlimited Plan','vless',5,0,1,1,0,'per_gb',1000)""")
+    await db.commit()
+    rows=await (await db.execute("SELECT name,max_gb FROM representative_plans ORDER BY id")).fetchall()
+    self.assertEqual([(x['name'],x['max_gb']) for x in rows],[('Legacy Plan',50),('Unlimited Plan',0)])
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_zero_promotion_usage_limit_is_unlimited(self):
+  async def go():
+   from app.db import connect
+   f=tempfile.mktemp()
+   await init_db(f,[{'code':'basic','protocol':'vless','volume_gb':10,'months':1,'price':100000}])
+   async with connect(f) as db:
+    await db.execute("INSERT INTO promotion_codes(code,discount_type,discount_value,max_uses) VALUES('ZERO-USES','fixed',1000,0)")
+    await db.commit()
+   first,_=await add_order(f,7101,'basic','zero-promo-one',1,'ZERO-USES')
+   second,_=await add_order(f,7102,'basic','zero-promo-two',1,'ZERO-USES')
+   async with connect(f) as db:
+    count=await (await db.execute("SELECT COUNT(*) n FROM promotion_redemptions WHERE code='ZERO-USES'")).fetchone()
+    self.assertEqual(count['n'],2)
+   os.unlink(f)
+  asyncio.run(go())
 
  def test_seeded_plans_are_bound_to_default_inbounds(self):
   async def go():

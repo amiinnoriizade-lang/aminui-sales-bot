@@ -130,6 +130,48 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
             await add_order(self.path, 500, "basic", "buyer-max-order", 5)
 
 
+    async def test_zero_representative_quota_caps_are_unlimited(self):
+        from app.db import save_user
+        async with connect(self.path) as db:
+            await db.execute("""UPDATE representatives SET
+                max_customers=0,max_active_accounts=0,daily_sales_limit=0,monthly_sales_limit=0,
+                daily_sales_amount_limit=0,monthly_sales_amount_limit=0,max_pending_orders=0,
+                max_order_amount=0,max_total_accounts=0,max_total_volume_gb=0,
+                daily_volume_limit_gb=0,monthly_volume_limit_gb=0,max_actual_usage_gb=0,
+                credit_limit=0 WHERE id=1""")
+            await db.execute("""INSERT INTO orders
+                (telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,
+                 amount,base_amount,status,representative_id)
+                VALUES(500,'basic','pending-before-zero','vless',5,10,1,10000,10000,'review',1)""")
+            await db.commit()
+        order_id, _ = await add_order(self.path, 500, "basic", "zero-limits-allowed", 5)
+        self.assertGreater(order_id, 0)
+        from types import SimpleNamespace
+        await save_user(self.path, SimpleNamespace(id=501, username="new-referral-user"), referral_code="PRICE_REP")
+        async with connect(self.path) as db:
+            row = await (await db.execute(
+                "SELECT representative_id FROM users WHERE telegram_id=501"
+            )).fetchone()
+            self.assertEqual(row["representative_id"], 1)
+
+    async def test_representative_plan_max_gb_zero_means_unlimited(self):
+        from app.db import add_representative_plan_order
+        async with connect(self.path) as db:
+            await db.execute("""INSERT INTO representative_plans
+                (representative_id,name,protocol,inbound_id,volume_gb,min_gb,max_gb,
+                 months,pricing_mode,price)
+                VALUES(1,'No Max Volume','vless',5,0,10,0,2,'per_gb',15000)""")
+            await db.commit()
+        order_id, plan = await add_representative_plan_order(
+            self.path, 500, 1, "unlimited-rep-volume", volume_gb=1500
+        )
+        self.assertEqual(plan["price"], 45000000)
+        async with connect(self.path) as db:
+            row = await (await db.execute(
+                "SELECT volume_gb FROM orders WHERE id=?", (order_id,)
+            )).fetchone()
+            self.assertEqual(row["volume_gb"], 1500)
+
     async def test_custom_plan_isolated_to_its_representative(self):
         async with connect(self.path) as db:
             await db.execute("""

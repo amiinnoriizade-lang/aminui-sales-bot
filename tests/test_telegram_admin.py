@@ -80,6 +80,13 @@ class TestTelegramAdminServices(unittest.TestCase):
         with self.assertRaises(ValueError):
             promotion_create(self.path, "spring25", "fixed", 1000)
 
+    def test_promotion_zero_max_uses_is_unlimited(self):
+        code = promotion_create(self.path, "NO_LIMIT", "fixed", 1000, max_uses=0)
+        self.assertEqual(code, "NO_LIMIT")
+        rows = promotions_list(self.path)
+        row = next(item for item in rows if item["code"] == "NO_LIMIT")
+        self.assertIsNone(row["max_uses"])
+
     def test_support_queue_status_and_reply_workflow(self):
         items = support_list(self.path, "open")
         self.assertEqual(len(items), 1)

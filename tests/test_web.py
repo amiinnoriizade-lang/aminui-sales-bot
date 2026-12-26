@@ -267,6 +267,22 @@ class TestWebAdmin(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("vless", 4, 3, 8000, 2, 60, 1, "مخصوص اندروید"))
 
+    @patch("app.web.live_plan_inbounds", return_value=[
+        {"id": 4, "protocol": "vless", "port": 443, "remark": "test", "enable": True}
+    ])
+    def test_dynamic_service_zero_maximum_is_unlimited(self, _inbounds):
+        response = self.client.post("/services/add", data={
+            "_csrf": self.csrf, "code": "volume-vless-unlimited", "inbound_id": "4",
+            "rate": "8000", "months": "3", "min_gb": "2", "max_gb": "0",
+            "transport": "udp", "description": "بدون سقف حجم"
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT min_gb,max_gb FROM dynamic_services WHERE code='volume-vless-unlimited'"
+            ).fetchone()
+        self.assertEqual(row, (2, 0))
+
     def test_dynamic_service_delete_disables_and_preserves_record(self):
         response = self.client.post("/services/volume-vless/delete", data={"_csrf": self.csrf})
         self.assertEqual(response.status_code, 302)
@@ -522,6 +538,22 @@ class TestWebAdmin(unittest.TestCase):
         with sqlite3.connect(self.db_path) as db:
             enabled = db.execute("SELECT enabled FROM promotion_codes WHERE code='SPRING20'").fetchone()[0]
         self.assertEqual(enabled, 0)
+
+    def test_promotion_zero_max_uses_is_unlimited(self):
+        response = self.client.post("/promotions/add", data={
+            "_csrf": self.csrf, "code": "NOUSAGECAP", "discount_type": "percent",
+            "discount_value": "10", "max_uses": "0",
+            "starts_at": "", "ends_at": ""
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT max_uses FROM promotion_codes WHERE code='NOUSAGECAP'"
+            ).fetchone()
+        self.assertEqual(row, (None,))
+        page = self.client.get("/promotions")
+        self.assertIn("۰ = نامحدود".encode(), page.data)
+        self.assertIn("نامحدود".encode(), page.data)
 
     def test_promotion_admin_rejects_discount_over_90_percent(self):
         self.client.get("/promotions")
