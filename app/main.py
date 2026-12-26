@@ -216,8 +216,11 @@ async def main():
   for p in options:
    if p['plan_type']=='monthly':
     label=f"{p['name']} | نامحدود | {int(p['price']):,} تومان / {p['duration_months']} ماه"
-   else:
+   elif p['plan_type']=='per_account':
     label=f"{p['name']} | کاربری | هر اکانت {int(p['price_per_account']):,} تومان / {p['duration_months']} ماه"
+   else:
+    cap=f"تا {int(p['max_gb'])}GB" if int(p['max_gb'] or 0) else "بدون سقف"
+    label=f"{p['name']} | حجمی {p['min_gb']}GB-{cap} | هر GB/ماه {int(p['price_per_gb_month']):,} تومان / {p['duration_months']} ماه"
    buttons.append([(label[:64],f"repcontract:{p['id']}")])
   await state.clear()
   await c.message.answer('نوع پنل نمایندگی موردنظر را انتخاب کنید:',reply_markup=kb(buttons))
@@ -232,12 +235,18 @@ async def main():
   if not plan: return await c.message.answer('این پلن دیگر فعال نیست؛ درخواست را دوباره شروع کنید.')
   await state.update_data(rep_contract_plan_id=plan_id,rep_contract_plan_name=plan['name'],
    rep_contract_plan_type=plan['plan_type'],rep_contract_min=int(plan['min_accounts']),
-   rep_contract_max=int(plan['max_accounts']),
-   rep_contract_unit_price=int(plan['price'] if plan['plan_type']=='monthly' else plan['price_per_account']),
+   rep_contract_max=int(plan['max_accounts']),rep_contract_min_gb=int(plan['min_gb']),
+   rep_contract_max_gb=int(plan['max_gb'] or 0),
+   rep_contract_unit_price=int(plan['price'] if plan['plan_type']=='monthly' else (plan['price_per_account'] if plan['plan_type']=='per_account' else plan['price_per_gb_month'])),
    rep_contract_duration=int(plan['duration_months']))
-  if plan['plan_type']=='per_account':
+  if plan['plan_type'] in ('per_account','volume'):
    await state.set_state(Flow.rep_application_quantity)
-   return await c.message.answer(f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\nحداکثر: {plan['max_accounts']}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه.")
+   if plan['plan_type']=='per_account':
+    prompt=f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\nحداکثر: {plan['max_accounts']}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه."
+   else:
+    cap=f"حداکثر: {plan['max_gb']} GB" if int(plan['max_gb'] or 0) else "حداکثر: بدون سقف"
+    prompt=f"حجم موردنیاز را به GB وارد کنید.\nحداقل: {plan['min_gb']} GB\n{cap}\nنرخ هر GB در ماه: {int(plan['price_per_gb_month']):,} تومان\nمدت: {plan['duration_months']} ماه."
+   return await c.message.answer(prompt)
   await state.update_data(rep_contract_quantity=1)
   await state.set_state(Flow.rep_application)
   await c.message.answer('اطلاعات درخواست را در یک پیام با این قالب بفرستید:\nنام کامل | شماره تماس (اختیاری) | توضیحات (اختیاری)')
@@ -248,8 +257,12 @@ async def main():
   if not raw.isdigit(): return await m.answer('تعداد را فقط به‌صورت عدد وارد کنید.')
   data=await state.get_data()
   quantity=int(raw)
-  if quantity<int(data.get('rep_contract_min',1)) or quantity>int(data.get('rep_contract_max',1)):
+  if data.get('rep_contract_plan_type')=='per_account' and (quantity<int(data.get('rep_contract_min',1)) or quantity>int(data.get('rep_contract_max',1))):
    return await m.answer(f"تعداد باید بین {data.get('rep_contract_min')} تا {data.get('rep_contract_max')} باشد.")
+  if data.get('rep_contract_plan_type')=='volume':
+   maximum=int(data.get('rep_contract_max_gb',0) or 0)
+   if quantity<int(data.get('rep_contract_min_gb',1)) or (maximum and quantity>maximum):
+    return await m.answer(f"حجم باید حداقل {data.get('rep_contract_min_gb')} GB باشد"+(f" و حداکثر {maximum} GB." if maximum else "."))
   await state.update_data(rep_contract_quantity=quantity)
   await state.set_state(Flow.rep_application)
   await m.answer('اطلاعات درخواست را در یک پیام با این قالب بفرستید:\nنام کامل | شماره تماس (اختیاری) | توضیحات (اختیاری)')
@@ -274,8 +287,8 @@ async def main():
   await state.clear()
   markup=kb([[('✅ تأیید درخواست',f'repapp:approve:{application_id}'),('❌ رد درخواست',f'repapp:reject:{application_id}')]])
   plan_label=data.get('rep_contract_plan_name','—')
-  plan_type='نامحدود ماهانه' if data.get('rep_contract_plan_type')=='monthly' else f"کاربری · {quantity} اکانت"
-  contract_amount=int(data.get('rep_contract_unit_price',0))*(1 if data.get('rep_contract_plan_type')=='monthly' else quantity)
+  plan_type=('نامحدود ماهانه' if data.get('rep_contract_plan_type')=='monthly' else (f"کاربری · {quantity} اکانت" if data.get('rep_contract_plan_type')=='per_account' else f"حجمی · {quantity} GB"))
+  contract_amount=int(data.get('rep_contract_unit_price',0))*(1 if data.get('rep_contract_plan_type')=='monthly' else quantity)*(int(data.get('rep_contract_duration',1)) if data.get('rep_contract_plan_type')=='volume' else 1)
   duration=int(data.get('rep_contract_duration',1))
   plan_cost=f" · مبلغ قرارداد {contract_amount:,} تومان / {duration} ماه" if data.get('rep_contract_plan_id') else ''
   caption=f'درخواست نمایندگی جدید #{application_id}\nنام: {escape(full_name)}\nشناسه تلگرام: {m.from_user.id}\nپلن انتخابی: {escape(str(plan_label))} · {plan_type}{plan_cost}\nتماس: {escape(contact or "—")}\nتوضیحات: {escape(note or "—")}\n\n⚠️ قبل از تأیید، دریافت مبلغ قرارداد را دستی بررسی کنید؛ تأیید درخواست باعث فعال شدن پلن می‌شود.'
@@ -301,7 +314,7 @@ async def main():
    contract=creds.get('contract')
    contract_line=(f'\nپلن: {escape(contract["plan_name"])} · {contract["duration_months"]} ماه · '
     f'{contract["amount"]:,} تومان · انقضا: {escape(contract["expires_at"][:10])}'
-    + (f' · ظرفیت {contract["quantity"]} اکانت' if contract["plan_type"]=="per_account" else ' · ساخت اکانت نامحدود') ) if contract else ''
+    + (f' · ظرفیت {contract["quantity"]} اکانت' if contract["plan_type"]=="per_account" else (f' · حجم {contract["quantity"]} GB' if contract["plan_type"]=="volume" else ' · ساخت اکانت نامحدود')) ) if contract else ''
    message=(f'درخواست نمایندگی شما تأیید شد.\nنام کاربری پنل: <code>{escape(creds["username"])}</code>\n'
     f'رمز عبور موقت: <code>{escape(creds["password"])}</code>\nکد معرفی: <code>{escape(creds["referral_code"])}</code>'
     f'{contract_line}\nاین رمز را در جای امن نگه دارید و پس از ورود تغییر دهید.')
@@ -1304,8 +1317,8 @@ async def main():
     plans=await (await db.execute("SELECT * FROM representative_contract_plans ORDER BY id DESC")).fetchall()
    buttons=[]
    for p in plans:
-    kind='ماهانه نامحدود' if p['plan_type']=='monthly' else f"هر اکانت {int(p['price_per_account']):,} تومان"
-    price=f"{int(p['price']):,} تومان" if p['plan_type']=='monthly' else f"{p['min_accounts']} تا {p['max_accounts']} اکانت"
+    kind=('ماهانه نامحدود' if p['plan_type']=='monthly' else (f"هر اکانت {int(p['price_per_account']):,} تومان" if p['plan_type']=='per_account' else f"هر GB/ماه {int(p['price_per_gb_month']):,} تومان"))
+    price=(f"{int(p['price']):,} تومان" if p['plan_type']=='monthly' else (f"{p['min_accounts']} تا {p['max_accounts']} اکانت" if p['plan_type']=='per_account' else f"{p['min_gb']} تا {p['max_gb'] or '∞'} GB"))
     status='🟢 فعال' if p['enabled'] else '🔴 غیرفعال'
     buttons.append([(f"{status} | {p['name']} | {kind} | {price}"[:64],f"admin:repcontractedit:{p['id']}")])
     buttons.append([('🔁 فعال/غیرفعال',f"admin:repcontracttoggle:{p['id']}")])
@@ -2536,19 +2549,21 @@ async def main():
    if step=='description':
     if len(raw)>500: raise ValueError('توضیحات حداکثر ۵۰۰ نویسه باشد.')
     await state.update_data(rep_contract_description='' if raw=='-' else raw,rep_contract_step='type')
-    return await m.answer('مرحله ۳ از ۴: نوع قرارداد را انتخاب کنید.\n۱) ماهانه نامحدود\n۲) بر اساس تعداد اکانت\nعدد ۱ یا ۲ را بفرستید.')
+    return await m.answer('مرحله ۳ از ۴: نوع قرارداد را انتخاب کنید.\n۱) ماهانه نامحدود\n۲) بر اساس تعداد اکانت\n۳) حجمی (GB × ماه)\nعدد ۱، ۲ یا ۳ را بفرستید.')
    if step=='type':
-    kind={'1':'monthly','monthly':'monthly','ماهانه':'monthly','ماهانه نامحدود':'monthly','2':'per_account','per_account':'per_account','تعدادی':'per_account','بر اساس تعداد اکانت':'per_account'}.get(raw.lower())
-    if not kind: raise ValueError('فقط عدد ۱ برای ماهانه نامحدود یا عدد ۲ برای بر اساس تعداد اکانت را بفرستید.')
+    kind={'1':'monthly','monthly':'monthly','ماهانه':'monthly','ماهانه نامحدود':'monthly','2':'per_account','per_account':'per_account','تعدادی':'per_account','بر اساس تعداد اکانت':'per_account','3':'volume','volume':'volume','حجمی':'volume'}.get(raw.lower())
+    if not kind: raise ValueError('نوع قرارداد را با عدد ۱، ۲ یا ۳ انتخاب کنید.')
     await state.update_data(rep_contract_type=kind,rep_contract_step='duration')
     return await m.answer('مدت قرارداد را به ماه وارد کنید.\nمثال: ۱')
    if step=='duration':
     duration=int(raw)
     if not 1<=duration<=120: raise ValueError('مدت قرارداد باید بین ۱ تا ۱۲۰ ماه باشد.')
-    await state.update_data(rep_contract_duration=duration,rep_contract_step='price' if data.get('rep_contract_type')=='monthly' else 'rate')
+    await state.update_data(rep_contract_duration=duration,rep_contract_step=('price' if data.get('rep_contract_type')=='monthly' else ('rate' if data.get('rep_contract_type')=='per_account' else 'gb_rate')))
     if data.get('rep_contract_type')=='monthly':
      return await m.answer('مبلغ کل قرارداد برای این مدت را به تومان وارد کنید.\nمثال: ۳۰۰۰۰۰۰')
-    return await m.answer('قیمت هر اکانت را برای کل مدت قرارداد به تومان وارد کنید.\nمثال: ۱۵۰۰۰۰')
+    if data.get('rep_contract_type')=='per_account':
+     return await m.answer('قیمت هر اکانت را برای کل مدت قرارداد به تومان وارد کنید.\nمثال: ۱۵۰۰۰۰')
+    return await m.answer('نرخ هر گیگابایت در هر ماه را به تومان وارد کنید.\nمثال: ۱۰۰۰۰')
    if step=='price':
     price=int(raw)
     if not 1<=price<=10**12: raise ValueError('قیمت کل باید عددی مثبت باشد.')
@@ -2558,6 +2573,22 @@ async def main():
     if not 1<=rate<=10**12: raise ValueError('قیمت هر اکانت باید عددی مثبت باشد.')
     await state.update_data(rep_contract_rate=rate,rep_contract_step='minimum')
     return await m.answer('حداقل تعداد اکانت در قرارداد را وارد کنید.\nمثال: ۵')
+   elif step=='gb_rate':
+    rate=int(raw)
+    if not 1<=rate<=10**12: raise ValueError('نرخ هر گیگابایت در ماه باید مثبت باشد.')
+    await state.update_data(rep_contract_gb_rate=rate,rep_contract_step='min_gb')
+    return await m.answer('حداقل حجم مجاز قرارداد را به GB وارد کنید.\nمثال: ۱۰۰۰')
+   elif step=='min_gb':
+    minimum=int(raw)
+    if not 1<=minimum<=10**9: raise ValueError('حداقل حجم باید بین ۱ تا یک میلیارد GB باشد.')
+    await state.update_data(rep_contract_min_gb=minimum,rep_contract_step='max_gb')
+    return await m.answer('حداکثر حجم مجاز را به GB وارد کنید؛ برای بدون سقف عدد ۰ را بفرستید.')
+   elif step=='max_gb':
+    maximum=int(raw)
+    latest=await state.get_data()
+    minimum=int(latest.get('rep_contract_min_gb',0))
+    if maximum<0 or maximum>10**9 or (maximum and maximum<minimum): raise ValueError('حداکثر حجم باید صفر یا برابر/بزرگ‌تر از حداقل باشد.')
+    await state.update_data(rep_contract_max_gb=maximum,rep_contract_price=0,rep_contract_rate=0,rep_contract_min=1,rep_contract_max=1,rep_contract_step='confirm')
    elif step=='minimum':
     minimum=int(raw)
     if not 1<=minimum<=100000: raise ValueError('حداقل تعداد باید بین ۱ تا ۱۰۰۰۰۰ باشد.')
@@ -2576,9 +2607,13 @@ async def main():
     return
    if latest.get('rep_contract_type')=='monthly':
     detail=f"ماهانه نامحدود\nمبلغ کل: {int(latest['rep_contract_price']):,} تومان"
-   else:
+   elif latest.get('rep_contract_type')=='per_account':
     detail=(f"بر اساس تعداد اکانت\nقیمت هر اکانت: {int(latest['rep_contract_rate']):,} تومان\n"
      f"حداقل: {latest['rep_contract_min']} اکانت\nحداکثر: {latest['rep_contract_max']} اکانت")
+   else:
+    cap=f"حداکثر: {latest['rep_contract_max_gb']} GB" if int(latest.get('rep_contract_max_gb',0) or 0) else "حداکثر: بدون سقف"
+    detail=(f"پلن حجمی\nنرخ: {int(latest['rep_contract_gb_rate']):,} تومان / GB / ماه\n"
+     f"حداقل: {latest['rep_contract_min_gb']} GB\n{cap}")
    summary=(f"📋 بررسی نهایی پلن\nنام: {escape(latest['rep_contract_name'])}\n"
     f"توضیحات: {escape(latest.get('rep_contract_description') or '—')}\nنوع: {detail}\n"
     f"مدت: {latest['rep_contract_duration']} ماه\n\nبرای ذخیره، تأیید را بزنید.")
@@ -2602,13 +2637,15 @@ async def main():
    pid=int(data.get('rep_contract_plan_edit_id',0))
    values=(data['rep_contract_name'],data.get('rep_contract_description',''),data['rep_contract_type'],
     int(data['rep_contract_duration']),int(data.get('rep_contract_price',0)),int(data.get('rep_contract_rate',0)),
-    int(data.get('rep_contract_min',1)),int(data.get('rep_contract_max',1)))
+    int(data.get('rep_contract_min',1)),int(data.get('rep_contract_max',1)),
+    int(data.get('rep_contract_gb_rate',0)),int(data.get('rep_contract_min_gb',1)),
+    int(data.get('rep_contract_max_gb',0)))
    async with connect(cfg.database_path) as db:
     if pid:
-     cur=await db.execute("UPDATE representative_contract_plans SET name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(*values,pid))
+     cur=await db.execute("UPDATE representative_contract_plans SET name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,min_accounts=?,max_accounts=?,price_per_gb_month=?,min_gb=?,max_gb=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(*values,pid))
      if not cur.rowcount: raise ValueError('پلن موردنظر پیدا نشد.')
     else:
-     await db.execute("INSERT INTO representative_contract_plans(name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts) VALUES(?,?,?,?,?,?,?,?)",values)
+     await db.execute("INSERT INTO representative_contract_plans(name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,price_per_gb_month,min_gb,max_gb) VALUES(?,?,?,?,?,?,?,?,?,?,?)",values)
     await db.commit()
    await state.clear()
    await c.answer('پلن ذخیره شد.')

@@ -125,26 +125,35 @@ def representative_contract_plans_admin():
           FROM representative_contracts c JOIN representatives r ON r.id=c.representative_id
           JOIN representative_contract_plans p ON p.id=c.plan_id ORDER BY c.id DESC LIMIT 200""").fetchall()
     rep_options = "".join(f'<option value="{r["id"]}">{escape(r["display_name"])}</option>' for r in reps)
-    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {"ماهانه نامحدود" if p["plan_type"]=="monthly" else "تعداد اکانت"}</option>' for p in plans if p["enabled"])
+    plan_options = "".join(f'<option value="{p["id"]}">{escape(p["name"])} · {("ماهانه نامحدود" if p["plan_type"]=="monthly" else "تعداد اکانت" if p["plan_type"]=="per_account" else "حجمی")}</option>' for p in plans if p["enabled"])
     body = (
         '<section class="glass panel"><h3>ساخت پلن نمایندگی</h3>'
         '<form method="post" action="/representative-contract-plans/create" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
         '<div><label>توضیحات</label><input class="field" name="description" maxlength="500"></div>'
-        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">ماهانه نامحدود</option><option value="per_account">بر اساس تعداد اکانت</option></select></div>'
+        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">ماهانه نامحدود</option><option value="per_account">بر اساس تعداد اکانت</option><option value="volume">حجمی (گیگابایت × ماه)</option></select></div>'
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="duration_months" min="1" max="120" value="1" required></div>'
         '<div><label>قیمت کل پنل ماهانه نامحدود (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
         '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
         '<div><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
         '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
+        '<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="0"></div>'
+        '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="100"></div>'
+        '<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="0"></div>'
         '<div><button class="btn">ثبت پلن</button></div></form></section>'
-        '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده اکانت</th><th>وضعیت</th><th>عملیات</th></tr>'
+        '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده / حجم</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for p in plans:
-        amount = f'{int(p["price"]):,} تومان' if p["plan_type"] == "monthly" else f'{int(p["price_per_account"]):,} تومان / اکانت'
-        bounds = "—" if p["plan_type"] == "monthly" else f'{p["min_accounts"]} تا {p["max_accounts"]}'
-        body += (f'<tr><td>{escape(p["name"])}</td><td>{"اشتراکی" if p["plan_type"]=="monthly" else "تعداد اکانت"}</td>'
+        if p["plan_type"] == "monthly":
+            amount, bounds, kind = f'{int(p["price"]):,} تومان', "—", "اشتراکی نامحدود"
+        elif p["plan_type"] == "per_account":
+            amount, bounds, kind = f'{int(p["price_per_account"]):,} تومان / اکانت', f'{p["min_accounts"]} تا {p["max_accounts"]} اکانت', "تعداد اکانت"
+        else:
+            amount = f'{int(p["price_per_gb_month"]):,} تومان / GB / ماه'
+            bounds = f'حداقل {p["min_gb"]} GB · ' + (f'حداکثر {p["max_gb"]} GB' if int(p["max_gb"] or 0) else 'بدون سقف')
+            kind = "حجمی"
+        body += (f'<tr><td>{escape(p["name"])}</td><td>{kind}</td>'
           f'<td>{p["duration_months"]} ماه</td><td>{amount}</td><td>{bounds}</td><td>{"فعال" if p["enabled"] else "غیرفعال"}</td><td>'
           f'<a class="pill" href="/representative-contract-plans/{p["id"]}/edit">ویرایش</a> '
           f'<form method="post" action="/representative-contract-plans/{p["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
@@ -156,12 +165,12 @@ def representative_contract_plans_admin():
       f'<input type="hidden" name="_csrf" value="{token()}">'
       f'<div><label>نماینده</label><select class="field" name="representative_id" required>{rep_options}</select></div>'
       f'<div><label>پلن</label><select class="field" name="plan_id" required>{plan_options}</select></div>'
-      '<div><label>تعداد اکانت (برای پلن تعداد اکانت)</label><input class="field" type="number" name="quantity" min="1" value="1"></div>'
+      '<div><label>تعداد اکانت یا حجم GB (بسته به نوع پلن)</label><input class="field" type="number" name="quantity" min="1" value="1"></div>'
       '<div><label>یادداشت</label><input class="field" name="note" maxlength="500"></div>'
       '<div><button class="btn">اختصاص / تمدید پلن</button></div></form></section>'
-      '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
+      '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد / حجم</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
     for x in contracts:
-        body += (f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{x["quantity"]}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}'
+        body += (f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{str(x["quantity"]) + (" GB" if x["plan_type"]=="volume" else " اکانت" if x["plan_type"]=="per_account" else "")}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}'
           f'<form method="post" action="/representative-contracts/{x["id"]}/status" style="display:inline">'
           f'<input type="hidden" name="_csrf" value="{token()}">'
           f'<select class="field" name="status"><option value="active">فعال</option><option value="suspended">تعلیق</option><option value="cancelled">لغو</option></select>'
@@ -182,6 +191,9 @@ def representative_contract_plan_create():
         rate = int(request.form.get("price_per_account", "0"))
         minimum = int(request.form.get("min_accounts", "1"))
         maximum = int(request.form.get("max_accounts", "1"))
+        gb_rate = int(request.form.get("price_per_gb_month", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "0"))
         if not 2 <= len(name) <= 80 or len(description) > 500:
             raise ValueError("نام یا توضیحات پلن معتبر نیست.")
         if not 1 <= duration <= 120:
@@ -189,18 +201,22 @@ def representative_contract_plan_create():
         if plan_type == "monthly":
             if not 1 <= price <= 10**12:
                 raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
-            rate, minimum, maximum = 0, 1, 1
+            rate, minimum, maximum, gb_rate, min_gb, max_gb = 0, 1, 1, 0, 1, 0
         elif plan_type == "per_account":
             if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
                 raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
-            price = 0
+            price, gb_rate, min_gb, max_gb = 0, 0, 1, 0
+        elif plan_type == "volume":
+            if not 1 <= gb_rate <= 10**12 or not 1 <= min_gb <= 10**9 or max_gb < 0 or (max_gb and max_gb < min_gb) or max_gb > 10**9:
+                raise ValueError("نرخ یا محدوده حجم پلن حجمی معتبر نیست.")
+            price, rate, minimum, maximum = 0, 0, 1, 1
         else:
             raise ValueError("نوع پلن نامعتبر است.")
         with closing(db()) as conn:
             ensure_schema(conn)
             conn.execute("""INSERT INTO representative_contract_plans
-              (name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
-              VALUES(?,?,?,?,?,?,?,?)""", (name,description,plan_type,duration,price,rate,minimum,maximum))
+              (name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,price_per_gb_month,min_gb,max_gb)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (name,description,plan_type,duration,price,rate,minimum,maximum,gb_rate,min_gb,max_gb))
             conn.commit()
         flash("پلن نمایندگی ساخته شد.")
     except Exception as exc:
@@ -220,12 +236,15 @@ def representative_contract_plan_edit_page(plan_id):
         f'<input type="hidden" name="_csrf" value="{token()}">'
         f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
         f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
-        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option></select></div>'
+        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option><option value="volume" {"selected" if row["plan_type"]=="volume" else ""}>حجمی</option></select></div>'
         f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
         f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
         f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
         f'<div><label>حداقل تعداد</label><input class="field" type="number" name="min_accounts" min="1" value="{row["min_accounts"]}"></div>'
         f'<div><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="1" value="{row["max_accounts"]}"></div>'
+        f'<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="{row["price_per_gb_month"]}"></div>'
+        f'<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="{row["min_gb"]}"></div>'
+        f'<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="{row["max_gb"]}"></div>'
         '<div><button class="btn">ذخیره</button></div></form></section>'
     )
     return page("ویرایش پلن نمایندگی", body)
@@ -244,23 +263,30 @@ def representative_contract_plan_edit(plan_id):
         rate = int(request.form.get("price_per_account", "0"))
         minimum = int(request.form.get("min_accounts", "1"))
         maximum = int(request.form.get("max_accounts", "1"))
+        gb_rate = int(request.form.get("price_per_gb_month", "0"))
+        min_gb = int(request.form.get("min_gb", "1"))
+        max_gb = int(request.form.get("max_gb", "0"))
         if not 2 <= len(name) <= 80 or len(description) > 500 or not 1 <= duration <= 120:
             raise ValueError("نام، توضیحات یا مدت پلن معتبر نیست.")
         if plan_type == "monthly":
             if not 1 <= price <= 10**12:
                 raise ValueError("قیمت پلن اشتراکی باید مثبت باشد.")
-            rate, minimum, maximum = 0, 1, 1
+            rate, minimum, maximum, gb_rate, min_gb, max_gb = 0, 1, 1, 0, 1, 0
         elif plan_type == "per_account":
             if not 1 <= rate <= 10**12 or not 1 <= minimum <= maximum <= 100000:
                 raise ValueError("قیمت هر اکانت یا محدوده تعداد معتبر نیست.")
-            price = 0
+            price, gb_rate, min_gb, max_gb = 0, 0, 1, 0
+        elif plan_type == "volume":
+            if not 1 <= gb_rate <= 10**12 or not 1 <= min_gb <= 10**9 or max_gb < 0 or (max_gb and max_gb < min_gb) or max_gb > 10**9:
+                raise ValueError("نرخ یا محدوده حجم پلن حجمی معتبر نیست.")
+            price, rate, minimum, maximum = 0, 0, 1, 1
         else:
             raise ValueError("نوع پلن نامعتبر است.")
         with closing(db()) as conn:
             cur = conn.execute("""UPDATE representative_contract_plans SET
               name=?,description=?,plan_type=?,duration_months=?,price=?,price_per_account=?,
-              min_accounts=?,max_accounts=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
-              (name,description,plan_type,duration,price,rate,minimum,maximum,plan_id))
+              min_accounts=?,max_accounts=?,price_per_gb_month=?,min_gb=?,max_gb=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+              (name,description,plan_type,duration,price,rate,minimum,maximum,gb_rate,min_gb,max_gb,plan_id))
             if cur.rowcount != 1:
                 abort(404)
             conn.commit()
@@ -305,10 +331,15 @@ def representative_contract_assign():
                 raise ValueError("نماینده یا پلن فعال پیدا نشد.")
             if plan["plan_type"] == "monthly":
                 quantity, amount = 1, int(plan["price"])
-            else:
+            elif plan["plan_type"] == "per_account":
                 if not int(plan["min_accounts"]) <= quantity <= int(plan["max_accounts"]):
                     raise ValueError("تعداد اکانت باید در بازه حداقل و حداکثر پلن باشد.")
                 amount = int(plan["price_per_account"]) * quantity
+            else:
+                max_gb = int(plan["max_gb"] or 0)
+                if quantity < int(plan["min_gb"]) or quantity > 10**9 or (max_gb and quantity > max_gb):
+                    raise ValueError("حجم باید در محدوده مجاز پلن حجمی باشد.")
+                amount = int(plan["price_per_gb_month"]) * quantity * int(plan["duration_months"])
             if amount <= 0 or amount > 10**12:
                 raise ValueError("مبلغ قرارداد نامعتبر است.")
             starts = datetime.now(timezone.utc)
@@ -342,7 +373,7 @@ def representative_applications_admin():
     with closing(db()) as conn:
         ensure_schema(conn)
         rows = conn.execute("""SELECT a.*,p.name AS plan_name,p.plan_type,
-            p.duration_months,p.price,p.price_per_account
+            p.duration_months,p.price,p.price_per_account,p.price_per_gb_month,p.min_gb,p.max_gb
             FROM representative_applications a
             LEFT JOIN representative_contract_plans p ON p.id=a.contract_plan_id
             ORDER BY CASE a.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
@@ -361,6 +392,9 @@ def representative_applications_admin():
             plan_detail = f'{plan_name} · {int(row["price"] or 0):,} تومان / {row["duration_months"]} ماه'
         elif row["plan_type"] == "per_account":
             plan_detail = f'{plan_name} · {int(row["price_per_account"] or 0):,} تومان / اکانت · {row["duration_months"]} ماه'
+        elif row["plan_type"] == "volume":
+            cap = f'تا {int(row["max_gb"])} GB' if int(row["max_gb"] or 0) else 'بدون سقف'
+            plan_detail = f'{plan_name} · {int(row["price_per_gb_month"] or 0):,} تومان / GB / ماه · {row["min_gb"]} GB تا {cap} · {row["duration_months"]} ماه'
         else:
             plan_detail = plan_name
         status_labels = {"pending": "در انتظار بررسی", "approved": "تأییدشده", "rejected": "ردشده"}
@@ -375,7 +409,7 @@ def representative_applications_admin():
         body += (
             f'<tr><td>#{int(row["id"])}</td><td>{escape(row["full_name"])}</td>'
             f'<td><code>{int(row["telegram_id"])}</code></td><td>{escape(row["contact"] or "—")}</td>'
-            f'<td>{escape(plan_detail)}</td><td>{int(row["requested_quantity"] or 1)}</td>'
+            f'<td>{escape(plan_detail)}</td><td>{str(int(row["requested_quantity"] or 1)) + (" GB" if row["plan_type"]=="volume" else " اکانت" if row["plan_type"]=="per_account" else "")}</td>'
             f'<td>{escape(row["note"] or "—")}</td><td>{status_labels.get(row["status"], escape(row["status"]))}</td>'
             f'<td>{actions}</td></tr>'
         )

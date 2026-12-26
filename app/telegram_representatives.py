@@ -388,8 +388,8 @@ def representative_list(path: str):
 def representative_application_plans(path: str):
     with closing(_db(path)) as conn:
         rows = conn.execute(
-            "SELECT id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts "
-            "FROM representative_contract_plans WHERE enabled=1 ORDER BY id"
+            "SELECT id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,"
+            "price_per_gb_month,min_gb,max_gb FROM representative_contract_plans WHERE enabled=1 ORDER BY id"
         ).fetchall()
         return [_dict(row) for row in rows]
 
@@ -414,6 +414,11 @@ def submit_representative_application(path: str, telegram_id: int, full_name: st
                 if not int(selected_plan["min_accounts"]) <= int(requested_quantity) <= int(selected_plan["max_accounts"]):
                     conn.rollback()
                     raise ValueError("تعداد اکانت در محدوده پلن نمایندگی نیست.")
+            elif selected_plan["plan_type"] == "volume":
+                max_gb = int(selected_plan["max_gb"] or 0)
+                if int(requested_quantity) < int(selected_plan["min_gb"]) or int(requested_quantity) > 10**9 or (max_gb and int(requested_quantity) > max_gb):
+                    conn.rollback()
+                    raise ValueError("حجم در محدوده پلن حجمی نمایندگی نیست.")
             else:
                 requested_quantity = 1
         existing = conn.execute(
@@ -499,11 +504,17 @@ def review_representative_application(path: str, application_id: int, approve: b
                 quantity = int(application["requested_quantity"] or 1)
                 if plan["plan_type"] == "monthly":
                     quantity, amount = 1, int(plan["price"])
-                else:
+                elif plan["plan_type"] == "per_account":
                     if not int(plan["min_accounts"]) <= quantity <= int(plan["max_accounts"]):
                         conn.rollback()
                         raise ValueError("تعداد درخواستی با محدوده فعلی پلن نمایندگی سازگار نیست.")
                     amount = int(plan["price_per_account"]) * quantity
+                else:
+                    max_gb = int(plan["max_gb"] or 0)
+                    if quantity < int(plan["min_gb"]) or quantity > 10**9 or (max_gb and quantity > max_gb):
+                        conn.rollback()
+                        raise ValueError("حجم درخواستی با محدوده فعلی پلن حجمی سازگار نیست.")
+                    amount = int(plan["price_per_gb_month"]) * quantity * int(plan["duration_months"])
                 if amount <= 0 or amount > 10**12:
                     conn.rollback()
                     raise ValueError("مبلغ قرارداد نمایندگی نامعتبر است.")
@@ -528,6 +539,7 @@ def review_representative_application(path: str, application_id: int, approve: b
                     "plan_name": plan["name"], "plan_type": plan["plan_type"],
                     "quantity": quantity, "amount": amount,
                     "duration_months": int(plan["duration_months"]),
+                    "price_per_gb_month": int(plan["price_per_gb_month"] or 0) if plan["plan_type"] == "volume" else 0,
                     "expires_at": expires.isoformat(),
                 }
         conn.execute(
