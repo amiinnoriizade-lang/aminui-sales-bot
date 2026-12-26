@@ -2769,6 +2769,31 @@ async def main():
  async def admin_plans(m:Message):
   if not admin(m.from_user.id): return
   ps=await plans(cfg.database_path); await m.answer('\n'.join(f"{p['code']} | {protocol_display_label(p['protocol'])} | {volume_display_label(p['volume_gb'])} | {persian_number(p['months'])} ماه | {p['price']} تومان" for p in ps) or 'بدون پلن')
+ @dp.message(Command('topupprice'))
+ async def set_traffic_topup_price(m:Message):
+  parts=(m.text or '').split()
+  if len(parts)!=2 or not parts[1].isdigit():
+   return await m.answer('فرمت: /topupprice AMOUNT\nقیمت هر گیگ افزایش حجم به تومان.')
+  price=int(parts[1])
+  if not 1<=price<=10**12:
+   return await m.answer('قیمت باید عددی مثبت و معتبر باشد.')
+  if admin(m.from_user.id):
+   await set_setting(cfg.database_path,'traffic_topup_price_per_gb',str(price))
+   return await m.answer(f'قیمت افزایش حجم مشتریان مدیر ذخیره شد: هر گیگ {price:,} تومان')
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep:
+   return await m.answer('فقط مدیر یا نماینده می‌تواند قیمت افزایش حجم را تنظیم کند.')
+  import json
+  async with connect(cfg.database_path) as db:
+   row=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
+   if not row: return await m.answer('نمایندگی فعال پیدا نشد.')
+   try: rules=json.loads(row['price_rules_json'] or '{}')
+   except (TypeError,ValueError): rules={}
+   rules['topup_price_per_gb']=price
+   await db.execute('UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',(json.dumps(rules,ensure_ascii=False),int(rep['id'])))
+   await db.commit()
+  await m.answer(f'قیمت افزایش حجم مشتریان نمایندگی شما ذخیره شد: هر گیگ {price:,} تومان')
+
  @dp.message(Command('setprice'))
  async def admin_price(m:Message):
   if not admin(m.from_user.id): return
