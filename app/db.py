@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_finance_adjustments_type ON finance_adjustments(e
 
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
-CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS support_messages(
  id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL,
  created_at TEXT DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL DEFAULT 'open',
@@ -127,12 +127,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_payment_methods_one_active
  ON representative_payment_methods(representative_id) WHERE active=1;
 CREATE TABLE IF NOT EXISTS representative_contract_plans(
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
- description TEXT NOT NULL DEFAULT '', plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account')),
+ description TEXT NOT NULL DEFAULT '', plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account','volume')),
  duration_months INTEGER NOT NULL DEFAULT 1 CHECK(duration_months BETWEEN 1 AND 120),
  price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0),
  price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
  min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),
- max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+ max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts=0 OR max_accounts>=min_accounts),
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS representative_contracts(
@@ -190,28 +190,47 @@ async def init_db(path,plans,inbounds=None):
   await db.executescript(SCHEMA)
   # Expand legacy representative contract plans to include volume contracts.
   contract_sql_row = await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_contract_plans'")).fetchone()
-  contract_sql = contract_sql_row[0] if contract_sql_row else ""
-  if contract_sql and "'volume'" not in contract_sql:
+  contract_sql = "".join(str(contract_sql_row[0] if contract_sql_row else "").split()).lower()
+  if contract_sql and ("'volume'" not in contract_sql or "max_accounts=0ormax_accounts>=min_accounts" not in contract_sql):
+   legacy_columns = {r['name'] for r in await (await db.execute("PRAGMA table_info(representative_contract_plans)")).fetchall()}
    await db.execute("ALTER TABLE representative_contract_plans RENAME TO representative_contract_plans_legacy")
    await db.execute("""CREATE TABLE representative_contract_plans(
     id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
     description TEXT NOT NULL DEFAULT '',plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account','volume')),
     duration_months INTEGER NOT NULL DEFAULT 1 CHECK(duration_months BETWEEN 1 AND 120),
     price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0),price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
-    min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+    min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts=0 OR max_accounts>=min_accounts),
     price_per_gb_month INTEGER NOT NULL DEFAULT 0 CHECK(price_per_gb_month>=0),
     min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),max_gb INTEGER NOT NULL DEFAULT 0 CHECK(max_gb=0 OR max_gb>=min_gb),
     enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-   await db.execute("""INSERT INTO representative_contract_plans
-    (id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,enabled,created_at,updated_at)
-    SELECT id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,enabled,created_at,updated_at
-    FROM representative_contract_plans_legacy""")
+   copy_columns=("id","name","description","plan_type","duration_months","price","price_per_account",
+                 "min_accounts","max_accounts","price_per_gb_month","min_gb","max_gb","enabled","created_at","updated_at")
+   defaults={"description":"''","duration_months":"1","price":"0","price_per_account":"0",
+             "min_accounts":"1","max_accounts":"1","price_per_gb_month":"0","min_gb":"1",
+             "max_gb":"0","enabled":"1","created_at":"CURRENT_TIMESTAMP","updated_at":"CURRENT_TIMESTAMP"}
+   select_expr=[column if column in legacy_columns else defaults[column] for column in copy_columns]
+   await db.execute("INSERT INTO representative_contract_plans ("+",".join(copy_columns)+") SELECT "+",".join(select_expr)+" FROM representative_contract_plans_legacy")
    await db.execute("DROP TABLE representative_contract_plans_legacy")
   # Additive migration: preserve existing volume services and their order history.
   service_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(dynamic_services)')).fetchall()}
   if 'description' not in service_cols:
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+  dynamic_sql_row=await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='dynamic_services'")).fetchone()
+  dynamic_sql="".join(str(dynamic_sql_row[0] if dynamic_sql_row else "").split()).lower()
+  if dynamic_sql and "max_gb=0or" not in dynamic_sql:
+   await db.execute("ALTER TABLE dynamic_services RENAME TO dynamic_services_legacy")
+   await db.execute("""CREATE TABLE dynamic_services(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL UNIQUE,protocol TEXT NOT NULL,
+    inbound_id INTEGER NOT NULL DEFAULT 0,months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36),
+    rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000),min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000),
+    max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb=0 OR max_gb BETWEEN min_gb AND 10000),
+    enabled INTEGER NOT NULL DEFAULT 1,transport TEXT NOT NULL DEFAULT 'udp',description TEXT NOT NULL DEFAULT '')""")
+   await db.execute("""INSERT INTO dynamic_services
+    (id,code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description)
+    SELECT id,code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description
+    FROM dynamic_services_legacy""")
+   await db.execute("DROP TABLE dynamic_services_legacy")
   # Additive multi-VPN-UI migration: old rows remain attached to the legacy configured panel (NULL).
   await db.execute("""CREATE TABLE IF NOT EXISTS vpnui_panels(
    id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -350,7 +369,7 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
   if dcols and 'inbound_id' not in dcols:
    await db.execute('ALTER TABLE dynamic_services RENAME TO dynamic_services_legacy')
-   await db.execute("CREATE TABLE dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp')")
+   await db.execute("CREATE TABLE dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp')")
    await db.execute('INSERT INTO dynamic_services(id,code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled) SELECT id,code,protocol,0,months,rate,min_gb,max_gb,enabled FROM dynamic_services_legacy')
    await db.execute('DROP TABLE dynamic_services_legacy')
   if inbounds:
@@ -390,7 +409,7 @@ async def save_user(path,user,referral_code=None,customer_referral_code=None):
     SELECT id FROM representatives WHERE referral_code=? AND active=1
    ) WHERE telegram_id=? AND representative_id IS NULL
    AND EXISTS(SELECT 1 FROM representatives r WHERE r.referral_code=? AND r.active=1
-    AND (r.max_customers IS NULL OR
+    AND (r.max_customers IS NULL OR r.max_customers=0 OR
      (SELECT COUNT(*) FROM users WHERE representative_id=r.id)<r.max_customers))""",
    (str(referral_code)[:64],user.id,str(referral_code)[:64]))
   if customer_referral_code:
@@ -494,18 +513,18 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
    raise ValueError('این پروتکل در دسترسی نماینده مجاز نیست.')
   if inbounds and not (str(protocol).lower() == 'openvpn' and int(inbound_id) == 0) and int(inbound_id) not in {int(x) for x in inbounds}:
    raise ValueError('این Inbound در دسترسی نماینده مجاز نیست.')
- if rep['max_customers'] is not None:
+ if rep['max_customers'] is not None and int(rep['max_customers'] or 0)>0:
   n=(await (await db.execute('SELECT COUNT(*) n FROM users WHERE representative_id=?',(rid,))).fetchone())['n']
   if n>int(rep['max_customers']): raise ValueError('سقف مشتریان نماینده تکمیل شده است.')
- if not renewal and rep['max_active_accounts'] is not None:
+ if not renewal and rep['max_active_accounts'] is not None and int(rep['max_active_accounts'] or 0)>0:
   active=(await (await db.execute("SELECT COUNT(*) n FROM accounts WHERE representative_id=? AND status='active'",(rid,))).fetchone())['n']
   reserved=(await (await db.execute("SELECT COUNT(*) n FROM orders WHERE representative_id=? AND status IN ('awaiting_receipt','review','processing','provisioning_unknown') AND renewal_account_id IS NULL",(rid,))).fetchone())['n']
   if int(active)+int(reserved)>=int(rep['max_active_accounts']): raise ValueError('سقف اشتراک‌های فعال نماینده تکمیل شده است.')
- if not renewal and rep['max_total_accounts'] is not None:
+ if not renewal and rep['max_total_accounts'] is not None and int(rep['max_total_accounts'] or 0)>0:
   total=(await (await db.execute("SELECT (SELECT COUNT(*) FROM accounts WHERE representative_id=?)+(SELECT COUNT(*) FROM orders WHERE representative_id=? AND renewal_account_id IS NULL AND status IN ('awaiting_receipt','review','processing','provisioning_unknown')) n",(rid,rid))).fetchone())['n']
   if int(total)>=int(rep['max_total_accounts']): raise ValueError('سقف کل تعداد اکانت‌های فروخته‌شده نماینده تکمیل شده است.')
  volume=max(0,int(volume_gb or 0))
- if rep['max_total_volume_gb'] is not None and not renewal:
+ if rep['max_total_volume_gb'] is not None and int(rep['max_total_volume_gb'] or 0)>0 and not renewal:
   used=(await (await db.execute("SELECT COALESCE(SUM(volume_gb),0) n FROM orders WHERE representative_id=? AND renewal_account_id IS NULL AND status IN ('awaiting_receipt','review','processing','provisioning_unknown','paid')",(rid,))).fetchone())['n']
   if int(used or 0)+volume>int(rep['max_total_volume_gb']): raise ValueError('سقف کل حجم فروخته‌شده نماینده تکمیل می‌شود.')
  for field,period,label in (
@@ -513,24 +532,24 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
   ('monthly_volume_limit_gb',"strftime('%Y-%m',created_at)=strftime('%Y-%m','now')",'ماهانه'),
  ):
   limit=rep[field]
-  if limit is not None and not renewal:
+  if limit is not None and int(limit or 0)>0 and not renewal:
    used=(await (await db.execute(f"SELECT COALESCE(SUM(volume_gb),0) n FROM orders WHERE representative_id=? AND renewal_account_id IS NULL AND {period} AND status IN ('awaiting_receipt','review','processing','provisioning_unknown','paid')",(rid,))).fetchone())['n']
    if int(used or 0)+volume>int(limit):
     raise ValueError('سقف حجم فروش '+label+' نماینده تکمیل می‌شود.')
- if rep['daily_sales_limit'] is not None:
+ if rep['daily_sales_limit'] is not None and int(rep['daily_sales_limit'] or 0)>0:
   n=(await (await db.execute("""SELECT COUNT(*) n FROM orders WHERE representative_id=?
    AND date(created_at)=date('now') AND status IN ('awaiting_receipt','review','processing','paid')""",(rid,))).fetchone())['n']
   if n>=int(rep['daily_sales_limit']): raise ValueError('سقف فروش روزانه نماینده تکمیل شده است.')
- if rep['monthly_sales_limit'] is not None:
+ if rep['monthly_sales_limit'] is not None and int(rep['monthly_sales_limit'] or 0)>0:
   n=(await (await db.execute("""SELECT COUNT(*) n FROM orders WHERE representative_id=?
    AND strftime('%Y-%m',created_at)=strftime('%Y-%m','now')
    AND status IN ('awaiting_receipt','review','processing','paid')""",(rid,))).fetchone())['n']
   if n>=int(rep['monthly_sales_limit']): raise ValueError('سقف فروش ماهانه نماینده تکمیل شده است.')
  pending_statuses="'awaiting_receipt','review','processing','provisioning_unknown'"
- if rep['max_pending_orders'] is not None:
+ if rep['max_pending_orders'] is not None and int(rep['max_pending_orders'] or 0)>0:
   pending=(await (await db.execute(f"SELECT COUNT(*) n FROM orders WHERE representative_id=? AND status IN ({pending_statuses})",(rid,))).fetchone())['n']
   if pending>=int(rep['max_pending_orders']): raise ValueError('سقف سفارش‌های در انتظار نماینده تکمیل شده است.')
- if rep['max_order_amount'] is not None and int(amount)>int(rep['max_order_amount']):
+ if rep['max_order_amount'] is not None and int(rep['max_order_amount'] or 0)>0 and int(amount)>int(rep['max_order_amount']):
   raise ValueError('مبلغ سفارش از سقف مجاز این نماینده بیشتر است.')
  if int(rep['credit_limit'] or 0)>0:
   exposure=(await (await db.execute(f"SELECT COALESCE(SUM(amount),0) total FROM orders WHERE representative_id=? AND status IN ({pending_statuses})",(rid,))).fetchone())['total']
@@ -541,7 +560,7 @@ async def _validate_representative_sale(db,uid,protocol,inbound_id,renewal=False
   ('monthly_sales_amount_limit',"strftime('%Y-%m',created_at)=strftime('%Y-%m','now')",'ماهانه'),
  ):
   limit=rep[field]
-  if limit is not None:
+  if limit is not None and int(limit or 0)>0:
    total=(await (await db.execute(f"SELECT COALESCE(SUM(amount),0) total FROM orders WHERE representative_id=? AND {period} AND status IN ('awaiting_receipt','review','processing','paid')",(rid,))).fetchone())['total']
    if int(total or 0)+int(amount)>int(limit):
     raise ValueError('سقف مبلغ فروش '+label+' نماینده تکمیل شده است.')
@@ -563,7 +582,7 @@ async def _promotion_price(db,uid,base_amount,code):
  # UNIQUE(code, telegram_id) constraint still permits this customer to retry.
  if existing and existing['status']=='released':
   await db.execute("DELETE FROM promotion_redemptions WHERE id=? AND status='released'",(existing['id'],))
- if promo['max_uses'] is not None:
+ if int(promo['max_uses'] or 0)>0:
   used=(await (await db.execute("SELECT COUNT(*) n FROM promotion_redemptions WHERE code=? COLLATE NOCASE AND status IN ('reserved','used')",(code,))).fetchone())['n']
   if used>=int(promo['max_uses']): raise ValueError('ظرفیت استفاده از این کد تکمیل شده است.')
  if promo['discount_type']=='percent':
@@ -654,8 +673,8 @@ async def add_representative_plan_order(path, uid, plan_id, username, promotion_
   if plan['pricing_mode']=='per_gb':
    try: volume=int(volume_gb if volume_gb is not None else plan['volume_gb'])
    except (TypeError,ValueError): raise ValueError('حجم انتخابی معتبر نیست.')
-   minimum=int(plan['min_gb'] or 1); maximum=int(plan['max_gb'] or 10000)
-   if not minimum<=volume<=maximum: raise ValueError(f'حجم باید بین {minimum} تا {maximum} گیگابایت باشد.')
+   minimum=int(plan['min_gb'] or 1); maximum=int(plan['max_gb'] or 0)
+   if volume<minimum or (maximum and volume>maximum): raise ValueError(f'حجم باید حداقل {minimum} گیگابایت باشد'+(f' و حداکثر {maximum} گیگابایت' if maximum else '؛ سقف ندارد.'))
    base_amount=volume*int(plan['price'])*months
   else:
    base_amount=int(plan['price'])
@@ -922,7 +941,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
  import re
  if type(uid) is not int or uid <= 0: raise ValueError('شناسه کاربر معتبر نیست')
  if type(inbound) is not int or inbound <= 0: raise ValueError('شناسه ورودی پنل معتبر نیست')
- if type(volume) is not int or not 1 <= volume <= 1000: raise ValueError('حجم باید بین ۱ تا ۱۰۰۰ گیگ باشد')
+ if type(volume) is not int or not 1 <= volume <= 10**9: raise ValueError('حجم باید بین ۱ تا یک میلیارد گیگ باشد')
  if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9_]{3,32}',username): raise ValueError('نام کاربری معتبر نیست')
  if not isinstance(service_code,str) or not service_code: raise ValueError('سرویس معتبر نیست')
  async with connect(path) as db:
@@ -937,7 +956,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   if row['protocol'] not in SUPPORTED_PROTOCOLS: raise ValueError('پروتکل در آداپتورهای فروش پشتیبانی نمی‌شود')
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
   if type(row['rate']) is not int or not 1 <= row['rate'] <= 10000000: raise ValueError('قیمت سرویس نامعتبر است')
-  if volume < row['min_gb'] or volume > row['max_gb']: raise ValueError('حجم خارج از محدوده مجاز است')
+  if volume < row['min_gb'] or (int(row['max_gb'] or 0)>0 and volume > int(row['max_gb'])): raise ValueError('حجم خارج از محدوده مجاز است')
   base_amount=volume*row['rate']*row['months']
   plan_code=f"dyn-{row['id']}-{volume}-{row['months']}"
   price=await _representative_price(db,uid,base_amount,plan_code=plan_code,protocol=row['protocol'],inbound_id=inbound)
