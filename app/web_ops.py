@@ -91,6 +91,7 @@ async def _approve_order_async(order_id):
         file_content = None
         existing = None
         made = None
+        delivery_note = ""
         try:
             if order["renewal_account_id"]:
                 async with connect(cfg.database_path) as db:
@@ -170,17 +171,17 @@ async def _approve_order_async(order_id):
                 await bot.send_document(
                     order["telegram_id"],
                     BufferedInputFile(file_content, filename=filename or f"{username}-config.txt"),
-                    caption=(f"پرداخت سفارش #{order_id} تأیید شد.\n"
+                    caption=(f"پرداخت سفارش #{order_id} تأیید شد.{delivery_note}\n"
                              f"نام کاربری: <code>{username}</code>"))
             else:
                 await bot.send_message(
                     order["telegram_id"],
-                    f"پرداخت سفارش #{order_id} تأیید شد.\n{escape(connection)}",
+                    f"پرداخت سفارش #{order_id} تأیید شد.{delivery_note}\n{escape(connection)}",
                     disable_web_page_preview=True)
         except Exception:
             logging.exception("VPN account saved but Telegram delivery failed: %s", order_id)
             return "اکانت در پنل ساخته و ثبت شد، اما ارسال تلگرام ناموفق بود. اطلاعات حساب را از بخش اشتراک‌ها بررسی کنید."
-        return "پرداخت تأیید شد؛ اکانت VPN ساخته/تمدید و برای مشتری ارسال شد."
+        return "پرداخت تأیید شد؛ حجم به اکانت قبلی اضافه شد و تاریخ انقضا تغییر نکرد." if order["order_type"] == "topup" else "پرداخت تأیید شد؛ اکانت VPN ساخته/تمدید و برای مشتری ارسال شد."
     finally:
         await panel.close()
         await bot.session.close()
