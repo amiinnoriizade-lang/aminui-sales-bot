@@ -243,6 +243,10 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("DROP TABLE representative_contract_plans_legacy")
   # Additive migration: preserve existing volume services and their order history.
   service_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(dynamic_services)')).fetchall()}
+  if 'inbound_id' not in service_cols:
+   await db.execute("ALTER TABLE dynamic_services ADD COLUMN inbound_id INTEGER NOT NULL DEFAULT 0")
+  if 'transport' not in service_cols:
+   await db.execute("ALTER TABLE dynamic_services ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
   if 'description' not in service_cols:
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN description TEXT NOT NULL DEFAULT ''")
   dynamic_sql_row=await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='dynamic_services'")).fetchone()
@@ -260,6 +264,10 @@ async def init_db(path,plans,inbounds=None):
     SELECT id,code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description
     FROM dynamic_services_legacy""")
    await db.execute("DROP TABLE dynamic_services_legacy")
+  if inbounds:
+   for proto,iid in inbounds.items():
+    if proto in ('vless','l2tp') and int(iid)>0:
+     await db.execute("UPDATE dynamic_services SET inbound_id=? WHERE protocol=? AND inbound_id=0",(int(iid),proto))
   # Additive multi-VPN-UI migration: old rows remain attached to the legacy configured panel (NULL).
   await db.execute("""CREATE TABLE IF NOT EXISTS vpnui_panels(
    id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -703,7 +711,7 @@ async def add_representative_plan_order(path, uid, plan_id, username, promotion_
    try: volume=int(volume_gb if volume_gb is not None else plan['volume_gb'])
    except (TypeError,ValueError): raise ValueError('حجم انتخابی معتبر نیست.')
    minimum=int(plan['min_gb'] or 1); maximum=int(plan['max_gb'] or 0)
-   if volume<minimum or volume>10**9 or (maximum and volume>maximum): raise ValueError(f'حجم باید حداقل {minimum} گیگابایت باشد'+(f' و حداکثر {maximum} گیگابایت' if maximum else '؛ سقف ندارد (حداکثر ورودی یک میلیارد GB).'))
+   if volume<minimum or volume>10**9 or (maximum and volume>maximum): raise ValueError(f'حجم باید بین حداقل {minimum} گیگابایت و '+(f'حداکثر {maximum} گیگابایت باشد.' if maximum else 'بدون سقف باشد (حداکثر ورودی یک میلیارد GB).'))
    base_amount=volume*int(plan['price'])*months
   else:
    base_amount=int(plan['price'])
