@@ -32,7 +32,7 @@ from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 from .representative_bots import load_bots, representative_for_bot, representative_referral_link, BotProxy, BotContextMiddleware
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State(); topup_price=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -837,7 +837,7 @@ async def main():
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-    if int(a['volume_gb'] or 0)>0:
+    if int(a['volume_gb'] or 0)>0 or (int(a['volume_gb'] or 0)==0 and int(a['expiry_ms'] or 0)>0):
      buttons.append([('➕ افزایش حجم',f'topup:{a["id"]}')])
    await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
@@ -905,15 +905,15 @@ async def main():
      "SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",
      (aid,int(c.from_user.id)))).fetchone()
    if not account: return await c.message.answer('اکانت فعال متعلق به شما پیدا نشد.')
-   if int(account['volume_gb'] or 0)<=0:
-    return await c.message.answer('این اکانت نامحدود است و نیازی به افزایش حجم ندارد.')
+   if int(account['volume_gb'] or 0)<=0 and int(account['expiry_ms'] or 0)<=0:
+    return await c.message.answer('این اکانت هم از نظر حجم و هم از نظر زمان نامحدود است؛ افزایش حجم برای آن تعریف نشده است.')
    price=await topup_price_per_gb(cfg.database_path,account['representative_id'])
    await state.update_data(topup_account_id=aid)
    await state.set_state(Flow.topup_gb)
    await c.message.answer(
     f'افزایش حجم اکانت <b>{escape(account["username"])}</b>\n'
     f'قیمت هر گیگ: <b>{price:,} تومان</b>\n'
-    'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\nبرای لغو /cancel')
+    ('این اکانت زمان‌دار و بدون سقف حجم است؛ با سفارش، سقف حجم برای آن تعیین می‌شود.\n' if int(account['volume_gb'] or 0)==0 else '')+'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\nبرای لغو /cancel')
   except Exception as exc:
    await c.message.answer('امکان ثبت افزایش حجم نیست: '+escape(str(exc)[:220]))
 
@@ -1147,11 +1147,16 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('➕ قیمت افزایش حجم','admin:topupprice')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
   await c.answer(); action=c.data.split(':',1)[1]
+  if action=='topupprice':
+   current=await get_setting(cfg.database_path,'traffic_topup_price_per_gb','')
+   await state.update_data(topup_price_owner='admin')
+   await state.set_state(Flow.topup_price)
+   return await c.message.answer('قیمت هر گیگ افزایش حجم مشتریان مدیر را به تومان وارد کنید. قیمت فعلی: '+(f'{int(current):,}' if str(current).isdigit() else 'تنظیم نشده')+'\nبرای لغو /cancel بزنید.')
   if action=='accounts':
    rows=await all_accounts(cfg.database_path); buttons=[]
    for a in rows:
@@ -1996,7 +2001,7 @@ async def main():
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
-  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('➕ قیمت افزایش حجم','repbot:topupprice')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
  @dp.callback_query(F.data.startswith('repbot:'))
  async def representative_bot_menu(c:CallbackQuery,state):
@@ -2016,6 +2021,12 @@ async def main():
     buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
+  if action=='topupprice':
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت افزایش حجم فعال نیست.')
+   await state.update_data(topup_price_owner='representative')
+   await state.set_state(Flow.topup_price)
+   current=await topup_price_per_gb(cfg.database_path,rid)
+   return await c.message.answer(f'قیمت هر گیگ افزایش حجم مشتریان نمایندگی شما: {current:,} تومان\nقیمت جدید را به تومان ارسال کنید. برای لغو /cancel')
   if action=='branding':
    await state.update_data(rep_brand_admin_id=None)
    await state.set_state(Flow.rep_brand_name)
@@ -2087,7 +2098,7 @@ async def main():
    x=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
    defaults=x['defaults']; lines=[f"افزایش عمومی: {defaults.get('markup_percent',0)}٪ | تخفیف عمومی: {defaults.get('discount_percent',0)}٪"]
    lines += [f"{v['scope_type']} / {escape(v['scope_key'])}: {v['price']:,} تومان" for v in x['rules']]
-   buttons=[[('➕ تعیین افزایش/تخفیف عمومی','repbot:markup')],[('💰 ثبت قیمت اختصاصی پلن/پروتکل','repbot:rule')],[('بازگشت','repbot:home')]]
+   buttons=[[('➕ تعیین افزایش/تخفیف عمومی','repbot:markup')],[('💰 ثبت قیمت اختصاصی پلن/پروتکل','repbot:rule')],[('➕ تعیین قیمت افزایش حجم','repbot:topupprice')],[('بازگشت','repbot:home')]]
    return await c.message.answer('<b>قیمت‌نامه اختصاصی</b>\n'+'\n'.join(lines)+'\n\nبرای تغییر قیمت، یکی از گزینه‌های زیر را بزنید.',reply_markup=kb(buttons))
   if action=='markup':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌گذاری فعال نیست.')
