@@ -1515,40 +1515,18 @@ def representative_accounts():
             "SELECT * FROM accounts WHERE representative_id=? ORDER BY id DESC LIMIT 300",
             (_rep_id(),),
         ).fetchall()
-    inbound_error = None
-    try:
-        from .representative_panel import list_representative_inbounds
-        live_inbounds = asyncio.run(list_representative_inbounds(load_config(), _rep_id()))
-    except Exception:
-        app.logger.exception("could not load representative Inbounds for account import")
-        live_inbounds = []
-        inbound_error = "دریافت سرویس‌های پنل نمایندگی ناموفق بود؛ اتصال VPN-UI نماینده را بررسی کنید."
-    inbound_options = []
-    from .protocols import normalize_protocol
-    from .order_labels import protocol_display_label
-    for item in live_inbounds:
-        try:
-            inbound_id = int(item.get("id") or 0)
-        except (TypeError, ValueError):
-            continue
-        if inbound_id <= 0:
-            continue
-        label = (f'{protocol_display_label(normalize_protocol(item.get("protocol") or "unknown"))}'
-                 f' · پورت {int(item.get("port") or 0)} · {escape(str(item.get("remark") or "بدون نام")[:80])}')
-        disabled = "" if item.get("enable") else " disabled"
-        inbound_options.append(f'<option value="{inbound_id}"{disabled}>{label}</option>')
     body = (
         '<section class="glass panel"><h3>واردکردن حساب قدیمی از VPN-UI نمایندگی</h3>'
-        '<p class="muted">سرویس را از فهرست نام‌گذاری‌شده انتخاب کنید؛ نیازی به دانستن Inbound ID نیست. فقط سرویس‌های حساب نمایندگی خودتان نمایش داده می‌شوند.</p>'
+        '<p class="muted">تمام اکانت‌های قابل‌دسترسی از حساب VPN-UI نمایندگی شما نمایش داده می‌شوند.</p>'
         '<form method="post" action="/rep/accounts/import" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<input type="hidden" name="inbound_id" id="rep-legacy-client-inbound">'
         '<div class="wide"><label>جستجوی کاربر <span aria-hidden="true">🔎</span></label><input class="field" id="rep-legacy-client-search" type="search" placeholder="نام یا ایمیل کاربر را جستجو کنید..." disabled></div>'
         '<div class="wide"><label>انتخاب کاربر از فهرست VPN-UI</label><select class="field" id="rep-legacy-client-email" name="email" required disabled><option value="">ابتدا سرویس را انتخاب کنید</option></select><small id="rep-legacy-client-status" class="muted">پس از انتخاب سرویس، فهرست کاربران همان سرویس نمایش داده می‌شود.</small></div>'
         '<div><label>Telegram ID مشتری شما</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
-        '<div><button class="btn" ' + ("disabled" if not inbound_options else "") + '>بررسی و واردکردن حساب</button></div></form>'
-        + (f'<p class="flash">{escape(inbound_error)}</p>' if inbound_error else ('<p class="muted">فهرست سرویس‌ها به‌صورت خودکار از پنل نمایندگی دریافت شد.</p>' if inbound_options else '<p class="flash">سرویس فعالی در پنل نمایندگی پیدا نشد.</p>'))
-        + '</section>'
+        '<div><button class="btn">بررسی و واردکردن حساب</button></div></form>'
+        '<p class="muted">برای پیدا کردن سریع‌تر، بخشی از ایمیل یا نام کاربر را جستجو کنید.</p>'
+        '</section>'
         '<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
     )
     body += """<script>(function(){const f=document.querySelector('form[action="/rep/accounts/import"]');if(!f)return;const q=f.querySelector("#rep-legacy-client-search"),sel=f.querySelector("#rep-legacy-client-email"),ib=f.querySelector("#rep-legacy-client-inbound"),st=f.querySelector("#rep-legacy-client-status");let all=[];function filter(){const term=q.value.trim().toLowerCase();for(const o of sel.options)if(o.value)o.hidden=!!term&&!o.dataset.search.includes(term);const shown=Array.from(sel.options).filter(o=>o.value&&!o.hidden).length;st.textContent=all.length+" اکانت بارگذاری شد · "+shown+" نتیجه";}async function load(){sel.disabled=true;q.disabled=true;sel.innerHTML='<option value="">در حال دریافت همه اکانت‌ها...</option>';st.textContent="در حال دریافت کاربران از VPN-UI نمایندگی...";try{const r=await fetch("/rep/accounts/import/clients",{credentials:"same-origin"});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||"دریافت ناموفق بود");all=d.clients||[];sel.innerHTML='<option value="">انتخاب اکانت موردنظر</option>';for(const c of all){const o=document.createElement("option");o.value=c.email;o.textContent=c.label;o.dataset.search=(c.email+" "+c.label).toLowerCase();o.dataset.inbound=c.inbound_id;sel.appendChild(o);}sel.disabled=!all.length;q.disabled=!all.length;st.textContent=all.length?all.length+" اکانت از سرویس‌های حساب نمایندگی دریافت شد.":"اکانتی برای نمایش پیدا نشد.";}catch(e){sel.innerHTML='<option value="">خطا در دریافت فهرست</option>';st.textContent=e.message;}}sel.addEventListener("change",()=>{const o=sel.selectedOptions[0];ib.value=o?o.dataset.inbound||"":"";});q.addEventListener("input",filter);load();})();</script>"""
