@@ -94,6 +94,7 @@ def attach_receipt(path, order_id, representative_id, file_id, reference=""):
 def pending_orders(path, limit=100):
     with closing(sqlite3.connect(path,timeout=10)) as conn:
         conn.row_factory=sqlite3.Row
+        ensure_schema(conn)
         return [dict(r) for r in conn.execute("""SELECT q.*,r.display_name,r.username,
             v.vpnui_username FROM representative_quota_orders q
             JOIN representatives r ON r.id=q.representative_id
