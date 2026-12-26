@@ -8,13 +8,13 @@ from aiogram.types import BufferedInputFile
 
 from .config import load_config
 from .db import (
-    claim_order, connect, finish_order, finish_renewal, get_order,
+    claim_order, connect, finish_order, finish_renewal, finish_topup, get_order,
     mark_order_unknown, release_order_for_retry,
 )
 from .security import SecretBox
 from .representative_bots import representative_bot_for
 from .service import (
-    create_panel_account, render_connection, renew_panel_account,
+    create_panel_account, render_connection, renew_panel_account, topup_panel_account,
     validate_openvpn_transport, get_connection_details,
 )
 from .protocols import IDENTITY_FIELD
@@ -109,14 +109,23 @@ async def _approve_order_async(order_id):
                     profile = await panel.download_openvpn_profile(
                         existing["inbound_id"], existing["transport"])
                 write_started = True
-                expiry = await renew_panel_account(
-                    panel, existing, order["months"], order["volume_gb"])
+                if order["order_type"] == "topup":
+                    new_volume = await topup_panel_account(
+                        panel, existing, order["topup_gb"])
+                    await finish_topup(
+                        cfg.database_path, order_id, existing["id"], order["topup_gb"])
+                    expiry = int(existing["expiry_ms"] or 0)
+                    delivery_note = f"\nحجم جدید: {new_volume} GB"
+                else:
+                    expiry = await renew_panel_account(
+                        panel, existing, order["months"], order["volume_gb"])
+                    await finish_renewal(cfg.database_path, order_id, existing["id"],
+                                         expiry, order["volume_gb"])
+                    delivery_note = ""
                 connection, filename, file_content = await get_connection_details(
                     panel, cfg, existing["protocol"], inbound, existing["username"],
                     box.dec(existing["credential_enc"]), existing["panel_identity"],
                     existing["transport"])
-                await finish_renewal(cfg.database_path, order_id, existing["id"],
-                                     expiry, order["volume_gb"])
                 credential = box.dec(existing["credential_enc"])
                 transport = existing["transport"]
                 username = existing["username"]
