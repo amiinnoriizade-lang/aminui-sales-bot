@@ -52,6 +52,23 @@ class TestRepresentativePriceBooksAndQuotas(unittest.IsolatedAsyncioTestCase):
             )).fetchone())["amount"]
         self.assertEqual(amount, 5000)
 
+
+    async def test_representative_price_rule_cannot_target_legacy_rep_only_plan(self):
+        from app.telegram_representatives import set_representative_price_rule
+        async with connect(self.path) as db:
+            await db.execute("""
+                INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport)
+                VALUES('rep-dyn-legacy','vless',5,20,1,20000,1,'udp')
+            """)
+            await db.execute("""
+                INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,
+                    months,amount,base_amount,status,representative_id)
+                VALUES(500,'rep-dyn-legacy','legacy-rep-user','vless',5,20,1,20000,20000,'paid',1)
+            """)
+            await db.commit()
+        with self.assertRaisesRegex(ValueError, "پلن‌های مدیر"):
+            set_representative_price_rule(self.path,500,"plan","rep-dyn-legacy",25000)
+
     async def test_inbound_price_overrides_protocol_price(self):
         await self.add_rule("protocol", "vless", 7000)
         await self.add_rule("inbound", "5", 6000)
