@@ -353,6 +353,10 @@ async def main():
     rows.append([(label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
+   visible_descriptions=[p for p in representative_plans if int(p.get('show_description',0) or 0)==1 and str(p.get('description') or '').strip()]
+   if visible_descriptions:
+    guide='📋 <b>توضیحات پلن‌ها</b>\n'+'\n\n'.join('• <b>'+escape(str(p['name']))+'</b>\n'+escape(str(p['description'])) for p in visible_descriptions)
+    await c.message.answer(guide[:3900])
    return await c.message.answer('🛍 فروشگاه <b>'+escape(brand_name)+'</b>\nپلن‌های اختصاصی:',reply_markup=kb(rows))
   services=await dynamic_services(cfg.database_path)
   ps=await plans(cfg.database_path)
@@ -369,14 +373,18 @@ async def main():
   if not rows: return await c.message.answer('فعلاً سرویسی تعریف نشده است.')
   guide=[]
   for svc in services:
+   if int(svc.get('show_description',0) or 0)!=1: continue
    description=str(svc['description'] or '').strip()
-   guide.append(f"• <b>{escape(protocol_display_label(svc['protocol']))}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description) if description else 'توضیحی برای این سرویس ثبت نشده است.'}")
+   if description:
+    guide.append(f"• <b>{escape(protocol_display_label(svc['protocol']))}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description)}")
   for p in ps:
+   if int(p.get('show_description',0) or 0)!=1: continue
    description=str(p['description'] or '').strip()
+   if not description: continue
    volume='نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"
-   guide.append(f"• <b>{escape(protocol_display_label(p['protocol']))} · {escape(volume)} · {persian_number(p['months'])} ماه · {int(p['price']):,} تومان</b>\n{escape(description) if description else 'توضیحی برای این پلن ثبت نشده است.'}")
+   guide.append(f"• <b>{escape(protocol_display_label(p['protocol']))} · {escape(volume)} · {persian_number(p['months'])} ماه · {int(p['price']):,} تومان</b>\n{escape(description)}")
   if guide:
-   header='📋 <b>راهنمای سازگاری پلن‌ها</b>\nقبل از انتخاب، توضیحات هر پلن را بررسی کنید.\n\n'
+   header='📋 <b>توضیحات پلن‌ها و سرویس‌ها</b>\n\n'
    chunk=''
    for item in guide:
     if chunk and len(header)+len(chunk)+len(item)+3>3500:
