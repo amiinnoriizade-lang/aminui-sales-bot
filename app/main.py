@@ -366,7 +366,8 @@ async def main():
    rows.append([('── سرویس‌های انتخاب حجم ──','noop')])
    for x in services:
     cap=(f"{persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگ" if int(x['max_gb'] or 0)>0 else f"از {persian_number(x['min_gb'])} گیگ به بالا")
-    label=f"{protocol_display_label(x['protocol'])} | حجمی {cap} | {persian_number(x['months'])} ماه | هر گیگ {persian_number(format(int(x['rate']), ','))} تومان"
+    tier=(f" | از {persian_number(x['discount_from_gb'])} گیگ به بالا هر گیگ {persian_number(format(int(x['discount_rate']), ','))} تومان" if int(x['discount_from_gb'] or 0)>0 and int(x['discount_rate'] or 0)>0 else '')
+    label=f"{protocol_display_label(x['protocol'])} | حجمی {cap} | {persian_number(x['months'])} ماه | هر گیگ {persian_number(format(int(x['rate']), ','))} تومان{tier}"
     rows.append([(label[:64],f"service:{x['code']}")])
   if ps:
    rows.append([('── پلن‌های آماده ──','noop')])
@@ -439,7 +440,7 @@ async def main():
   await state.update_data(service_code=code)
   await state.set_state(Flow.volume)
   cap=f"حداکثر: {persian_number(svc['max_gb'])} گیگابایت" if int(svc['max_gb'] or 0)>0 else "حداکثر: بدون سقف"
-  await c.message.answer(f"📦 <b>سرویس حجمی {escape(protocol_display_label(svc['protocol']))}</b>\nاین پلن یک‌گیگابایتی ثابت نیست؛ حجم دلخواه خود را وارد کنید.\nحداقل حجم: {persian_number(svc['min_gb'])} گیگابایت\n{cap}\nنرخ هر گیگابایت در هر ماه: {persian_number(format(int(svc['rate']), ','))} تومان\nمدت اشتراک: {persian_number(svc['months'])} ماه\nمبلغ نهایی = حجم انتخابی × نرخ هر گیگ × مدت اشتراک."+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
+  await c.message.answer(f"📦 <b>سرویس حجمی {escape(protocol_display_label(svc['protocol']))}</b>\nاین پلن یک‌گیگابایتی ثابت نیست؛ حجم دلخواه خود را وارد کنید.\nحداقل حجم: {persian_number(svc['min_gb'])} گیگابایت\n{cap}\nنرخ پایه هر گیگابایت در هر ماه: {persian_number(format(int(svc['rate']), ','))} تومان\n{(f"نرخ تخفیفی از {persian_number(svc['discount_from_gb'])} گیگ به بالا: {persian_number(format(int(svc['discount_rate']), ','))} تومان برای هر گیگ در ماه\\n" if int(svc['discount_from_gb'] or 0)>0 and int(svc['discount_rate'] or 0)>0 else '')}مدت اشتراک: {persian_number(svc['months'])} ماه\nمبلغ نهایی = حجم انتخابی × نرخ هر گیگ × مدت اشتراک."+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
  @dp.message(Flow.volume)
  async def choose_volume(m:Message,state):
   raw=(m.text or '').strip()
@@ -448,10 +449,12 @@ async def main():
   svc=next((x for x in svcs if x['code']==data.get('service_code')),None)
   if not svc: await state.clear(); return await m.answer('سرویس دیگر فعال نیست؛ دوباره خرید را شروع کنید.')
   if volume<svc['min_gb'] or (int(svc['max_gb'] or 0)>0 and volume>int(svc['max_gb'])) or volume>10**9: return await m.answer(f"حجم باید حداقل {svc['min_gb']} گیگ باشد"+(f" و حداکثر {svc['max_gb']} گیگ." if int(svc['max_gb'] or 0)>0 else "؛ سقف ندارد (حداکثر ورودی یک میلیارد GB)."))
-  amount=volume*svc['rate']*svc['months']
+  discount_from=int(svc['discount_from_gb'] or 0); discount_rate=int(svc['discount_rate'] or 0)
+  effective_rate=discount_rate if discount_from>0 and discount_rate>0 and volume>=discount_from else int(svc['rate'])
+  amount=volume*effective_rate*svc['months']
   await state.update_data(volume_gb=volume,estimated_amount=amount)
   await state.set_state(Flow.username)
-  await m.answer(f"✅ جزئیات سفارش حجمی\nحجم انتخابی: {persian_number(volume)} گیگابایت\nمدت اشتراک: {persian_number(svc['months'])} ماه\nنرخ هر گیگابایت در هر ماه: {persian_number(format(int(svc['rate']), ','))} تومان\nمبلغ نهایی: <b>{persian_number(format(amount, ','))} تومان</b>\n\nحالا نام کاربری دلخواه را وارد کنید:")
+  await m.answer(f"✅ جزئیات سفارش حجمی\nحجم انتخابی: {persian_number(volume)} گیگابایت\nمدت اشتراک: {persian_number(svc['months'])} ماه\nنرخ محاسبه‌شده هر گیگ در ماه: {persian_number(format(effective_rate, ','))} تومان\n{(f"تخفیف حجمی اعمال شد؛ از {persian_number(discount_from)} گیگابایت به بالا.\\n" if effective_rate!=int(svc['rate']) else '')}مبلغ نهایی: <b>{persian_number(format(amount, ','))} تومان</b>\n\nحالا نام کاربری دلخواه را وارد کنید:")
  @dp.callback_query(F.data.startswith('buy:'))
  async def buy(c:CallbackQuery,state):
   await c.answer(); code=c.data[4:]; ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==code),None)
