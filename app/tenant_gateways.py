@@ -155,7 +155,7 @@ def create_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             return trans_id, "https://nextpay.org/nx/gateway/payment/" + quote(trans_id, safe=""), {"order_id": order_ref}
         if provider == "vandar":
             data = _json(client.post("https://ipg.vandar.io/api/v3/send",
-                data={"api_key": secret, "amount": amount, "callback_url": callback_url,
+                data={"api_key": secret, "amount": amount * 10, "callback_url": callback_url,
                     "factorNumber": order_ref, "description": desc}))
             token = str(data.get("token") or (data.get("data") or {}).get("token") or "")
             status = data.get("status", (data.get("data") or {}).get("status"))
@@ -217,15 +217,14 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             data = _json(client.post("https://ipg.vandar.io/api/v3/verify",
                 data={"api_key": secret, "token": token}))
             ok = data.get("status") in (1, "1", True)
-            actual = data.get("realAmount", data.get("amount"))
             try:
-                # Vandar's IPG verify amount is in Rial when realAmount is present;
-                # the documented amount field is compared as Toman otherwise.
-                actual_toman = int(actual) // 10 if "realAmount" in data else int(float(actual))
+                # Vandar IPG documents amount in Rial; realAmount is the net
+                # wallet credit and may differ because of fees.
+                actual_rial = int(float(data.get("amount") or 0))
             except (TypeError, ValueError):
                 return False, "verification_failed"
             same_order = not data.get("factorNumber") or str(data.get("factorNumber")) == str(order_id)
-            ok = ok and actual_toman == amount and same_order
+            ok = ok and actual_rial == amount * 10 and same_order
             return ok, str(data.get("transId") or token) if ok else "verification_failed"
     raise ValueError("درگاه پشتیبانی نمی‌شود.")
 
