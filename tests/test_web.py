@@ -523,6 +523,22 @@ class TestWebAdmin(unittest.TestCase):
             enabled = db.execute("SELECT enabled FROM promotion_codes WHERE code='SPRING20'").fetchone()[0]
         self.assertEqual(enabled, 0)
 
+    def test_promotion_zero_max_uses_is_unlimited(self):
+        response = self.client.post("/promotions/add", data={
+            "_csrf": self.csrf, "code": "NOUSAGECAP", "discount_type": "percent",
+            "discount_value": "10", "max_uses": "0",
+            "starts_at": "", "ends_at": ""
+        })
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.db_path) as db:
+            row = db.execute(
+                "SELECT max_uses FROM promotion_codes WHERE code='NOUSAGECAP'"
+            ).fetchone()
+        self.assertEqual(row, (None,))
+        page = self.client.get("/promotions")
+        self.assertIn("۰ = نامحدود".encode(), page.data)
+        self.assertIn("نامحدود".encode(), page.data)
+
     def test_promotion_admin_rejects_discount_over_90_percent(self):
         self.client.get("/promotions")
         response = self.client.post("/promotions/add", data={
