@@ -112,8 +112,9 @@ async def approve_order(path, order_id, actor):
             WHERE q.id=?""",(int(order_id),)).fetchone()
         if not row: raise ValueError("سفارش اعتبار پیدا نشد.")
         if row["status"]!="pending": raise ValueError("این سفارش قبلاً بررسی شده یا رسید آن ثبت نشده است.")
-        conn.execute("UPDATE representative_quota_orders SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(order_id),))
+        claimed=conn.execute("UPDATE representative_quota_orders SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(int(order_id),))
         conn.commit()
+        if claimed.rowcount!=1: raise ValueError("این سفارش هم‌زمان توسط مدیر دیگری در حال بررسی است.")
     panel=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,cfg.dry_run)
     try:
         # Match the linked reseller account on the panel using the manager's
@@ -122,7 +123,14 @@ async def approve_order(path, order_id, actor):
         matches=[x for x in resellers if str(x.get("username") or "").casefold()==str(row["vpnui_username"]).casefold()]
         if len(matches)!=1: raise ValueError("حساب Reseller متصل در فهرست VPN-UI دقیقاً یک مورد پیدا نشد.")
         reseller_id=int(matches[0]["id"])
+        before=int(matches[0].get("allowanceBytes") or 0)
+        if matches[0].get("unlimited") is True: raise ValueError("حساب Reseller نامحدود است؛ شارژ حجمی برای آن مجاز نیست.")
         await panel.recharge_reseller(reseller_id,int(row["volume_gb"]))
+        updated=await panel.list_resellers()
+        after_matches=[x for x in updated if int(x.get("id") or 0)==reseller_id]
+        expected=before+int(row["volume_gb"])*1024*1024*1024
+        if len(after_matches)!=1 or int(after_matches[0].get("allowanceBytes") or 0)<expected:
+            raise RuntimeError("VPN-UI درخواست شارژ را پذیرفت اما افزایش اعتبار در فهرست Reseller تأیید نشد.")
     except Exception as exc:
         # The request may have reached VPN-UI before a network timeout. Never
         # retry automatically: an operator must reconcile the live balance first.
