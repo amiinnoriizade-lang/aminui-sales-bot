@@ -160,3 +160,8 @@ def referral_bot_username(representative_bot_username, main_bot_username):
     representative_username = (representative_bot_username or "").strip().lstrip("@")
     main_username = (main_bot_username or "").strip().lstrip("@")
     return representative_username or main_username or None
+
+async def referral_link_for_bot(bot, referral_code):
+    """Build the invite URL from the exact bot that received this update."""
+    identity = await bot.get_me()
+    return referral_link(identity.username, referral_code)
