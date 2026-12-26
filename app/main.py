@@ -348,9 +348,12 @@ async def main():
    brand_name=str((rep_brand['brand_name'] or rep_brand['display_name']) if rep_brand else 'فروشگاه نماینده').strip()
    rows=[]
    for p in representative_plans:
-    volume=(f"انتخاب حجم {persian_number(p['min_gb'])} تا {persian_number(p['max_gb'])} گیگابایت" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"))
-    price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
-    label=f"{p['name']} | {volume} | {persian_number(p['months'])} ماه | {price}"
+    if p['pricing_mode']=='per_gb':
+     max_label=(f"۱ تا {persian_number(p['max_gb'])}GB" if int(p['max_gb'] or 0)>0 else f"از {persian_number(p['min_gb'])}GB به بالا")
+     label=f"{protocol_display_label(p['protocol'])} | {max_label} | {persian_number(format(int(p['price']), ','))}/GB | {persian_number(p['months'])}ماه"
+    else:
+     volume=('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}")
+     label=f"{protocol_display_label(p['protocol'])} | {p['name']} | {volume} | {persian_number(p['months'])}ماه | {persian_number(format(int(p['price']), ','))}تومان"
     rows.append([(label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
@@ -365,10 +368,11 @@ async def main():
   if services:
    rows.append([('── سرویس‌های انتخاب حجم ──','noop')])
    for x in services:
-    cap=(f"{persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگ" if int(x['max_gb'] or 0)>0 else f"از {persian_number(x['min_gb'])} گیگ به بالا")
-    tier=(f" | از {persian_number(x['discount_from_gb'])} گیگ به بالا هر گیگ {persian_number(format(int(x['discount_rate']), ','))} تومان" if int(x['discount_from_gb'] or 0)>0 and int(x['discount_rate'] or 0)>0 else '')
-    label=f"{protocol_display_label(x['protocol'])} | حجمی {cap} | {persian_number(x['months'])} ماه | هر گیگ {persian_number(format(int(x['rate']), ','))} تومان{tier}"
-    rows.append([(label,f"service:{x['code']}")])
+    cap=(f"{persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])}GB" if int(x['max_gb'] or 0)>0 else f"از {persian_number(x['min_gb'])}GB به بالا")
+    base_rate=f"{persian_number(format(int(x['rate']), ','))}/GB"
+    tier=(f" | {persian_number(x['discount_from_gb'])}+:{persian_number(format(int(x['discount_rate']), ','))}/GB" if int(x['discount_from_gb'] or 0)>0 and int(x['discount_rate'] or 0)>0 else '')
+    label=f"{protocol_display_label(x['protocol'])} | {cap} | {base_rate}{tier} | {persian_number(x['months'])}ماه"
+    rows.append([(label[:64],f"service:{x['code']}")])
   if ps:
    rows.append([('── پلن‌های آماده ──','noop')])
    for p in ps:
