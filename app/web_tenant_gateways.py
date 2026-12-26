@@ -243,7 +243,10 @@ def tenant_checkout(raw_token):
                 f'<p><strong>مبلغ: {int(row["amount_toman"]):,} تومان</strong></p>'
                 f'<p>درگاه: {LABELS[row["provider"]][0]}</p>'
                 '<p>پس از انتقال به درگاه، تأیید نهایی فقط از API رسمی درگاه انجام می‌شود.</p>'
-                '<form method="post"><button class="btn">انتقال به درگاه بانکی</button></form></section>')
+                + ('<div><label>نام پرداخت‌کننده</label><input class="field" name="payer_name" maxlength="100" required></div>'
+                   '<div><label>شماره موبایل یا ایمیل پرداخت‌کننده</label><input class="field" name="payer_identity" maxlength="150" required></div>'
+                   if row["provider"] == "payping" else '')
+                + '<form method="post"><button class="btn">انتقال به درگاه بانکی</button></form></section>')
             return page("پرداخت سفارش", body)
         config = get_tenant_gateway_config(conn, row["owner_type"], row["owner_id"], row["provider"])
         if not config or not config["enabled"]:
@@ -254,7 +257,9 @@ def tenant_checkout(raw_token):
             callback = _base() + "/tenant-gateway/callback/" + raw_token
             gateway_token, checkout_url, _meta = create_tenant_gateway_payment(
                 row["provider"], config["secret"], config["sandbox"], int(row["amount_toman"]),
-                callback, int(row["order_id"]), "AMIN SALES order " + str(row["order_id"]))
+                callback, int(row["order_id"]), "AMIN SALES order " + str(row["order_id"]),
+                customer={"payer_name": request.form.get("payer_name", "").strip(),
+                          "payer_identity": request.form.get("payer_identity", "").strip()})
             conn.execute("""UPDATE tenant_gateway_payments SET gateway_token=?,checkout_url=?,
                 updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'""",
                 (gateway_token, checkout_url, int(row["id"])))
