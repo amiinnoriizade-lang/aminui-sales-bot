@@ -152,13 +152,13 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(fake.calls, [])
 
     def test_idpay_verification_requires_success_and_exact_rial_amount(self):
-        good = FakeClient(FakeResponse({"status": 100, "amount": "120000", "track_id": "track-1"}))
+        good = FakeClient(FakeResponse({"status": 100, "amount": "120000", "order_id": "42", "track_id": "track-1"}))
         with patch("app.tenant_gateways.httpx.Client", return_value=good):
             self.assertEqual(
                 verify_tenant_gateway_payment("idpay", "key", False, 12000, "id-1", {"id": "id-1"}, 42),
                 (True, "track-1")
             )
-        wrong = FakeClient(FakeResponse({"status": 100, "amount": "119999", "track_id": "track-1"}))
+        wrong = FakeClient(FakeResponse({"status": 100, "amount": "119999", "order_id": "42", "track_id": "track-1"}))
         with patch("app.tenant_gateways.httpx.Client", return_value=wrong):
             self.assertEqual(
                 verify_tenant_gateway_payment("idpay", "key", False, 12000, "id-1", {"id": "id-1"}, 42),
