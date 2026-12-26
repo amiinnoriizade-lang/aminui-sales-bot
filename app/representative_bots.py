@@ -154,3 +154,9 @@ def referral_link(bot_username, referral_code):
     if not username or not code:
         return None
     return f"https://t.me/{username}?start=ref_{code}"
+
+def referral_bot_username(representative_bot_username, main_bot_username):
+    """Use a representative bot only when one has been successfully registered."""
+    representative_username = (representative_bot_username or "").strip().lstrip("@")
+    main_username = (main_bot_username or "").strip().lstrip("@")
+    return representative_username or main_username or None
