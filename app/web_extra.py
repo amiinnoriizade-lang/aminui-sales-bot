@@ -517,7 +517,7 @@ def promotions_page():
           '<div><label>کد تخفیف</label><input class="field" name="code" pattern="[A-Za-z0-9_-]{3,40}" maxlength="40" required></div>'
           '<div><label>نوع تخفیف</label><select class="field" name="discount_type"><option value="percent">درصدی</option><option value="fixed">مبلغ ثابت (تومان)</option></select></div>'
           '<div><label>مقدار تخفیف</label><input class="field" type="number" name="discount_value" min="1" max="1000000000" required></div>'
-          '<div><label>حداکثر استفاده</label><input class="field" type="number" name="max_uses" min="1" max="1000000"></div>'
+          '<div><label>حداکثر استفاده (۰ = نامحدود)</label><input class="field" type="number" name="max_uses" min="0" max="1000000"></div>'
           '<div><label>شروع کمپین</label><input class="field" type="datetime-local" name="starts_at"></div>'
           '<div><label>پایان کمپین</label><input class="field" type="datetime-local" name="ends_at"></div>'
           '<div><button class="btn">ایجاد کد تخفیف</button></div></form>'
@@ -528,7 +528,7 @@ def promotions_page():
         body+='<table><tr><th>کد</th><th>تخفیف</th><th>استفاده</th><th>محدودیت</th><th>وضعیت</th><th>عملیات</th></tr>'
         for r in rows:
             amount=(f'{r["discount_value"]}٪' if r["discount_type"]=="percent" else f'{int(r["discount_value"]):,} تومان')
-            limit=str(r["max_uses"]) if r["max_uses"] is not None else "نامحدود"
+            limit=str(r["max_uses"]) if int(r["max_uses"] or 0)>0 else "نامحدود"
             body+=(f'<tr><td><b>{escape(r["code"])}</b></td><td>{amount}</td><td>{r["uses"]}</td><td>{limit}</td>'
                    f'<td>{"فعال" if r["enabled"] else "غیرفعال"}</td><td>'
                    f'<form method="post" action="/promotions/{escape(r["code"],quote=True)}/toggle"><input type="hidden" name="_csrf" value="{token()}">'
@@ -572,7 +572,8 @@ def promotion_add():
         if not re.fullmatch(r"[A-Z0-9_-]{3,40}",code): raise ValueError()
         if kind not in ("percent","fixed") or value<1 or value>1000000000: raise ValueError()
         if kind=="percent" and value>90: raise ValueError()
-        if limit is not None and not 1<=limit<=1000000: raise ValueError()
+        if limit is not None and not 0<=limit<=1000000: raise ValueError()
+        if limit == 0: limit = None
         if start and end and start>=end: raise ValueError()
         with closing(db()) as c:
             _ensure_tables(c)
@@ -717,7 +718,7 @@ def dynamic_service_admin():
            '<div><label>قیمت هر گیگ در ماه (تومان)</label><input class="field" type="number" name="rate" min="1" max="10000000" required></div>'
            '<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="1" required></div>'
            '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="1" required></div>'
-           '<div><label>حداکثر حجم (GB)</label><input class="field" type="number" name="max_gb" min="1" max="1000" value="100" required></div>'
+           '<div><label>حداکثر حجم (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="1000" value="100" required></div>'
            '<div class="wide"><label>توضیحات سرویس (اختیاری، حداکثر ۱۰۰۰ نویسه)</label><textarea class="field" name="description" maxlength="1000" rows="3" placeholder="مثلاً مناسب اندروید و ویندوز"></textarea></div>'
            '<div><label>انتقال OpenVPN</label><select class="field" name="transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>'
            '<div><button class="btn" '+("disabled" if not saleable else "")+'>＋ افزودن سرویس حجمی</button></div></form>'
@@ -746,7 +747,7 @@ def dynamic_service_admin():
           f'<div><label>قیمت هر گیگ در ماه (تومان)</label><input class="field" type="number" name="rate" min="1" max="10000000" value="{r["rate"]}" required></div>'
           f'<div><label>مدت (ماه)</label><input class="field" type="number" name="months" min="1" max="36" value="{r["months"]}" required></div>'
           f'<div><label>حداقل حجم</label><input class="field" type="number" name="min_gb" min="1" max="1000" value="{r["min_gb"]}" required></div>'
-          f'<div><label>حداکثر حجم</label><input class="field" type="number" name="max_gb" min="1" max="1000" value="{r["max_gb"]}" required></div>'
+          f'<div><label>حداکثر حجم (GB؛ صفر = بدون سقف)</label><input class="field" type="number" name="max_gb" min="0" max="1000" value="{r["max_gb"]}" required></div>'
           f'<div class="wide"><label>توضیحات سرویس (حداکثر ۱۰۰۰ نویسه)</label><textarea class="field" name="description" maxlength="1000" rows="3">{escape(str(r["description"] or ""))}</textarea></div>'
           f'<div><label>انتقال</label><select class="field" name="transport"><option value="udp" {"selected" if r["transport"]=="udp" else ""}>UDP</option><option value="tcp" {"selected" if r["transport"]=="tcp" else ""}>TCP</option></select></div>'
           f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
@@ -769,7 +770,7 @@ def dynamic_service_add():
         if len(description)>1000: raise ValueError("توضیحات حداکثر ۱۰۰۰ نویسه باشد.")
         transport=request.form.get("transport","udp")
         if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}",code): raise ValueError("کد سرویس نامعتبر است.")
-        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=maximum<=1000): raise ValueError("مقادیر قیمت، مدت یا حجم نامعتبر است.")
+        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=1000 and (maximum==0 or minimum<=maximum<=1000)): raise ValueError("مقادیر قیمت، مدت یا حجم نامعتبر است.")
         if transport not in ("tcp","udp"): raise ValueError("نوع انتقال نامعتبر است.")
         from .web import live_plan_inbounds, saleable_inbounds
         selected=next((x for x in saleable_inbounds(live_plan_inbounds()) if x["id"]==inbound_id),None)
@@ -802,7 +803,7 @@ def dynamic_service_update(code):
         description=request.form.get("description","").strip()
         if len(description)>1000: raise ValueError()
         transport=request.form.get("transport","udp")
-        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=maximum<=1000 and enabled in (0,1)):
+        if not (1<=rate<=10000000 and 1<=months<=36 and 1<=minimum<=1000 and (maximum==0 or minimum<=maximum<=1000) and enabled in (0,1)):
             raise ValueError()
         if transport not in ("tcp","udp"): raise ValueError()
         with closing(db()) as c:
