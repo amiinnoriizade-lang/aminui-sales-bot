@@ -894,7 +894,7 @@ async def main():
    await state.set_state(Flow.receipt)
    await c.message.answer(
     f'سفارش تمدید حساب قبلی #{oid} ثبت شد.\n'
-    f'نام کاربری: <code>{escape(str(plan.get("name") or ""))}</code>\n'
+    f'پلن: <b>{escape(str(plan.get("name") or ""))}</b>\n'
     f'حجم تمدید: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\n'
     f'مبلغ قابل پرداخت: <b>{int(plan["price"]):,} تومان</b>\n'
     f'شماره کارت: <code>{escape(card_number)}</code>\nبه نام: <b>{escape(cardholder)}</b>\n'
