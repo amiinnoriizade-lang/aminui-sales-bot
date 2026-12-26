@@ -8,7 +8,7 @@ from contextlib import closing
 from functools import wraps
 from html import escape
 
-from flask import abort, flash, redirect, request, session
+from flask import abort, flash, redirect, request, session, jsonify
 
 from .web import app, auth, check, db, dbpath, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds
 from .web_ops import run_approve_order, run_reject_order
@@ -354,6 +354,7 @@ def representative_applications_admin():
         '<p class="muted">درخواست‌هایی که کاربران از ربات تلگرام ارسال کرده‌اند در این صفحه نمایش داده می‌شوند. تأیید درخواست، حساب نمایندگی را ایجاد و پلن انتخاب‌شده را تخصیص می‌دهد.</p>'
         '<table><tr><th>شناسه</th><th>نام متقاضی</th><th>شناسه تلگرام</th><th>تماس</th><th>پلن انتخابی</th><th>تعداد</th><th>توضیحات</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
+    body += '<script>(function(){const f=document.querySelector('form[action="/rep/accounts/import"]');if(!f)return;const ib=f.elements.inbound_id,s=f.querySelector("#rep-legacy-client-search"),sel=f.querySelector("#rep-legacy-client-email"),st=f.querySelector("#rep-legacy-client-status");let all=[];function filter(){const q=s.value.trim().toLowerCase();for(const o of sel.options)if(o.value)o.hidden=!!q&&!o.dataset.search.includes(q);const n=Array.from(sel.options).filter(o=>o.value&&!o.hidden).length;st.textContent=all.length+" کاربر دریافت شد · "+n+" نتیجه";}ib.addEventListener("change",async()=>{all=[];sel.disabled=true;s.disabled=true;s.value="";sel.innerHTML='<option value="">در حال دریافت...</option>';st.textContent="در حال دریافت کاربران از VPN-UI...";if(!ib.value){sel.innerHTML='<option value="">ابتدا سرویس را انتخاب کنید</option>';st.textContent="سرویس را انتخاب کنید.";return;}try{const r=await fetch("/rep/accounts/import/clients/"+encodeURIComponent(ib.value),{credentials:"same-origin"});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||"دریافت ناموفق بود");all=d.clients||[];sel.innerHTML='<option value="">انتخاب کاربر موردنظر</option>';for(const c of all){const o=document.createElement("option");o.value=c.email;o.textContent=c.label;o.dataset.search=(c.email+" "+c.label).toLowerCase();sel.appendChild(o);}sel.disabled=!all.length;s.disabled=!all.length;st.textContent=all.length?all.length+" کاربر پیدا شد؛ برای جستجو از کادر بالا استفاده کنید.":"کاربری در این سرویس پیدا نشد.";}catch(e){sel.innerHTML='<option value="">خطا در دریافت فهرست</option>';st.textContent=e.message;}});s.addEventListener("input",filter);})();</script>';
     for row in rows:
         plan_name = row["plan_name"] or ("بدون پلن" if row["contract_plan_id"] is None else "پلن حذف/غیرفعال")
         if row["plan_type"] == "monthly":
@@ -1543,7 +1544,8 @@ def representative_accounts():
         '<form method="post" action="/rep/accounts/import" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>سرویس / Inbound</label><select class="field" name="inbound_id" required><option value="">انتخاب سرویس</option>' + "".join(inbound_options) + '</select></div>'
-        '<div><label>Email دقیق اکانت قدیمی</label><input class="field" name="email" maxlength="254" placeholder="ایمیل اکانت در VPN-UI" required></div>'
+        '<div class="wide"><label>جستجوی کاربر <span aria-hidden="true">🔎</span></label><input class="field" id="rep-legacy-client-search" type="search" placeholder="نام یا ایمیل کاربر را جستجو کنید..." disabled></div>'
+        '<div class="wide"><label>انتخاب کاربر از فهرست VPN-UI</label><select class="field" id="rep-legacy-client-email" name="email" required disabled><option value="">ابتدا سرویس را انتخاب کنید</option></select><small id="rep-legacy-client-status" class="muted">پس از انتخاب سرویس، فهرست کاربران همان سرویس نمایش داده می‌شود.</small></div>'
         '<div><label>Telegram ID مشتری شما</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
         '<div><button class="btn" ' + ("disabled" if not inbound_options else "") + '>بررسی و واردکردن حساب</button></div></form>'
         + (f'<p class="flash">{escape(inbound_error)}</p>' if inbound_error else ('<p class="muted">فهرست سرویس‌ها به‌صورت خودکار از پنل نمایندگی دریافت شد.</p>' if inbound_options else '<p class="flash">سرویس فعالی در پنل نمایندگی پیدا نشد.</p>'))
@@ -1574,6 +1576,41 @@ def representative_accounts():
         )
     return _rep_page("اشتراک‌های نمایندگی", body + "</table></section>")
 
+
+@app.get("/rep/accounts/import/clients/<int:inbound_id>")
+@rep_auth
+def representative_account_import_clients(inbound_id):
+ if not _can("accounts.manage"): abort(403)
+ client=None
+ try:
+  cfg=load_config()
+  live=asyncio.run(list_representative_inbounds(cfg,_rep_id()))
+  selected=next((x for x in live if int(x.get("id") or 0)==inbound_id),None)
+  if not selected or not selected.get("enable"):
+   return jsonify(success=False,error="سرویس معتبر یا فعال در حساب نمایندگی شما نیست."),404
+  from .representative_panel import panel_for_representative
+  client=panel_for_representative(cfg,_rep_id())
+  inbound=asyncio.run(client.get_inbound(inbound_id))
+  settings=inbound.get("settings",{})
+  if isinstance(settings,str):
+   try: settings=json.loads(settings)
+   except (TypeError,ValueError): settings={}
+  items=settings.get("clients",[]) if isinstance(settings,dict) else []
+  result=[]
+  for item in items if isinstance(items,list) else []:
+   if not isinstance(item,dict): continue
+   email=str(item.get("email") or "").strip()
+   if not email or len(email)>254: continue
+   comment=str(item.get("comment") or "").strip()
+   result.append({"email":email,"label":email+((" · "+comment) if comment and comment.casefold()!=email.casefold() else "")})
+  return jsonify(success=True,clients=result)
+ except Exception as exc:
+  app.logger.exception("representative VPN-UI client list for account import failed")
+  return jsonify(success=False,error=str(exc)[:240]),502
+ finally:
+  if client:
+   try: asyncio.run(client.close())
+   except Exception: pass
 
 @app.post("/rep/accounts/import")
 @rep_auth
