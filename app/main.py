@@ -1735,7 +1735,14 @@ async def main():
    code=action[5:]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
    if not p: return await c.message.answer('پلن پیدا نشد.')
    description=str(p['description'] or '').strip() or 'ثبت نشده'
-   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nتوضیحات: {escape(description)}\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('📝 ویرایش توضیحات',f'admin:plandescr:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+   return await c.message.answer(f"پلن {code}\nInbound: #{p['inbound_id']}\nنوع اتصال: {p['transport'].upper() if p['protocol']=='openvpn' else '-'}\nقیمت: {p['price']:,}\nحجم: {volume_display_label(p['volume_gb'])}\nمدت: {persian_number(p['months'])} ماه\nتوضیحات: {escape(description)}\nوضعیت: {'فعال' if p['enabled'] else 'غیرفعال'}",reply_markup=kb([[('🌐 تغییر Inbound',f'admin:planinbound:{code}')],[('🔀 تغییر TCP/UDP',f'admin:plantransport:{code}')],[('📝 ویرایش توضیحات',f'admin:plandescr:{code}')],[('نمایش توضیحات: '+('روشن' if int(p.get('show_description',1) or 0) else 'خاموش'),f'admin:planshow:{code}')],[('💵 تغییر قیمت',f'admin:price:{code}'),(('🔴 غیرفعال‌کردن' if p['enabled'] else '🟢 فعال‌کردن'),f'admin:toggle:{code}')],[('🗑 حذف پلن',f'admin:delete:{code}')],[('⬅️ بازگشت','admin:plans')]]))
+  if action.startswith('planshow:'):
+   code=action[len('planshow:'):]
+   async with connect(cfg.database_path) as db:
+    cur=await db.execute("UPDATE plans SET show_description=CASE WHEN show_description=1 THEN 0 ELSE 1 END WHERE code=?",(code,))
+    await db.commit()
+   if not cur.rowcount: return await c.message.answer('پلن پیدا نشد.')
+   return await c.message.answer('وضعیت نمایش توضیحات تغییر کرد.',reply_markup=kb([[('بازگشت به پلن','admin:plan:'+code)],[('مدیریت پلن‌ها','admin:plans')]]))
   if action.startswith('plandescr:'):
    code=action[len('plandescr:'):]; rows=await all_plans(cfg.database_path); p=next((x for x in rows if x['code']==code),None)
    if not p: return await c.message.answer('پلن پیدا نشد.')
@@ -2132,13 +2139,13 @@ async def main():
   if action=='plans':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
    async with connect(cfg.database_path) as db:
-    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled FROM representative_plans WHERE representative_id=? ORDER BY id DESC',(rid,))).fetchall()
+    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled,show_description FROM representative_plans WHERE representative_id=? ORDER BY id DESC',(rid,))).fetchall()
    lines=[]; buttons=[[('➕ ساخت پلن جدید','repplan:create')]]
    for p in rows:
     volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']}GB" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']}GB"))
     price=(f"هر گیگ/ماه {int(p['price']):,}" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
     lines.append(f"#{p['id']} · {escape(p['name'])} · {protocol_display_label(p['protocol'])} · {volume} · {p['months']} ماه · {price} · {'فعال' if p['enabled'] else 'غیرفعال'}")
-    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
+    buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("نمایش توضیحات: روشن" if p['show_description'] else "نمایش توضیحات: خاموش",f"repplan:show:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
   if action=='topupprice':
@@ -2284,6 +2291,14 @@ async def main():
   if len(action)>=2 and action[1]=='create':
    await state.clear(); await state.set_state(Flow.rep_plan_name)
    return await c.message.answer('نام پلن را وارد کنید.\nمثال: V2Ray 50GB\nلغو: /cancel')
+  if len(action)==3 and action[1]=='show':
+   try: plan_id=int(action[2])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    cur=await db.execute('UPDATE representative_plans SET show_description=CASE WHEN show_description=1 THEN 0 ELSE 1 END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND representative_id=?',(plan_id,int(rep['id'])))
+    await db.commit()
+   if not cur.rowcount: return await c.message.answer('پلن پیدا نشد.')
+   return await c.message.answer('وضعیت نمایش توضیحات تغییر کرد.',reply_markup=kb([[('🧩 بازگشت به پلن‌های من','repbot:plans')]]))
   if len(action)==3 and action[1]=='toggle':
    try: plan_id=int(action[2])
    except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
