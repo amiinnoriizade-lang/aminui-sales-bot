@@ -839,7 +839,7 @@ async def main():
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
     if int(a['volume_gb'] or 0)>0 or (int(a['volume_gb'] or 0)==0 and int(a['expiry_ms'] or 0)>0):
      buttons.append([('➕ افزایش حجم',f'topup:{a["id"]}')])
-   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
+   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {('بدون سقف حجم (زمان‌دار)' if int(a['expiry_ms'] or 0)>0 else 'نامحدود') if int(a['volume_gb'] or 0)==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
  @dp.callback_query(F.data.startswith('getconfig:'))
  async def get_account_config(c:CallbackQuery):
