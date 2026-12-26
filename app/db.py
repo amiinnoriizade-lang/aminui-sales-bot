@@ -885,6 +885,63 @@ async def add_renewal_order(path,uid,account_id,plan_code):
   await db.commit()
   plan_data=dict(p); plan_data['price']=amount; return cur.lastrowid,plan_data
 
+async def add_representative_renewal_order(path,uid,account_id,plan_id,promotion_code=None):
+ async with connect(path) as db:
+  await db.execute('BEGIN IMMEDIATE')
+  user=await (await db.execute(
+   "SELECT representative_id FROM users WHERE telegram_id=?",(int(uid),)
+  )).fetchone()
+  rid=int(user['representative_id']) if user and user['representative_id'] is not None else None
+  if not rid: raise ValueError('این مشتری به نمایندگی متصل نیست.')
+  account=await (await db.execute(
+   "SELECT * FROM accounts WHERE id=? AND telegram_id=? AND representative_id=? AND status='active'",
+   (int(account_id),int(uid),rid)
+  )).fetchone()
+  plan=await (await db.execute(
+   "SELECT * FROM representative_plans WHERE id=? AND representative_id=? AND enabled=1",
+   (int(plan_id),rid)
+  )).fetchone()
+  if not account or not plan: raise ValueError('حساب یا پلن نمایندگی معتبر نیست.')
+  if normalize_protocol(account['protocol']) != normalize_protocol(plan['protocol']):
+   raise ValueError('پروتکل پلن با حساب یکسان نیست.')
+  if int(account['inbound_id']) != int(plan['inbound_id']):
+   raise ValueError('Inbound پلن با حساب یکسان نیست؛ پلن همان Inbound را انتخاب کنید.')
+  if plan['pricing_mode']=='per_gb':
+   volume=int(account['volume_gb'] or 0)
+   minimum=int(plan['min_gb'] or 1); maximum=int(plan['max_gb'] or 10000)
+   if volume<=0: volume=minimum
+   volume=max(minimum,min(maximum,volume))
+   base_amount=volume*int(plan['price'])*int(plan['months'])
+  else:
+   volume=int(plan['volume_gb'])
+   base_amount=int(plan['price'])
+  if not 1<=int(plan['months'])<=120 or not 0<=volume<=10000 or not 0<base_amount<=10**12:
+   raise ValueError('مقادیر پلن تمدید معتبر نیست.')
+  amount,promo=await _promotion_price(db,int(uid),base_amount,promotion_code)
+  await _validate_representative_sale(
+   db,int(uid),account['protocol'],account['inbound_id'],
+   renewal=True,amount=amount,volume_gb=volume,ignore_protocol_inbound_allowlists=True
+  )
+  cur=await db.execute("""INSERT INTO orders
+   (telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,
+    base_amount,renewal_account_id,transport,representative_id,representative_plan_id)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+   (int(uid),f"rep-{int(plan_id)}",account['username'],account['protocol'],
+    int(account['inbound_id']),volume,int(plan['months']),amount,base_amount,
+    int(account_id),account['transport'],rid,int(plan_id)))
+  oid=int(cur.lastrowid)
+  if promo:
+   await db.execute(
+    "INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)",
+    (promo[0],int(uid),oid,promo[1])
+   )
+  await _enqueue_payment_reminders(db,oid,int(uid))
+  await db.commit()
+  result=dict(plan)
+  result.update({"volume_gb":volume,"price":amount,"discount_amount":promo[1] if promo else 0})
+  return oid,result
+
+
 async def finish_renewal(path,oid,account_id,expiry_ms,volume_gb):
  async with connect(path) as db:
   await db.execute('BEGIN IMMEDIATE')

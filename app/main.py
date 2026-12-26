@@ -63,6 +63,72 @@ async def main():
   if admin(uid): rows.append([('⚙️ مدیریت ربات','admin:home')])
   return rows
 
+ @dp.message(F.text.startswith('/importaccount'))
+ async def import_existing_account_command(m:Message):
+  parts=(m.text or '').strip().split()
+  if len(parts)!=4 or not parts[1].isdigit() or not parts[3].isdigit():
+   return await m.answer('قالب دستور:\n/importaccount INBOUND_ID EMAIL TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
+  actor=int(m.from_user.id)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
+  rep_id=None
+  client=None
+  try:
+   from .account_linking import import_existing_panel_account
+   from .multi_vpnui import panel_client, list_panels
+   if admin(actor):
+    iid=int(parts[1])
+    panel_id=None
+    for item in list_panels(cfg.database_path):
+     try:
+      if iid in {int(x) for x in __import__('json').loads(item.get('inbound_ids_json') or '[]')}:
+       panel_id=int(item['id']); break
+     except (TypeError,ValueError):
+      continue
+    client=panel_client(cfg,inbound_id=iid)
+   else:
+    if not rep or not permission_enabled(rep,'accounts.manage'):
+     return await m.answer('دسترسی واردکردن حساب ندارید.')
+    from .representative_panel import panel_for_representative
+    rep_id=int(rep['id']); panel_id=None
+    client=panel_for_representative(cfg,rep_id)
+   result=await import_existing_panel_account(
+    cfg.database_path,client,box,int(parts[1]),parts[2],int(parts[3]),
+    representative_id=rep_id,panel_id=panel_id)
+   await m.answer(result)
+  except Exception as exc:
+   logging.exception('legacy VPN-UI account import failed')
+   await m.answer('واردکردن حساب ناموفق بود: '+escape(str(exc)[:250]))
+  finally:
+   if client:
+    try: await client.close()
+    except Exception: pass
+
+ @dp.message(F.text.startswith('/linkaccount'))
+ async def link_existing_account_command(m:Message):
+  parts=(m.text or '').strip().split()
+  if len(parts)!=3 or not parts[1].isdigit() or not parts[2].isdigit():
+   return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
+  actor=int(m.from_user.id)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
+  bot_rep_id=await asyncio.to_thread(representative_for_bot,cfg.database_path,m.bot.id)
+  rep_id=None
+  if bot_rep_id:
+   if not rep or int(rep['id'])!=int(bot_rep_id) or not permission_enabled(rep,'accounts.manage'):
+    return await m.answer('فقط مدیر همین ربات نمایندگی با دسترسی مدیریت حساب می‌تواند اتصال انجام دهد.')
+   rep_id=int(bot_rep_id)
+  elif not admin(actor):
+   if not rep or not permission_enabled(rep,'accounts.manage'):
+    return await m.answer('دسترسی اتصال حساب ندارید.')
+   rep_id=int(rep['id'])
+  try:
+   from .account_linking import link_existing_account
+   result=await asyncio.to_thread(
+    link_existing_account,cfg.database_path,int(parts[1]),int(parts[2]),rep_id
+   )
+   await m.answer(result)
+  except Exception as exc:
+   await m.answer('اتصال حساب انجام نشد: '+escape(str(exc)[:250]))
+
  @dp.message(CommandStart())
  async def start(m:Message):
   parts=(m.text or '').split(maxsplit=1)
@@ -707,8 +773,12 @@ async def main():
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
    try:
-    from .multi_vpnui import panel_client
-    account_panel=panel_client(cfg,panel_id=a['panel_id'])
+    if a['representative_id'] is not None:
+     from .representative_panel import panel_for_representative
+     account_panel=panel_for_representative(cfg,int(a['representative_id']))
+    else:
+     from .multi_vpnui import panel_client
+     account_panel=panel_client(cfg,panel_id=a['panel_id'])
     try:
      tr=await account_panel.get_client_traffic(a['panel_identity'])
      up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
@@ -736,8 +806,12 @@ async def main():
   if not a: return await c.message.answer('حساب فعال پیدا نشد.')
   account_panel=None
   try:
-   from .multi_vpnui import panel_client
-   account_panel=panel_client(cfg,panel_id=a['panel_id'])
+   if a['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(a['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=a['panel_id'])
    inbound_obj=await account_panel.get_inbound(a['inbound_id'])
    conn,filename,content=await get_connection_details(
     account_panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
@@ -760,12 +834,21 @@ async def main():
   async with connect(cfg.database_path) as db:
    a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND protocol='openvpn' AND status='active'",(aid,c.from_user.id))).fetchone()
   if not a: return await c.message.answer('حساب OpenVPN فعال پیدا نشد.')
+  account_panel=None
   try:
-   profile=await panel.download_openvpn_profile(a['inbound_id'],a['transport'])
+   if a['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(a['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=a['panel_id'])
+   profile=await account_panel.download_openvpn_profile(a['inbound_id'],a['transport'])
    await bot.send_document(c.from_user.id,BufferedInputFile(profile,filename=f"{a['username']}-{a['transport']}.ovpn"),caption=f"OpenVPN {a['transport'].upper()}\nنام کاربری: <code>{escape(a['username'])}</code>\nرمز عبور: <code>{escape(box.dec(a['credential_enc']))}</code>")
   except Exception as e:
    logging.exception('OpenVPN profile resend failed for account %s',aid)
    await c.message.answer('دریافت فایل از پنل ناموفق بود: '+escape(str(e)[:250]))
+  finally:
+   if account_panel: await account_panel.close()
 
  @dp.callback_query(F.data.startswith('renew:'))
  async def renew_start(c:CallbackQuery):
@@ -775,13 +858,63 @@ async def main():
   async with connect(cfg.database_path) as db:
    a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
   if not a: return await c.message.answer('حساب فعال پیدا نشد.')
-  ps=[p for p in await plans(cfg.database_path) if p['protocol']==a['protocol'] and (not p['inbound_id'] or int(p['inbound_id'])==int(a['inbound_id']))]
-  if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
-  buttons=[]
-  for p in ps:
-   vol='نامحدود' if p['volume_gb']==0 else volume_display_label(p['volume_gb'])
-   buttons.append([(f"{vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
+  if a['representative_id'] is not None:
+   ps=[p for p in await representative_catalog(cfg.database_path,c.from_user.id) or []
+       if normalize_protocol(p['protocol'])==normalize_protocol(a['protocol'])
+       and int(p['inbound_id'])==int(a['inbound_id'])]
+   if not ps: return await c.message.answer('نماینده برای این پروتکل و Inbound پلن تمدید فعالی ندارد.')
+   buttons=[]
+   for p in ps:
+    vol=(f"حجم فعلی حساب · {a['volume_gb']}GB" if p['pricing_mode']=='per_gb'
+         else ('نامحدود' if int(p['volume_gb'])==0 else volume_display_label(p['volume_gb'])))
+    price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb'
+           else f"{int(p['price']):,} تومان")
+    buttons.append([(f"{p['name'][:24]} | {vol} | {p['months']} ماه | {price}",f"renewrepplan:{aid}:{p['id']}")])
+  else:
+   ps=[p for p in await plans(cfg.database_path) if p['protocol']==a['protocol'] and (not p['inbound_id'] or int(p['inbound_id'])==int(a['inbound_id']))]
+   if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
+   buttons=[]
+   for p in ps:
+    vol='نامحدود' if p['volume_gb']==0 else volume_display_label(p['volume_gb'])
+    buttons.append([(f"{vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
   await c.message.answer('پلن تمدید را انتخاب کنید:',reply_markup=kb(buttons))
+
+ @dp.callback_query(F.data.startswith('renewrepplan:'))
+ async def renew_representative_plan(c:CallbackQuery,state):
+  await c.answer()
+  try:
+   _,aid_text,plan_text=c.data.split(':',2)
+   aid=int(aid_text); plan_id=int(plan_text)
+   rep_context=await get_user_representative(cfg.database_path,c.from_user.id)
+   if not rep_context:
+    return await c.message.answer('نمایندگی این حساب دیگر فعال یا متصل نیست.')
+   rep_payment=await representative_payment_method(cfg.database_path,c.from_user.id)
+   async with connect(cfg.database_path) as db:
+    crypto_methods=[dict(x) for x in await (await db.execute(
+     "SELECT * FROM representative_crypto_methods WHERE representative_id=? AND active=1 ORDER BY id DESC",
+     (int(rep_context['id']),)
+    )).fetchall()]
+   if not rep_payment and not crypto_methods:
+    return await c.message.answer('نماینده هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش تمدید ساخته نشد.')
+   oid,plan=await add_representative_renewal_order(
+    cfg.database_path,c.from_user.id,aid,plan_id
+   )
+   choices=[]
+   if rep_payment:
+    choices.append([('💳 کارت‌به‌کارت',f'reppay:card:{oid}')])
+   for method in crypto_methods:
+    choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
+   await state.update_data(order_id=oid)
+   await state.set_state(Flow.payment_choice)
+   await c.message.answer(
+    f'سفارش تمدید حساب قبلی #{oid} ثبت شد.\n'
+    f'پلن: <b>{escape(str(plan.get("name") or ""))}</b>\n'
+    f'حجم تمدید: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\n'
+    f'مبلغ قابل پرداخت: <b>{int(plan["price"]):,} تومان</b>\n\n'
+    'روش پرداخت را انتخاب کنید:',reply_markup=kb(choices)
+   )
+  except Exception as exc:
+   await c.message.answer('ثبت تمدید نمایندگی ناموفق بود: '+escape(str(exc)[:250]))
 
  @dp.callback_query(F.data.startswith('renewplan:'))
  async def renew_plan(c:CallbackQuery,state):

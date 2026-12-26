@@ -524,7 +524,15 @@ def customers():
 @auth
 def accounts():
  with db() as c: rows=c.execute("select * from accounts order by id desc limit 300").fetchall()
- html='<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
+ import_form=('<section class="glass panel"><h3>واردکردن حساب قدیمی از VPN-UI</h3>'
+  '<p class="muted">Email دقیق کلاینت، Inbound و Telegram ID مشتری را وارد کنید. ابتدا مشتری باید ربات را Start کرده باشد.</p>'
+  '<form method="post" action="/accounts/import" class="form-grid">'
+  f'<input type="hidden" name="_csrf" value="{token()}">'
+  '<div><label>Inbound ID</label><input class="field" name="inbound_id" type="number" min="1" required></div>'
+  '<div><label>Email کلاینت در VPN-UI</label><input class="field" name="email" maxlength="254" required></div>'
+  '<div><label>Telegram ID مشتری</label><input class="field" name="telegram_id" type="number" min="1" required></div>'
+  '<div><button class="btn">بررسی و واردکردن حساب</button></div></form></section>')
+ html=import_form+'<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
  for r in rows:
   aid=int(r["id"]); status=escape(str(r["status"])); expiry='بدون انقضا' if not r["expiry_ms"] else __import__("datetime").datetime.fromtimestamp(r["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
   actions='—'
@@ -533,8 +541,58 @@ def accounts():
    label="غیرفعال‌سازی" if status=="active" else "فعال‌سازی"
    actions=(f'<form method="post" action="/accounts/{aid}/{toggle}" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{label}</button></form> '
             f'<form method="post" action="/accounts/{aid}/delete" style="display:inline" onsubmit="return confirm(\'حذف دائمی از پنل VPN؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف از VPN</button></form>')
-  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{status}</td><td>{expiry}</td><td>{actions}</td></tr>'
+  link_form=(f'<form method="post" action="/accounts/{aid}/link" style="display:flex;gap:4px;min-width:190px"><input type="hidden" name="_csrf" value="{token()}"><input class="field" name="telegram_id" type="number" min="1" placeholder="Telegram ID" required><button class="btn">اتصال</button></form>')
+  html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{status}</td><td>{expiry}</td><td>{actions}<br>{link_form}</td></tr>'
  return page("اشتراک‌های VPN",html+'</table></section>')
+@app.post("/accounts/import")
+@auth
+def account_import_existing():
+ check()
+ client=None
+ try:
+  from .config import load_config
+  from .security import SecretBox
+  from .multi_vpnui import panel_client, list_panels
+  from .account_linking import import_existing_panel_account
+  cfg=load_config()
+  inbound_id=int(request.form.get("inbound_id","0"))
+  telegram_id=int(request.form.get("telegram_id","0"))
+  email=request.form.get("email","").strip()
+  panel_id=None
+  for item in list_panels(cfg.database_path):
+   try:
+    if inbound_id in {int(x) for x in json.loads(item.get("inbound_ids_json") or "[]")}:
+     panel_id=int(item["id"]); break
+   except (TypeError,ValueError,json.JSONDecodeError):
+    continue
+  client=panel_client(cfg,inbound_id=inbound_id)
+  message=asyncio.run(import_existing_panel_account(
+   cfg.database_path,client,SecretBox(cfg.encryption_key),inbound_id,email,telegram_id,
+   representative_id=None,panel_id=panel_id))
+  flash(message)
+ except Exception as exc:
+  app.logger.exception("legacy VPN-UI account import failed")
+  flash(str(exc)[:300])
+ finally:
+  if client:
+   try: asyncio.run(client.close())
+   except Exception: pass
+ return redirect("/accounts")
+
+
+@app.post("/accounts/<int:account_id>/link")
+@auth
+def account_link_customer(account_id):
+ check()
+ try:
+  from .account_linking import link_existing_account
+  telegram_id=int(request.form.get("telegram_id","0"))
+  message=link_existing_account(str(dbpath()),account_id,telegram_id)
+  flash(message)
+ except Exception as exc:
+  flash(str(exc)[:300])
+ return redirect("/accounts")
+
 @app.get("/plans")
 @auth
 def plans():
