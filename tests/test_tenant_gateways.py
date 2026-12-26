@@ -133,6 +133,22 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(fake.calls[0][1]["data"]["currency"], "IRT")
         self.assertEqual(fake.calls[0][1]["data"]["amount"], 9000)
 
+    def test_nextpay_verify_requires_success_amount_and_order_reference(self):
+        fake = FakeClient(FakeResponse({"code": 0, "amount": 9000, "order_id": "44", "Shaparak_Ref_Id": "ref-44"}))
+        with patch("app.tenant_gateways.httpx.Client", return_value=fake):
+            self.assertEqual(
+                verify_tenant_gateway_payment("nextpay", "key", False, 9000, "tx-1",
+                    {"trans_id": "tx-1", "order_id": "44"}, 44),
+                (True, "ref-44")
+            )
+        wrong = FakeClient(FakeResponse({"code": 0, "amount": 8999, "order_id": "44"}))
+        with patch("app.tenant_gateways.httpx.Client", return_value=wrong):
+            self.assertEqual(
+                verify_tenant_gateway_payment("nextpay", "key", False, 9000, "tx-1",
+                    {"trans_id": "tx-1", "order_id": "44"}, 44),
+                (False, "verification_failed")
+            )
+
     def test_vandar_create_returns_server_token_and_ipg_url(self):
         fake = FakeClient(FakeResponse({"status": 1, "token": "v-1"}))
         with patch("app.tenant_gateways.httpx.Client", return_value=fake):
