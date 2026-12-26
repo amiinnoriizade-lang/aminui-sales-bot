@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from contextlib import closing
 
 from .resellers import ensure_schema, hash_password
+from .plan_catalog import ensure_plan_catalog_schema, manager_plan_catalog_filter
 from .representative_finance import (
     available_balance,
     process_settlement,
@@ -26,6 +27,7 @@ def _db(path):
     conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
     ensure_schema(conn)
+    ensure_plan_catalog_schema(conn)
     return conn
 
 
@@ -575,10 +577,7 @@ def set_representative_price_rule(path: str, telegram_id: int, scope_type: str, 
             raise ValueError("نمایندگی فعال و متصل پیدا نشد.")
         if scope_type == "plan":
             if not conn.execute(
-                """SELECT 1 FROM plans p WHERE p.code=? AND (
-                    NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
-                    OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
-                )""",
+                "SELECT 1 FROM plans p WHERE p.code=? AND " + manager_plan_catalog_filter("p"),
                 (scope_key,),
             ).fetchone():
                 conn.rollback()
