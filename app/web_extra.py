@@ -672,7 +672,12 @@ def _ensure_dynamic_service_description(conn):
     columns={row["name"] for row in conn.execute("PRAGMA table_info(dynamic_services)").fetchall()}
     if "description" not in columns:
         conn.execute("ALTER TABLE dynamic_services ADD COLUMN description TEXT NOT NULL DEFAULT ''")
-        conn.commit()
+    if "discount_from_gb" not in columns:
+        conn.execute("ALTER TABLE dynamic_services ADD COLUMN discount_from_gb INTEGER NOT NULL DEFAULT 0")
+    if "discount_rate" not in columns:
+        conn.execute("ALTER TABLE dynamic_services ADD COLUMN discount_rate INTEGER NOT NULL DEFAULT 0")
+    conn.execute("UPDATE dynamic_services SET discount_from_gb=50,discount_rate=7500 WHERE rate=10000 AND discount_from_gb=0 AND discount_rate=0")
+    conn.commit()
 
 
 @bp.get("/services")
