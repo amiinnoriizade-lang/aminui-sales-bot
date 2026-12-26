@@ -948,8 +948,22 @@ async def main():
   try:
    aid=int(data.get('topup_account_id') or 0)
    async with connect(cfg.database_path) as db:
-    pre=await (await db.execute("SELECT representative_id FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,int(m.from_user.id)))).fetchone()
+    pre=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,int(m.from_user.id)))).fetchone()
    if not pre: raise ValueError('اکانت فعال متعلق به شما پیدا نشد.')
+   if int(pre['volume_gb'] or 0)<=0: raise ValueError('افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.')
+   if int(pre['expiry_ms'] or 0)<=int(__import__('time').time()*1000): raise ValueError('مهلت اکانت به پایان رسیده است؛ ابتدا باید تمدید شود.')
+   if pre['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(pre['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=pre['panel_id'])
+   try:
+    traffic=await account_panel.get_client_traffic(pre['panel_identity'])
+    used=int(traffic.get('up') or 0)+int(traffic.get('down') or 0)
+   finally:
+    await account_panel.close()
+   if used<int(pre['volume_gb'])*1024**3: raise ValueError('حجم اکانت هنوز تمام نشده است؛ فقط پس از اتمام حجم می‌توانید حجم اضافه بخرید.')
    if pre['representative_id'] is None:
     card_check=await get_setting(cfg.database_path,'card_number',cfg.card_number)
     holder_check=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
