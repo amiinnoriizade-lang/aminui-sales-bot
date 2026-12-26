@@ -853,13 +853,55 @@ async def main():
   async with connect(cfg.database_path) as db:
    a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,c.from_user.id))).fetchone()
   if not a: return await c.message.answer('حساب فعال پیدا نشد.')
-  ps=[p for p in await plans(cfg.database_path) if p['protocol']==a['protocol'] and (not p['inbound_id'] or int(p['inbound_id'])==int(a['inbound_id']))]
-  if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
-  buttons=[]
-  for p in ps:
-   vol='نامحدود' if p['volume_gb']==0 else volume_display_label(p['volume_gb'])
-   buttons.append([(f"{vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
+  if a['representative_id'] is not None:
+   ps=[p for p in await representative_catalog(cfg.database_path,c.from_user.id) or []
+       if normalize_protocol(p['protocol'])==normalize_protocol(a['protocol'])
+       and int(p['inbound_id'])==int(a['inbound_id'])]
+   if not ps: return await c.message.answer('نماینده برای این پروتکل و Inbound پلن تمدید فعالی ندارد.')
+   buttons=[]
+   for p in ps:
+    vol=(f"حجم فعلی حساب · {a['volume_gb']}GB" if p['pricing_mode']=='per_gb'
+         else ('نامحدود' if int(p['volume_gb'])==0 else volume_display_label(p['volume_gb'])))
+    price=(f"هر گیگ/ماه {int(p['price']):,} تومان" if p['pricing_mode']=='per_gb'
+           else f"{int(p['price']):,} تومان")
+    buttons.append([(f"{p['name'][:24]} | {vol} | {p['months']} ماه | {price}",f"renewrepplan:{aid}:{p['id']}")])
+  else:
+   ps=[p for p in await plans(cfg.database_path) if p['protocol']==a['protocol'] and (not p['inbound_id'] or int(p['inbound_id'])==int(a['inbound_id']))]
+   if not ps: return await c.message.answer('پلن تمدید برای این پروتکل تعریف نشده است.')
+   buttons=[]
+   for p in ps:
+    vol='نامحدود' if p['volume_gb']==0 else volume_display_label(p['volume_gb'])
+    buttons.append([(f"{vol} | {persian_number(p['months'])} ماه | {p['price']:,} تومان",f"renewplan:{aid}:{p['code']}")])
   await c.message.answer('پلن تمدید را انتخاب کنید:',reply_markup=kb(buttons))
+
+ @dp.callback_query(F.data.startswith('renewrepplan:'))
+ async def renew_representative_plan(c:CallbackQuery,state):
+  await c.answer()
+  try:
+   _,aid_text,plan_text=c.data.split(':',2)
+   aid=int(aid_text); plan_id=int(plan_text)
+   method=await representative_payment_method(cfg.database_path,c.from_user.id)
+   if not method:
+    return await c.message.answer('نماینده هنوز روش پرداخت کارت‌به‌کارت فعالی ثبت نکرده است؛ لطفاً از نماینده پیگیری کنید.')
+   oid,plan=await add_representative_renewal_order(
+    cfg.database_path,c.from_user.id,aid,plan_id
+   )
+   card_number=str(method.get('card_number') or '').strip()
+   cardholder=str(method.get('cardholder') or '').strip()
+   if not card_number or not cardholder:
+    return await c.message.answer('اطلاعات کارت نماینده کامل نیست؛ سفارش ثبت شد اما پرداخت را از نماینده پیگیری کنید.')
+   await state.update_data(order_id=oid)
+   await state.set_state(Flow.receipt)
+   await c.message.answer(
+    f'سفارش تمدید حساب قبلی #{oid} ثبت شد.\n'
+    f'نام کاربری: <code>{escape(str(plan.get("name") or ""))}</code>\n'
+    f'حجم تمدید: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\n'
+    f'مبلغ قابل پرداخت: <b>{int(plan["price"]):,} تومان</b>\n'
+    f'شماره کارت: <code>{escape(card_number)}</code>\nبه نام: <b>{escape(cardholder)}</b>\n'
+    f'{escape(str(method.get("instructions") or ""))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.'
+   )
+  except Exception as exc:
+   await c.message.answer('ثبت تمدید نمایندگی ناموفق بود: '+escape(str(exc)[:250]))
 
  @dp.callback_query(F.data.startswith('renewplan:'))
  async def renew_plan(c:CallbackQuery,state):
