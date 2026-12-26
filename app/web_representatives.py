@@ -2704,8 +2704,8 @@ def representative_quota_page():
     except Exception as exc: abort(503,str(exc))
     with closing(db()) as conn:
         vals={r["key"]:r["value"] for r in conn.execute("SELECT key,value FROM settings WHERE key IN ('card_number','cardholder_name','payment_instructions')")}
-    payment_cfg=load_config()
         orders=conn.execute("SELECT * FROM representative_quota_orders WHERE representative_id=? ORDER BY id DESC LIMIT 30",(rid,)).fetchall()
+    payment_cfg=load_config()
     buttons=''
     if opt["custom_enabled"]:
         buttons+=f'<form method="post" action="/rep/quota/create" class="form-grid"><input type="hidden" name="_csrf" value="{token()}"><div><label>حجم دلخواه (GB) · حداقل {opt["min_gb"]} / حداکثر {opt["max_gb"]}</label><input class="field" type="number" name="volume_gb" min="{opt["min_gb"]}" max="{opt["max_gb"]}" required></div><div><button class="btn">ثبت سفارش حجم دلخواه</button></div></form>'
