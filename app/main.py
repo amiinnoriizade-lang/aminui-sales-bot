@@ -1339,9 +1339,30 @@ async def main():
   if action=='representatives':
    reps=await asyncio.to_thread(representative_list,cfg.database_path); buttons=[]
    for r in reps:
-    buttons.append([(f"{'🟢' if r['active'] else '🔴'} {r['display_name']} | {r['telegram_id'] or 'بدون اتصال'}",f"admin:replink:{r['id']}"),("🎨 برند",f"admin:repbrand:{r['id']}")])
+    buttons.append([(f"{'🟢' if r['active'] else '🔴'} {r['display_name']} | {r['telegram_id'] or 'بدون اتصال'}",f"admin:replink:{r['id']}"),("💾 اعتبار VPN-UI",f"admin:repbalance:{r['id']}"),("🎨 برند",f"admin:repbrand:{r['id']}")])
    buttons.append([('⬅️ بازگشت','admin:home')])
-   return await c.message.answer('نماینده را برای اتصال شناسه تلگرام انتخاب کنید:',reply_markup=kb(buttons))
+   return await c.message.answer('برای مشاهده مصرف و مانده اعتبار، دکمه «اعتبار VPN-UI» مقابل نماینده را بزنید؛ برای اتصال تلگرام، نام نماینده را انتخاب کنید:',reply_markup=kb(buttons))
+  if action.startswith('repbalance:'):
+   if not admin(c.from_user.id): return await c.answer('فقط مدیر کل دسترسی دارد.',show_alert=True)
+   try: rid=int(action.split(':',1)[1])
+   except (ValueError,IndexError): return await c.message.answer('شناسه نماینده نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    rep_row=await (await db.execute("SELECT display_name FROM representatives WHERE id=?",(rid,))).fetchone()
+   if not rep_row: return await c.message.answer('نماینده پیدا نشد.')
+   await c.answer('در حال دریافت اطلاعات زنده VPN-UI...')
+   try:
+    from .representative_panel import representative_reseller_balance
+    balance=await representative_reseller_balance(cfg,rid)
+    if balance['unlimited']:
+     details='اعتبار کل: نامحدود\\nمصرف‌شده: '+f"{balance['spent_gb']:.2f} GB"+'\\nمانده: نامحدود'
+    else:
+     details=(f"اعتبار کل: {balance['allowance_gb']:.2f} GB\\n"
+      f"مصرف‌شده: {balance['spent_gb']:.2f} GB\\n"
+      f"مانده قابل‌استفاده: {balance['available_gb']:.2f} GB")
+    await c.message.answer(f"📊 <b>اعتبار نماینده {escape(rep_row['display_name'])}</b>\\nمنبع: VPN-UI (اطلاعات زنده)\\n{details}")
+   except Exception as exc:
+    await c.message.answer(f"⚠️ دریافت اعتبار نماینده {escape(rep_row['display_name'])} از VPN-UI ناموفق بود.\\nعلت: {escape(str(exc)[:220])}\\nنام کاربری/رمز اتصال Reseller و فعال بودن دسترسی را در وب‌پنل مدیر بررسی کنید.")
+   return
   if action.startswith('repbrand:'):
    try: rid=int(action.split(':',1)[1])
    except (ValueError,IndexError): return await c.message.answer('شناسه نماینده نامعتبر است.')
