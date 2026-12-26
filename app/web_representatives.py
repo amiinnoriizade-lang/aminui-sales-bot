@@ -2588,6 +2588,7 @@ def representative_quota_admin():
         vals={r["key"]:r["value"] for r in conn.execute(
             "SELECT key,value FROM settings WHERE key LIKE 'representative_quota_%' OR key IN ('card_number','cardholder_name','payment_instructions')")}
         packages=conn.execute("SELECT * FROM representative_quota_packages ORDER BY volume_gb,id").fetchall()
+    payment_cfg=load_config()
     try:
         pending=rep_quota_pending(str(dbpath()))
     except Exception as exc:
@@ -2600,9 +2601,9 @@ def representative_quota_admin():
         f'<div><label>قیمت هر GB (تومان)</label><input class="field" type="number" min="1" name="price_per_gb" value="{escape(vals.get("representative_quota_price_per_gb",""))}"></div>'
         f'<div><label>حداقل خرید (GB)</label><input class="field" type="number" min="1" name="min_gb" value="{escape(vals.get("representative_quota_min_gb","1"))}" required></div>'
         f'<div><label>حداکثر خرید (GB)</label><input class="field" type="number" min="1" name="max_gb" value="{escape(vals.get("representative_quota_max_gb","10000"))}" required></div>'
-        f'<div><label>شماره کارت مدیر</label><input class="field" name="card_number" maxlength="23" value="{escape(vals.get("card_number",""))}"></div>'
-        f'<div><label>نام صاحب کارت</label><input class="field" name="cardholder_name" value="{escape(vals.get("cardholder_name",""))}"></div>'
-        f'<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="payment_instructions">{escape(vals.get("payment_instructions",""))}</textarea></div>'
+        f'<div><label>شماره کارت مدیر</label><input class="field" name="card_number" maxlength="23" value="{escape(vals.get("card_number",payment_cfg.card_number))}"></div>'
+        f'<div><label>نام صاحب کارت</label><input class="field" name="cardholder_name" value="{escape(vals.get("cardholder_name",payment_cfg.cardholder_name))}"></div>'
+        f'<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="payment_instructions">{escape(vals.get("payment_instructions",payment_cfg.payment_instructions))}</textarea></div>'
         '<div><button class="btn">ذخیره تنظیمات</button></div></form></section>'
         '<section class="glass panel"><h2>بسته‌های ثابت</h2>'
         '<form method="post" action="/representative-quota/packages" class="form-grid">'
@@ -2703,6 +2704,7 @@ def representative_quota_page():
     except Exception as exc: abort(503,str(exc))
     with closing(db()) as conn:
         vals={r["key"]:r["value"] for r in conn.execute("SELECT key,value FROM settings WHERE key IN ('card_number','cardholder_name','payment_instructions')")}
+    payment_cfg=load_config()
         orders=conn.execute("SELECT * FROM representative_quota_orders WHERE representative_id=? ORDER BY id DESC LIMIT 30",(rid,)).fetchall()
     buttons=''
     if opt["custom_enabled"]:
@@ -2713,7 +2715,7 @@ def representative_quota_page():
     for p in opt["packages"]:
         body+=f'<form method="post" action="/rep/quota/package/{p["id"]}"><input type="hidden" name="_csrf" value="{token()}"><p>{escape(p["name"])} · {p["volume_gb"]} GB · {int(p["price_toman"]):,} تومان <button class="btn">خرید بسته</button></p></form>'
     body+='</section><section class="glass panel"><h3>روش پرداخت مدیر</h3>'
-    body+=f'<p>شماره کارت: <code>{escape(vals.get("card_number","تنظیم نشده"))}</code><br>به نام: {escape(vals.get("cardholder_name",""))}<br>{escape(vals.get("payment_instructions",""))}</p>'
+    body+=f'<p>شماره کارت: <code>{escape(vals.get("card_number",payment_cfg.card_number or "تنظیم نشده"))}</code><br>به نام: {escape(vals.get("cardholder_name",payment_cfg.cardholder_name or ""))}<br>{escape(vals.get("payment_instructions",payment_cfg.payment_instructions or ""))}</p>'
     body+='<p>پس از ثبت سفارش، رسید را از طریق ربات تلگرام نمایندگی ارسال کنید.</p></section><section class="glass panel"><h3>سوابق سفارش اعتبار</h3><table><tr><th>شناسه</th><th>حجم</th><th>مبلغ</th><th>وضعیت</th><th>زمان</th></tr>'
     for q in orders: body+=f'<tr><td>#{q["id"]}</td><td>{q["volume_gb"]} GB</td><td>{int(q["amount"]):,}</td><td>{escape(q["status"])}</td><td>{escape(q["created_at"])}</td></tr>'
     body+='</table></section>'
