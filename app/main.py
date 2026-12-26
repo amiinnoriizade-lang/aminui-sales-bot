@@ -976,6 +976,45 @@ async def main():
    await state.clear()
    await m.answer('ثبت سفارش افزایش حجم ناموفق بود: '+escape(str(exc)[:250]))
 
+ @dp.message(Flow.topup_price)
+ async def save_topup_price_setting(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear()
+   return await m.answer('تنظیم قیمت افزایش حجم لغو شد.')
+  if not raw.isdigit() or not 1<=int(raw)<=10**12:
+   return await m.answer('قیمت باید عدد صحیح مثبت و حداکثر ۱٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰ تومان باشد.')
+  data=await state.get_data()
+  owner=data.get('topup_price_owner')
+  price=int(raw)
+  try:
+   if owner=='admin':
+    if not admin(m.from_user.id): raise ValueError('فقط مدیر می‌تواند قیمت مشتریان مستقیم را تغییر دهد.')
+    await set_setting(cfg.database_path,'traffic_topup_price_per_gb',str(price))
+    message=f'قیمت افزایش حجم مشتریان مدیر ذخیره شد: هر گیگ {price:,} تومان.'
+    keyboard=kb([[('⚙️ بازگشت به مدیریت ربات','admin:home')]])
+   elif owner=='representative':
+    rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+    if not rep or not permission_enabled(rep,'accounts.manage'):
+     raise ValueError('دسترسی مدیریت افزایش حجم نمایندگی را ندارید.')
+    import json
+    async with connect(cfg.database_path) as db:
+     row=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
+     if not row: raise ValueError('نمایندگی فعال پیدا نشد.')
+     try: rules=json.loads(row['price_rules_json'] or '{}')
+     except (TypeError,ValueError): rules={}
+     rules['topup_price_per_gb']=price
+     await db.execute('UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',(json.dumps(rules,ensure_ascii=False),int(rep['id'])))
+     await db.commit()
+    message=f'قیمت افزایش حجم مشتریان نمایندگی ذخیره شد: هر گیگ {price:,} تومان.'
+    keyboard=kb([[('🏢 بازگشت به پنل نماینده','repbot:home')]])
+   else:
+    raise ValueError('درخواست تنظیم قیمت معتبر نیست؛ دوباره از منو وارد شوید.')
+   await state.clear()
+   return await m.answer(message,reply_markup=keyboard)
+  except Exception as exc:
+   return await m.answer('ذخیره قیمت ناموفق بود: '+escape(str(exc)[:220]))
+
  @dp.callback_query(F.data.startswith('renew:'))
  async def renew_start(c:CallbackQuery):
   await c.answer()
@@ -2025,8 +2064,9 @@ async def main():
    if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت افزایش حجم فعال نیست.')
    await state.update_data(topup_price_owner='representative')
    await state.set_state(Flow.topup_price)
-   current=await topup_price_per_gb(cfg.database_path,rid)
-   return await c.message.answer(f'قیمت هر گیگ افزایش حجم مشتریان نمایندگی شما: {current:,} تومان\nقیمت جدید را به تومان ارسال کنید. برای لغو /cancel')
+   prices=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
+   current=int((prices or {}).get('defaults',{}).get('topup_price_per_gb') or 0)
+   return await c.message.answer(f'قیمت فعلی هر گیگ افزایش حجم: {current:,} تومان\nقیمت جدید را به تومان ارسال کنید. برای لغو /cancel')
   if action=='branding':
    await state.update_data(rep_brand_admin_id=None)
    await state.set_state(Flow.rep_brand_name)
@@ -2048,7 +2088,7 @@ async def main():
    else:
     msg += "\n⚠️ همگام‌سازی اعتبار VPN-UI ناموفق است؛ مانده فعلی قابل تأیید نیست."
    msg += "\nاین عدد حجم تخصیص‌یافته از اعتبار است، نه مصرف ترافیک کاربران."
-   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
+   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('➕ قیمت افزایش حجم','repbot:topupprice')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
   if action=='orders':
    if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
    items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
