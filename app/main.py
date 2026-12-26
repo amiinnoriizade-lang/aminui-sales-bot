@@ -349,12 +349,12 @@ async def main():
    rows=[]
    for p in representative_plans:
     if p['pricing_mode']=='per_gb':
-     max_label=(f"۱ تا {persian_number(p['max_gb'])}GB" if int(p['max_gb'] or 0)>0 else f"از {persian_number(p['min_gb'])}GB به بالا")
+     max_label=(f"{persian_number(p['min_gb'])}–{persian_number(p['max_gb'])}GB" if int(p['max_gb'] or 0)>0 else f"{persian_number(p['min_gb'])}GB+")
      label=f"{protocol_display_label(p['protocol'])} | {max_label} | {persian_number(format(int(p['price']), ','))}/GB | {persian_number(p['months'])}ماه"
     else:
      volume=('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}")
      label=f"{protocol_display_label(p['protocol'])} | {p['name']} | {volume} | {persian_number(p['months'])}ماه | {persian_number(format(int(p['price']), ','))}تومان"
-    rows.append([(label[:64],f"repbuy:{p['id']}")])
+    rows.append([(label if p['pricing_mode']=='per_gb' else label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
    visible_descriptions=[p for p in representative_plans if int(p['show_description'] or 0)==1 and str(p.get('description') or '').strip()]
@@ -368,11 +368,11 @@ async def main():
   if services:
    rows.append([('── سرویس‌های انتخاب حجم ──','noop')])
    for x in services:
-    cap=(f"{persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])}GB" if int(x['max_gb'] or 0)>0 else f"از {persian_number(x['min_gb'])}GB به بالا")
+    cap=(f"{persian_number(x['min_gb'])}–{persian_number(x['max_gb'])}GB" if int(x['max_gb'] or 0)>0 else f"{persian_number(x['min_gb'])}GB+")
     base_rate=f"{persian_number(format(int(x['rate']), ','))}/GB"
     tier=(f" | {persian_number(x['discount_from_gb'])}+:{persian_number(format(int(x['discount_rate']), ','))}/GB" if int(x['discount_from_gb'] or 0)>0 and int(x['discount_rate'] or 0)>0 else '')
     label=f"{protocol_display_label(x['protocol'])} | {cap} | {base_rate}{tier} | {persian_number(x['months'])}ماه"
-    rows.append([(label[:64],f"service:{x['code']}")])
+    rows.append([(label,f"service:{x['code']}")])
   if ps:
    rows.append([('── پلن‌های آماده ──','noop')])
    for p in ps:
