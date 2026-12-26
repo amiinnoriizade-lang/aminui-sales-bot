@@ -456,7 +456,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
     def test_price_book_hides_legacy_representative_only_dynamic_plans(self):
         self._login_as_admin()
         with sqlite3.connect(self.path) as conn:
-            conn.execute("INSERT INTO plans VALUES('rep-dyn-legacy','vless',1,20,1,20000,1,'udp')")
+            conn.execute("INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport) VALUES('rep-dyn-legacy','vless',1,20,1,20000,1,'udp')")
             conn.execute("""INSERT INTO orders
                 (id,telegram_id,plan_code,username,protocol,amount,status,representative_id)
                 VALUES(33,1,'rep-dyn-legacy','rep-dyn-user','vless',20000,'paid',?)""",
