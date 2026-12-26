@@ -24,6 +24,16 @@ class VPNUIClient:
   if r.status_code==404:
    self._logged_in=False; await self.login(); r=await self.http.request(method,self.base_url+path,**kwargs)
   return await self._json(r)
+ async def list_resellers(self):
+  d=await self.request('GET','/panel/api/inbounds/resellers/list')
+  obj=d.get('obj') if isinstance(d,dict) else None
+  if not isinstance(obj,list): raise VPNUIError('ساختار فهرست Resellerهای VPN-UI نامعتبر است.')
+  return obj
+ async def recharge_reseller(self,reseller_id,gigabytes):
+  amount=int(gigabytes)
+  if amount<=0 or amount>(1<<30): raise VPNUIError('حجم شارژ Reseller خارج از محدوده مجاز است.')
+  if self.dry_run: raise VPNUIError('DRY_RUN فعال است؛ شارژ واقعی VPN-UI انجام نشد.')
+  return await self.request('POST',f'/panel/api/inbounds/resellers/recharge/{int(reseller_id)}',data={'gb':str(amount)})
  async def reseller_balance(self):
   d=await self.request('GET','/panel/api/inbounds/resellerBalance')
   obj=d.get('obj') if isinstance(d,dict) else None
