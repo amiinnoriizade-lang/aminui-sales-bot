@@ -633,7 +633,7 @@ def account_link_customer(account_id):
  check()
  try:
   from .account_linking import link_existing_account
-  telegram_id=int(request.form.get("telegram_id","0"))
+  telegram_id=request.form.get("telegram_id","").strip()
   message=link_existing_account(str(dbpath()),account_id,telegram_id)
   flash(message)
  except Exception as exc:
