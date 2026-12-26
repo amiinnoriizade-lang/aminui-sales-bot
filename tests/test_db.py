@@ -93,6 +93,35 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_representative_dynamic_sales_do_not_publish_plans_to_admin_catalog(self):
+  async def go():
+   from app.db import connect,add_custom_order,plans,all_plans
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   await add_dynamic_service(f,'shared-volume','vless',1,100,1,20,7)
+   async with connect(f) as db:
+    await db.execute("""INSERT INTO representatives
+     (username,password_hash,display_name,referral_code,allowed_protocols_json,allowed_inbounds_json)
+     VALUES('isolated-rep','hash','Isolated Rep','isolated-code','[]','[]')""")
+    await db.execute("INSERT INTO users(telegram_id,username,representative_id) VALUES(7001,'rep-customer',1)")
+    await db.commit()
+   rep_order,rep_quote=await add_custom_order(f,7001,'shared-volume',2,'repvolumeuser',7)
+   self.assertEqual(rep_quote['price'],200)
+   self.assertEqual(len(await plans(f)),0)
+   self.assertEqual(len(await all_plans(f)),0)
+   async with connect(f) as db:
+    rep_order_row=await (await db.execute("SELECT representative_id,plan_code FROM orders WHERE id=?",(rep_order,))).fetchone()
+    self.assertEqual(rep_order_row['representative_id'],1)
+    # A manager's independent sale of the same dynamic package keeps it in
+    # the main catalog; the representative's sale alone must not expose it.
+   await add_custom_order(f,7002,'shared-volume',2,'adminvolumeuser',7)
+   visible=await plans(f)
+   self.assertEqual(len(visible),1)
+   self.assertEqual(visible[0]['code'],rep_order_row['plan_code'])
+   os.unlink(f)
+  asyncio.run(go())
+
  def test_legacy_dynamic_services_migrate_without_losing_rows(self):
   async def go():
    f=tempfile.mktemp()
