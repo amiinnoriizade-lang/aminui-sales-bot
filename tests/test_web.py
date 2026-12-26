@@ -374,6 +374,9 @@ class TestWebAdmin(unittest.TestCase):
         # The old fixture/schema has no representative_id columns; the page
         # must migrate additively and infer ownership from the user's assignment.
         with sqlite3.connect(self.db_path) as db:
+            # This fixture intentionally lacks the newer ownership column;
+            # add only the customer's legacy assignment before the route migrates orders.
+            db.execute("ALTER TABLE users ADD COLUMN representative_id INTEGER")
             db.execute("UPDATE users SET representative_id=77 WHERE telegram_id=54321")
             db.execute("INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,status) VALUES(54321,'rep-only-legacy','rep-owned-user','vless',4,10,1,50000,'paid')")
             db.commit()
