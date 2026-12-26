@@ -549,13 +549,14 @@ def accounts():
   '<p class="muted">سرویس را با نام پروتکل و پورت انتخاب کنید؛ نیازی به دانستن شناسه فنی نیست. مشتری باید قبلاً ربات را Start کرده باشد.</p>'
   '<form method="post" action="/accounts/import" class="form-grid">'
   f'<input type="hidden" name="_csrf" value="{token()}">'
-  '<div><label>سرویس / Inbound</label><select class="field" name="inbound_id" required><option value="">انتخاب سرویس از پنل</option>'+''.join(inbound_options)+'</select></div>'
+  '<input type="hidden" name="inbound_id" id="legacy-client-inbound">'
+
   '<div class="wide"><label>جستجوی کاربر <span aria-hidden="true">🔎</span></label><input class="field" id="legacy-client-search" type="search" placeholder="نام یا ایمیل کاربر را جستجو کنید..." disabled></div>'
    '<div class="wide"><label>انتخاب کاربر از فهرست VPN-UI</label><select class="field" id="legacy-client-email" name="email" required disabled><option value="">ابتدا سرویس را انتخاب کنید</option></select><small id="legacy-client-status" class="muted">پس از انتخاب سرویس، فهرست کاربران همان سرویس نمایش داده می‌شود.</small></div>'
   '<div><label>Telegram ID مشتری</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
   '<div><button class="btn" '+("disabled" if not inbound_options else "")+'>بررسی و واردکردن حساب</button></div></form>'
   +('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else ('<p class="muted">سرویس‌های فعال از پنل به‌صورت خودکار بارگذاری شدند.</p>' if inbound_options else '<p class="flash">سرویس فعالی برای انتخاب از پنل دریافت نشد.</p>'))+'</section>')
- import_form += """<script>(function(){const f=document.querySelector('form[action="/accounts/import"]');if(!f)return;const ib=f.elements.inbound_id,s=f.querySelector("#legacy-client-search"),sel=f.querySelector("#legacy-client-email"),st=f.querySelector("#legacy-client-status");let all=[];function filter(){const q=s.value.trim().toLowerCase();for(const o of sel.options)if(o.value)o.hidden=!!q&&!o.dataset.search.includes(q);const n=Array.from(sel.options).filter(o=>o.value&&!o.hidden).length;st.textContent=all.length+" کاربر دریافت شد · "+n+" نتیجه";}ib.addEventListener("change",async()=>{all=[];sel.disabled=true;s.disabled=true;s.value="";sel.innerHTML='<option value="">در حال دریافت...</option>';st.textContent="در حال دریافت کاربران از VPN-UI...";if(!ib.value){sel.innerHTML='<option value="">ابتدا سرویس را انتخاب کنید</option>';st.textContent="سرویس را انتخاب کنید.";return;}try{const r=await fetch("/accounts/import/clients/"+encodeURIComponent(ib.value),{credentials:"same-origin"});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||"دریافت ناموفق بود");all=d.clients||[];sel.innerHTML='<option value="">انتخاب کاربر موردنظر</option>';for(const c of all){const o=document.createElement("option");o.value=c.email;o.textContent=c.label;o.dataset.search=(c.email+" "+c.label).toLowerCase();sel.appendChild(o);}sel.disabled=!all.length;s.disabled=!all.length;st.textContent=all.length?all.length+" کاربر پیدا شد؛ برای جستجو از کادر بالا استفاده کنید.":"کاربری در این سرویس پیدا نشد.";}catch(e){sel.innerHTML='<option value="">خطا در دریافت فهرست</option>';st.textContent=e.message;}});s.addEventListener("input",filter);})();</script>"""
+ import_form += """<script>(function(){const f=document.querySelector('form[action="/accounts/import"]');if(!f)return;const q=f.querySelector("#legacy-client-search"),sel=f.querySelector("#legacy-client-email"),ib=f.querySelector("#legacy-client-inbound"),st=f.querySelector("#legacy-client-status");let all=[];function filter(){const term=q.value.trim().toLowerCase();for(const o of sel.options)if(o.value)o.hidden=!!term&&!o.dataset.search.includes(term);const shown=Array.from(sel.options).filter(o=>o.value&&!o.hidden).length;st.textContent=all.length+" اکانت بارگذاری شد · "+shown+" نتیجه";}async function load(){sel.disabled=true;q.disabled=true;sel.innerHTML='<option value="">در حال دریافت همه اکانت‌ها...</option>';st.textContent="در حال دریافت کاربران از پنل VPN-UI...";try{const r=await fetch("/accounts/import/clients",{credentials:"same-origin"});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||"دریافت ناموفق بود");all=d.clients||[];sel.innerHTML='<option value="">انتخاب اکانت موردنظر</option>';for(const c of all){const o=document.createElement("option");o.value=c.email;o.textContent=c.label;o.dataset.search=(c.email+" "+c.label).toLowerCase();o.dataset.inbound=c.inbound_id;sel.appendChild(o);}sel.disabled=!all.length;q.disabled=!all.length;st.textContent=all.length?all.length+" اکانت از همه سرویس‌های قابل‌دسترسی دریافت شد.":"اکانتی برای نمایش پیدا نشد.";}catch(e){sel.innerHTML='<option value="">خطا در دریافت فهرست</option>';st.textContent=e.message;}}sel.addEventListener("change",()=>{const o=sel.selectedOptions[0];ib.value=o?o.dataset.inbound||"":"";});q.addEventListener("input",filter);load();})();</script>"""
  html=import_form+'<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
  for r in rows:
   aid=int(r["id"]); status=escape(str(r["status"])); expiry='بدون انقضا' if not r["expiry_ms"] else __import__("datetime").datetime.fromtimestamp(r["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
@@ -568,41 +569,49 @@ def accounts():
   link_form=(f'<form method="post" action="/accounts/{aid}/link" style="display:flex;gap:4px;min-width:190px"><input type="hidden" name="_csrf" value="{token()}"><input class="field" name="telegram_id" type="number" min="1" placeholder="Telegram ID" required><button class="btn">اتصال</button></form>')
   html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{status}</td><td>{expiry}</td><td>{actions}<br>{link_form}</td></tr>'
  return page("اشتراک‌های VPN",html+'</table></section>')
-@app.get("/accounts/import/clients/<int:inbound_id>")
+@app.get("/accounts/import/clients")
 @auth
-def account_import_clients(inbound_id):
- client=None
+def account_import_clients():
  try:
   from .config import load_config
-  from .multi_vpnui import list_all_inbounds, panel_client
+  from .multi_vpnui import list_all_inbounds, panel_client, list_panels
   cfg=load_config()
   live=asyncio.run(list_all_inbounds(cfg))
-  selected=next((x for x in live if int(x.get("id") or 0)==inbound_id),None)
-  if not selected or not selected.get("enable"):
-   return jsonify(success=False,error="سرویس معتبر یا فعال نیست."),404
-  panel_id=selected.get("_panel_id")
-  client=panel_client(cfg,panel_id=int(panel_id)) if panel_id is not None else panel_client(cfg)
-  inbound=asyncio.run(client.get_inbound(inbound_id))
-  settings=inbound.get("settings",{})
-  if isinstance(settings,str):
-   try: settings=json.loads(settings)
-   except (TypeError,ValueError): settings={}
-  items=settings.get("clients",[]) if isinstance(settings,dict) else []
+  panel_names={int(x["id"]):x["name"] for x in list_panels(cfg.database_path)}
   result=[]
-  for item in items if isinstance(items,list) else []:
-   if not isinstance(item,dict): continue
-   email=str(item.get("email") or "").strip()
-   if not email or len(email)>254: continue
-   comment=str(item.get("comment") or "").strip()
-   result.append({"email":email,"label":email+((" · "+comment) if comment and comment.casefold()!=email.casefold() else "")})
+  for row in live:
+   inbound_id=int(row.get("id") or 0)
+   if inbound_id<=0 or not row.get("enable"): continue
+   settings=row.get("settings",{})
+   if isinstance(settings,str):
+    try: settings=json.loads(settings)
+    except (TypeError,ValueError): settings={}
+   items=settings.get("clients",[]) if isinstance(settings,dict) else []
+   if not isinstance(items,list) or not items:
+    panel_id=row.get("_panel_id")
+    c=panel_client(cfg,panel_id=int(panel_id)) if panel_id is not None else panel_client(cfg)
+    try:
+     detail=asyncio.run(c.get_inbound(inbound_id))
+     settings=detail.get("settings",{})
+     if isinstance(settings,str):
+      try: settings=json.loads(settings)
+      except (TypeError,ValueError): settings={}
+     items=settings.get("clients",[]) if isinstance(settings,dict) else []
+    finally: asyncio.run(c.close())
+   panel_name=panel_names.get(int(row["_panel_id"]),"پنل اصلی") if row.get("_panel_id") else "پنل اصلی"
+   protocol=protocol_display_label(normalize_protocol(row.get("protocol") or "unknown"))
+   service=f'{panel_name} · {protocol} · پورت {int(row.get("port") or 0)} · {str(row.get("remark") or "بدون نام")[:60]}'
+   for item in items if isinstance(items,list) else []:
+    if not isinstance(item,dict): continue
+    email=str(item.get("email") or "").strip()
+    if not email or len(email)>254: continue
+    comment=str(item.get("comment") or "").strip()
+    label=email+((" · "+comment) if comment and comment.casefold()!=email.casefold() else "")+" — "+service
+    result.append({"email":email,"inbound_id":inbound_id,"label":label})
   return jsonify(success=True,clients=result)
  except Exception as exc:
   app.logger.exception("VPN-UI client list for account import failed")
   return jsonify(success=False,error=str(exc)[:240]),502
- finally:
-  if client:
-   try: asyncio.run(client.close())
-   except Exception: pass
 
 @app.post("/accounts/import")
 @auth
