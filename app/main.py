@@ -484,7 +484,10 @@ async def main():
      rep_crypto_methods=[dict(x) for x in await (await db.execute(
       "SELECT * FROM representative_crypto_methods WHERE representative_id=? AND active=1 ORDER BY id DESC",
       (int(rep_context['id']),))).fetchall()]
-    if not rep_payment and not rep_crypto_methods:
+     rep_gateway_providers=[str(x['provider']) for x in await (await db.execute(
+      "SELECT provider FROM tenant_gateway_configs WHERE owner_type='representative' AND owner_id=? AND enabled=1 ORDER BY provider",
+      (int(rep_context['id']),))).fetchall()]
+    if not rep_payment and not rep_crypto_methods and not rep_gateway_providers:
      raise ValueError('نماینده شما هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
     async with connect(cfg.database_path) as db:
      quota_row=await (await db.execute("SELECT max_actual_usage_gb FROM representatives WHERE id=?",(int(rep_context['id']),))).fetchone()
