@@ -315,5 +315,52 @@ class TestTelegramBotIdentity(unittest.TestCase):
         with patch("app.telegram_identity.httpx.get", side_effect=httpx.ConnectError("offline")):
             self.assertEqual(resolve_bot_username("bad username", "123:secret"), "")
 
+
+    def test_volume_contract_application_is_priced_by_gb_months_and_preserves_capacity(self):
+        from app.telegram_representatives import (
+            submit_representative_application, review_representative_application,
+        )
+        conn = sqlite3.connect(self.path)
+        conn.execute("""INSERT INTO representative_contract_plans
+            (name,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,
+             price_per_gb_month,min_gb,max_gb)
+            VALUES('Volume 1000','volume',3,0,0,1,1,10000,500,2000)""")
+        plan_id = conn.execute(
+            "SELECT id FROM representative_contract_plans WHERE name='Volume 1000'"
+        ).fetchone()[0]
+        conn.commit()
+        conn.close()
+        application_id = submit_representative_application(
+            self.path, 8126, "Volume Applicant", "", "", plan_id, 1000
+        )
+        result = review_representative_application(
+            self.path, application_id, True, "admin-1"
+        )
+        self.assertEqual(result["credentials"]["contract"]["amount"], 30000000)
+        conn = sqlite3.connect(self.path)
+        contract = conn.execute(
+            "SELECT quantity,amount,status FROM representative_contracts WHERE representative_id=?",
+            (result["representative_id"],),
+        ).fetchone()
+        self.assertEqual(contract, (1000, 30000000, "active"))
+        conn.close()
+
+    def test_volume_application_rejects_quantity_above_plan_maximum(self):
+        from app.telegram_representatives import submit_representative_application
+        conn = sqlite3.connect(self.path)
+        conn.execute("""INSERT INTO representative_contract_plans
+            (name,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,
+             price_per_gb_month,min_gb,max_gb)
+            VALUES('Volume Limited','volume',2,0,0,1,1,5000,100,500)""")
+        plan_id = conn.execute(
+            "SELECT id FROM representative_contract_plans WHERE name='Volume Limited'"
+        ).fetchone()[0]
+        conn.commit()
+        conn.close()
+        with self.assertRaises(ValueError):
+            submit_representative_application(
+                self.path, 8127, "Volume Applicant", "", "", plan_id, 501
+            )
+
 if __name__ == "__main__":
     unittest.main()
