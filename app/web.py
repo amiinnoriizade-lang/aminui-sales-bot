@@ -524,29 +524,8 @@ def customers():
 @auth
 def accounts():
  with db() as c: rows=c.execute("select * from accounts order by id desc limit 300").fetchall()
- inbound_error=None
- try:
-  from .config import load_config
-  from .multi_vpnui import list_all_inbounds, list_panels
-  cfg=load_config()
-  live_inbounds=asyncio.run(list_all_inbounds(cfg))
-  panel_names={int(x["id"]):x["name"] for x in list_panels(cfg.database_path)}
- except Exception:
-  app.logger.exception("could not load Inbounds for legacy account import")
-  live_inbounds=[]; panel_names={}; inbound_error="دریافت فهرست سرویس‌ها از VPN-UI ناموفق بود؛ اتصال پنل را بررسی کنید."
- inbound_options=[]
- for item in live_inbounds:
-  try: iid=int(item.get("id") or 0)
-  except (TypeError,ValueError): continue
-  if iid<=0: continue
-  protocol=protocol_display_label(normalize_protocol(item.get("protocol") or "unknown"))
-  port=int(item.get("port") or 0)
-  remark=escape(str(item.get("remark") or "بدون نام")[:80])
-  panel_label=escape(panel_names.get(int(item["_panel_id"]),"پنل اصلی") if item.get("_panel_id") else "پنل اصلی")
-  disabled="" if item.get("enable") in (True,1,"1") else " disabled"
-  inbound_options.append(f'<option value="{iid}"{disabled}>{panel_label} · {escape(protocol)} · پورت {port} · {remark}</option>')
  import_form=('<section class="glass panel"><h3>واردکردن حساب قدیمی از VPN-UI</h3>'
-  '<p class="muted">سرویس را با نام پروتکل و پورت انتخاب کنید؛ نیازی به دانستن شناسه فنی نیست. مشتری باید قبلاً ربات را Start کرده باشد.</p>'
+  '<p class="muted">تمام اکانت‌های سرویس‌های قابل‌دسترسی به‌صورت خودکار نمایش داده می‌شوند. مشتری باید قبلاً ربات را Start کرده باشد.</p>'
   '<form method="post" action="/accounts/import" class="form-grid">'
   f'<input type="hidden" name="_csrf" value="{token()}">'
   '<input type="hidden" name="inbound_id" id="legacy-client-inbound">'
@@ -554,8 +533,8 @@ def accounts():
   '<div class="wide"><label>جستجوی کاربر <span aria-hidden="true">🔎</span></label><input class="field" id="legacy-client-search" type="search" placeholder="نام یا ایمیل کاربر را جستجو کنید..." disabled></div>'
    '<div class="wide"><label>انتخاب کاربر از فهرست VPN-UI</label><select class="field" id="legacy-client-email" name="email" required disabled><option value="">ابتدا سرویس را انتخاب کنید</option></select><small id="legacy-client-status" class="muted">پس از انتخاب سرویس، فهرست کاربران همان سرویس نمایش داده می‌شود.</small></div>'
   '<div><label>Telegram ID مشتری</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
-  '<div><button class="btn" '+("disabled" if not inbound_options else "")+'>بررسی و واردکردن حساب</button></div></form>'
-  +('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else ('<p class="muted">سرویس‌های فعال از پنل به‌صورت خودکار بارگذاری شدند.</p>' if inbound_options else '<p class="flash">سرویس فعالی برای انتخاب از پنل دریافت نشد.</p>'))+'</section>')
+  '<div><button class="btn">بررسی و واردکردن حساب</button></div></form>'
+  '<p class="muted">برای پیدا کردن سریع‌تر، بخشی از ایمیل یا نام کاربر را در کادر جستجو بنویسید.</p></section>')
  import_form += """<script>(function(){const f=document.querySelector('form[action="/accounts/import"]');if(!f)return;const q=f.querySelector("#legacy-client-search"),sel=f.querySelector("#legacy-client-email"),ib=f.querySelector("#legacy-client-inbound"),st=f.querySelector("#legacy-client-status");let all=[];function filter(){const term=q.value.trim().toLowerCase();for(const o of sel.options)if(o.value)o.hidden=!!term&&!o.dataset.search.includes(term);const shown=Array.from(sel.options).filter(o=>o.value&&!o.hidden).length;st.textContent=all.length+" اکانت بارگذاری شد · "+shown+" نتیجه";}async function load(){sel.disabled=true;q.disabled=true;sel.innerHTML='<option value="">در حال دریافت همه اکانت‌ها...</option>';st.textContent="در حال دریافت کاربران از پنل VPN-UI...";try{const r=await fetch("/accounts/import/clients",{credentials:"same-origin"});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||"دریافت ناموفق بود");all=d.clients||[];sel.innerHTML='<option value="">انتخاب اکانت موردنظر</option>';for(const c of all){const o=document.createElement("option");o.value=c.email;o.textContent=c.label;o.dataset.search=(c.email+" "+c.label).toLowerCase();o.dataset.inbound=c.inbound_id;sel.appendChild(o);}sel.disabled=!all.length;q.disabled=!all.length;st.textContent=all.length?all.length+" اکانت از همه سرویس‌های قابل‌دسترسی دریافت شد.":"اکانتی برای نمایش پیدا نشد.";}catch(e){sel.innerHTML='<option value="">خطا در دریافت فهرست</option>';st.textContent=e.message;}}sel.addEventListener("change",()=>{const o=sel.selectedOptions[0];ib.value=o?o.dataset.inbound||"":"";});q.addEventListener("input",filter);load();})();</script>"""
  html=import_form+'<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
  for r in rows:
