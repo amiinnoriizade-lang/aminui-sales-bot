@@ -366,4 +366,21 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+ def test_dynamic_volume_discount_applies_7500_from_50_gb(self):
+  async def go():
+   from app.db import add_custom_order
+   f=tempfile.mktemp()
+   await init_db(f,[])
+   await add_dynamic_service(f,'l2tp-tier','l2tp',1,10000,1,100,9,'udp','',50,7500)
+   _,below=await add_custom_order(f,8101,'l2tp-tier',49,'belowtier',9)
+   _,at=await add_custom_order(f,8102,'l2tp-tier',50,'attier',9)
+   _,above=await add_custom_order(f,8103,'l2tp-tier',60,'abovetier',9)
+   self.assertEqual(below['base_price'],490000)
+   self.assertEqual(at['base_price'],375000)
+   self.assertEqual(above['base_price'],450000)
+   self.assertEqual(at['rate'],7500)
+   self.assertEqual(at['base_rate'],10000)
+   os.unlink(f)
+  asyncio.run(go())
+
 if __name__=='__main__': unittest.main()
