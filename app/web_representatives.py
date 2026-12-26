@@ -26,7 +26,7 @@ from .resellers import (
 from .telegram_representatives import (review_representative_application, link_representative_telegram, issue_representative_telegram_token, unlink_representative_telegram)
 from .config import load_config
 from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
-from .order_labels import protocol_display_label
+from .order_labels import protocol_display_label, order_display_label
 from .representative_panel import list_representative_inbounds
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
@@ -101,6 +101,7 @@ def _rep_page(title, body):
         '<a href="/rep/orders">▤ سفارش‌های من</a>'
         '<a href="/rep/customers">♙ مشتریان من</a>'
         '<a href="/rep/accounts">⌁ اشتراک‌های من</a>'
+        '<a href="/rep/traffic-topups">➕ قیمت افزایش حجم</a>'
         '<a href="/rep/plans">▦ پلن‌های من</a>'
         '<a href="/rep/payments">💳 روش پرداخت</a>'
         '<a href="/rep/finance">💰 کیف پول و تسویه</a>'
@@ -1378,6 +1379,7 @@ def representative_orders():
         ).fetchall()
     body = '<section class="glass panel"><p>رسیدها را از همین صفحه باز کنید و سفارش‌های در انتظار بررسی را تأیید یا رد کنید.</p><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
     for row in rows:
+        order_type = row["order_type"] if "order_type" in row.keys() else "sale"
         rid=int(row["id"])
         receipt = (f'<a href="/rep/orders/{rid}/receipt" target="_blank" rel="noopener">'
                    f'<img src="/rep/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" '
@@ -1389,7 +1391,7 @@ def representative_orders():
         if row["status"] == "review":
             actions = (
                 f'<form method="post" action="/rep/orders/{rid}/approve" style="display:inline">'
-                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت اکانت</button></form> '
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if order_type == "topup" else "تأیید و ساخت اکانت" }</button></form> '
                 f'<form method="post" action="/rep/orders/{rid}/reject" style="display:inline">'
                 f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>'
             )
@@ -1397,9 +1399,9 @@ def representative_orders():
             actions = '<span class="pill">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
         body += (
             f'<tr><td>{rid}</td><td>{row["telegram_id"]}</td>'
-            f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]).upper())}</td>'
+            f'<td>{escape(str(row["username"]))}</td><td>{escape(order_display_label(row))}</td>'
             f'<td>{"نامحدود" if int(row["volume_gb"] or 0)==0 else str(row["volume_gb"])+" GB"}</td>'
-            f'<td>{row["months"]} ماه</td><td>{row["amount"]:,} تومان</td>'
+            f'<td>{"—" if order_type == "topup" else str(row["months"]) + " ماه"}</td><td>{row["amount"]:,} تومان</td>'
             f'<td>{escape(status)}</td><td>{receipt}</td><td>{actions}</td></tr>'
         )
     return _rep_page("سفارش‌های نمایندگی", body + "</table></section>")
@@ -1994,9 +1996,16 @@ def representative_settings_save(rep_id):
             raise ValueError("درصد افزایش یا تخفیف نامعتبر است.")
         if not 0 <= commission <= 50:
             raise ValueError("درصد کمیسیون باید بین صفر تا ۵۰ باشد.")
-        price_rules_json = json.dumps(
-            {"markup_percent": markup, "discount_percent": discount}
-        )
+        with closing(db()) as conn:
+            existing_rules_row = conn.execute(
+                "SELECT price_rules_json FROM representatives WHERE id=?", (rep_id,)
+            ).fetchone()
+        try:
+            price_rules = json.loads(existing_rules_row["price_rules_json"] or "{}") if existing_rules_row else {}
+        except (TypeError, ValueError):
+            price_rules = {}
+        price_rules.update({"markup_percent": markup, "discount_percent": discount})
+        price_rules_json = json.dumps(price_rules, ensure_ascii=False)
         values = (
             json.dumps(permissions, ensure_ascii=False),
             price_rules_json,
@@ -2530,3 +2539,58 @@ def representative_bot_self_unlink():
     remove_representative_bot(dbpath(), _rep_id())
     flash("اتصال ربات اختصاصی قطع شد. برای اعمال تغییر، سرویس ربات را restart کنید.")
     return redirect("/rep/telegram-bot")
+
+
+@app.get("/rep/traffic-topups")
+@rep_auth
+def representative_traffic_topups():
+    if not _can("accounts.manage"):
+        abort(403)
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT price_rules_json FROM representatives WHERE id=?",
+            (_rep_id(),),
+        ).fetchone()
+    try:
+        rules = json.loads(row["price_rules_json"] or "{}") if row else {}
+    except (TypeError, ValueError):
+        rules = {}
+    price = int(rules.get("topup_price_per_gb") or 0)
+    body = (
+        '<section class="glass panel"><h2>قیمت افزایش حجم اکانت</h2>'
+        '<p>این قیمت فقط برای مشتریان و اکانت‌های همین نمایندگی استفاده می‌شود و مستقل از قیمت مدیر اصلی است.</p>'
+        '<form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>قیمت هر گیگابایت (تومان)</label><input class="field" type="number" name="price_per_gb" min="1" max="1000000000000" step="1" value="{price or ""}" required></div>'
+        '<div><button class="btn">ذخیره قیمت هر گیگ</button></div></form></section>'
+    )
+    return _rep_page("قیمت افزایش حجم", body)
+
+
+@app.post("/rep/traffic-topups")
+@rep_auth
+def representative_traffic_topups_save():
+    check()
+    if not _can("accounts.manage"):
+        abort(403)
+    try:
+        price = int(request.form.get("price_per_gb", "0"))
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت هر گیگ باید عددی مثبت و معتبر باشد.")
+        with closing(db()) as conn:
+            row = conn.execute(
+                "SELECT price_rules_json FROM representatives WHERE id=?",
+                (_rep_id(),),
+            ).fetchone()
+            rules = json.loads(row["price_rules_json"] or "{}") if row else {}
+            rules["topup_price_per_gb"] = price
+            conn.execute(
+                "UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (json.dumps(rules, ensure_ascii=False), _rep_id()),
+            )
+            conn.commit()
+        flash("قیمت هر گیگ افزایش حجم ذخیره شد.")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/traffic-topups")
+

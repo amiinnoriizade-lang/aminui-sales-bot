@@ -9,6 +9,7 @@ from aiogram.enums import ParseMode
 from html import escape
 from .config import load_config
 from .db import *
+from .traffic_topups import create_topup_order, topup_price_per_gb
 from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
@@ -31,7 +32,7 @@ from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 from .representative_bots import load_bots, representative_for_bot, representative_referral_link, BotProxy, BotContextMiddleware
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -613,8 +614,9 @@ async def main():
   await state.clear()
   if not ok: return await m.answer('سفارش در وضعیت مناسب نیست.')
   o=await get_order(cfg.database_path,oid)
-  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {protocol_display_label(o['protocol'])}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
-  markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
+  caption=f"رسید سفارش #{oid}\\nکاربر: {m.from_user.id}\\nنام: {o['username']}\\nنوع سفارش: {order_display_label(o)}\\nمبلغ: {o['amount']:,} تومان"
+  approval_label='✅ تأیید و افزایش حجم' if o['order_type']=='topup' else '✅ تأیید و ساخت حساب'
+  markup=kb([[(approval_label,f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
   rep_tid=None
   if o['representative_id']:
    async with connect(cfg.database_path) as db:
@@ -794,6 +796,8 @@ async def main():
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
+    if int(a['volume_gb'] or 0)>0:
+     buttons.append([('➕ افزایش حجم',f'topup:{a["id"]}')])
    await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
  @dp.callback_query(F.data.startswith('getconfig:'))
@@ -849,6 +853,87 @@ async def main():
    await c.message.answer('دریافت فایل از پنل ناموفق بود: '+escape(str(e)[:250]))
   finally:
    if account_panel: await account_panel.close()
+
+ @dp.callback_query(F.data.startswith('topup:'))
+ async def topup_start(c:CallbackQuery,state):
+  await c.answer()
+  try:
+   aid=int(c.data.split(':',1)[1])
+   async with connect(cfg.database_path) as db:
+    account=await (await db.execute(
+     "SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",
+     (aid,int(c.from_user.id)))).fetchone()
+   if not account: return await c.message.answer('اکانت فعال متعلق به شما پیدا نشد.')
+   if int(account['volume_gb'] or 0)<=0:
+    return await c.message.answer('این اکانت نامحدود است و نیازی به افزایش حجم ندارد.')
+   price=await topup_price_per_gb(cfg.database_path,account['representative_id'])
+   await state.update_data(topup_account_id=aid)
+   await state.set_state(Flow.topup_gb)
+   await c.message.answer(
+    f'افزایش حجم اکانت <b>{escape(account["username"])}</b>\\n'
+    f'قیمت هر گیگ: <b>{price:,} تومان</b>\\n'
+    'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\\nبرای لغو /cancel')
+  except Exception as exc:
+   await c.message.answer('امکان ثبت افزایش حجم نیست: '+escape(str(exc)[:220]))
+
+ @dp.message(Flow.topup_gb)
+ async def topup_quantity(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear()
+   return await m.answer('افزایش حجم لغو شد.')
+  data=await state.get_data()
+  try:
+   aid=int(data.get('topup_account_id') or 0)
+   async with connect(cfg.database_path) as db:
+    pre=await (await db.execute("SELECT representative_id FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,int(m.from_user.id)))).fetchone()
+   if not pre: raise ValueError('اکانت فعال متعلق به شما پیدا نشد.')
+   if pre['representative_id'] is None:
+    card_check=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+    holder_check=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+    if len(''.join(x for x in str(card_check) if x.isdigit()))!=16 or not str(holder_check).strip(): raise ValueError('پرداخت آماده نیست؛ مدیر باید اطلاعات کارت را تنظیم کند.')
+   else:
+    pay_check=await representative_payment_method(cfg.database_path,m.from_user.id)
+    async with connect(cfg.database_path) as db:
+     crypto_check=await (await db.execute("SELECT COUNT(*) n FROM representative_crypto_methods WHERE representative_id=? AND active=1",(int(pre['representative_id']),))).fetchone()
+    if not pay_check and not int(crypto_check['n'] or 0): raise ValueError('نماینده هنوز روش پرداخت فعالی ثبت نکرده است.')
+   oid,info=await create_topup_order(cfg.database_path,m.from_user.id,aid,raw)
+   await state.clear()
+   rep_id=info['representative_id']
+   if rep_id is not None:
+    payment=await representative_payment_method(cfg.database_path,m.from_user.id)
+    async with connect(cfg.database_path) as db:
+     crypto_methods=[dict(x) for x in await (await db.execute(
+      "SELECT * FROM representative_crypto_methods WHERE representative_id=? AND active=1 ORDER BY id DESC",
+      (int(rep_id),))).fetchall()]
+    choices=[]
+    if payment: choices.append([('💳 کارت‌به‌کارت',f'reppay:card:{oid}')])
+    for method in crypto_methods:
+     choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
+    if not choices: raise ValueError('نماینده هنوز روش پرداخت فعالی ثبت نکرده است.')
+    await m.answer(
+     f'سفارش افزایش حجم #{oid} ثبت شد.\\n'
+     f'حجم اضافه: <b>{info["gigabytes"]} GB</b>\\n'
+     f'قیمت هر گیگ: {info["price_per_gb"]:,} تومان\\n'
+     f'مبلغ قابل پرداخت: <b>{info["amount"]:,} تومان</b>\\n'
+     'روش پرداخت را انتخاب کنید:',reply_markup=kb(choices))
+   else:
+    card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+    holder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+    instructions=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
+    if len(''.join(x for x in str(card) if x.isdigit()))!=16 or not str(holder).strip():
+     raise ValueError('پرداخت آماده نیست؛ مدیر باید اطلاعات کارت را تنظیم کند.')
+    await state.update_data(order_id=oid)
+    await state.set_state(Flow.receipt)
+    await m.answer(
+     f'سفارش افزایش حجم #{oid}\\nحجم اضافه: <b>{info["gigabytes"]} GB</b>\\n'
+     f'قیمت هر گیگ: {info["price_per_gb"]:,} تومان\\n'
+     f'مبلغ قابل پرداخت: <b>{info["amount"]:,} تومان</b>\\n'
+     f'شماره کارت: <code>{escape(str(card))}</code>\\nبه نام: <b>{escape(str(holder))}</b>\\n'
+     f'{escape(str(instructions))}\\nپس از واریز تصویر رسید را ارسال کنید.')
+  except Exception as exc:
+   await state.clear()
+   await m.answer('ثبت سفارش افزایش حجم ناموفق بود: '+escape(str(exc)[:250]))
 
  @dp.callback_query(F.data.startswith('renew:'))
  async def renew_start(c:CallbackQuery):
@@ -2697,6 +2782,31 @@ async def main():
  async def admin_plans(m:Message):
   if not admin(m.from_user.id): return
   ps=await plans(cfg.database_path); await m.answer('\n'.join(f"{p['code']} | {protocol_display_label(p['protocol'])} | {volume_display_label(p['volume_gb'])} | {persian_number(p['months'])} ماه | {p['price']} تومان" for p in ps) or 'بدون پلن')
+ @dp.message(Command('topupprice'))
+ async def set_traffic_topup_price(m:Message):
+  parts=(m.text or '').split()
+  if len(parts)!=2 or not parts[1].isdigit():
+   return await m.answer('فرمت: /topupprice AMOUNT\nقیمت هر گیگ افزایش حجم به تومان.')
+  price=int(parts[1])
+  if not 1<=price<=10**12:
+   return await m.answer('قیمت باید عددی مثبت و معتبر باشد.')
+  if admin(m.from_user.id):
+   await set_setting(cfg.database_path,'traffic_topup_price_per_gb',str(price))
+   return await m.answer(f'قیمت افزایش حجم مشتریان مدیر ذخیره شد: هر گیگ {price:,} تومان')
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep:
+   return await m.answer('فقط مدیر یا نماینده می‌تواند قیمت افزایش حجم را تنظیم کند.')
+  import json
+  async with connect(cfg.database_path) as db:
+   row=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
+   if not row: return await m.answer('نمایندگی فعال پیدا نشد.')
+   try: rules=json.loads(row['price_rules_json'] or '{}')
+   except (TypeError,ValueError): rules={}
+   rules['topup_price_per_gb']=price
+   await db.execute('UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',(json.dumps(rules,ensure_ascii=False),int(rep['id'])))
+   await db.commit()
+  await m.answer(f'قیمت افزایش حجم مشتریان نمایندگی شما ذخیره شد: هر گیگ {price:,} تومان')
+
  @dp.message(Command('setprice'))
  async def admin_price(m:Message):
   if not admin(m.from_user.id): return
@@ -2799,7 +2909,7 @@ async def main():
       return panel_for_representative(cfg,int(account['representative_id']))
      return panel_client(cfg,panel_id=account['panel_id'])
     async def send_quota_alert(uid,message,account_id,threshold):
-     await bot.send_message(uid,escape(message),reply_markup=kb([[('🔄 تمدید یا افزایش حجم',f'renew:{account_id}')]]))
+     await bot.send_message(uid,escape(message),reply_markup=kb([[('🔄 تمدید',f'renew:{account_id}'),('➕ افزایش حجم',f'topup:{account_id}')]]))
     result=await run_quota_alert_cycle(
      cfg.database_path,quota_panel,
      send_quota_alert,thresholds=thresholds or (80,95,100)

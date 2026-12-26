@@ -142,7 +142,7 @@ def _security_session_guard():
 
 
 STAFF_PERMISSION_PREFIXES = {
- "/": "dashboard.view", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view",
+ "/": "dashboard.view", "/traffic-topups": "settings.manage", "/orders": "orders.view", "/customers": "customers.view", "/renewals": "settings.manage", "/automation": "settings.manage", "/finance": "finance.view", "/security": "security.view",
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
  "/welcome": "settings.manage", "/branding": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
  "/promotions": "promotions.manage", "/support": "support.manage",
@@ -336,7 +336,7 @@ def page(title,body,nav=True):
  brand_name=escape(brand["name"])
  logo=(f'<img src="data:{brand["mime"]};base64,{brand["logo"]}" alt="logo" style="width:42px;height:42px;object-fit:contain;background:#fff;border-radius:12px;padding:4px">' if brand["logo"] else '<span class="logo-mark">◈</span>')
  menu=(nav if isinstance(nav,str) else (f'<aside class="side"><div class="logo">{logo}<span>{brand_name}</span></div><nav>'
- '<a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a>'
+ '<a href="/">◈ داشبورد</a><a href="/orders">▤ سفارش‌ها</a><a href="/customers">♙ مشتریان</a><a href="/traffic-topups">➕ قیمت افزایش حجم</a>'
  '<a href="/renewals">⏰ تمدید هوشمند</a><a href="/automation">⚙ اتوماسیون فروش</a>'
  '<a href="/finance">💰 حسابداری</a><a href="/security">🛡 امنیت و نشست‌ها</a>'
  '<a href="/accounts">⌁ اشتراک‌ها</a><a href="/plans">▦ پلن‌ها</a>'
@@ -476,17 +476,18 @@ def orders():
  with db() as c: rows=c.execute("select * from orders order by id desc limit 300").fetchall()
  html='<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>حجم</th><th>مدت</th><th>مبلغ</th><th>وضعیت</th><th>رسید</th><th>عملیات</th></tr>'
  for r in rows:
+  order_type=r["order_type"] if "order_type" in r.keys() else "sale"
   rid=int(r["id"]); status=escape(str(r["status"])); receipt=f'<a href="/orders/{rid}/receipt" target="_blank" rel="noopener"><img src="/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" style="width:92px;height:68px;object-fit:cover;border-radius:10px;border:1px solid #6f91b5"></a>' if r["receipt_file_id"] else '—'
   actions='—'
   if r["status"]=="review":
-   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت/تمدید</button></form> '
+   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if order_type == "topup" else "تأیید و ساخت/تمدید" }</button></form> '
             f'<form method="post" action="/orders/{rid}/reject" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>')
   elif r["status"]=="provisioning_unknown":
    actions='<span class="pill" style="color:#ffb36b">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
   if r["status"] not in ("processing","provisioning_unknown"):
    actions += (f'<form method="post" action="/orders/{rid}/delete" style="display:inline" onsubmit="return confirm(\'این سفارش فقط از دیتابیس ربات حذف می‌شود. ادامه می‌دهید؟\')">'
                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف سفارش</button></form>')
-  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
+  html+=f'<tr><td>{rid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{"—" if order_type == "topup" else r["months"]}</td><td>{r["amount"]:,}</td><td>{status}</td><td>{receipt}</td><td>{actions}</td></tr>'
  return page("سفارش‌ها و رسیدها",html+'</table></section>')
 
 @app.post("/orders/<int:order_id>/delete")
@@ -855,3 +856,45 @@ from . import web_finance  # noqa: E402,F401
 from . import web_security  # noqa: E402,F401
 from . import web_multi_vpnui  # noqa: E402,F401
 from . import web_branding  # noqa: E402,F401
+
+
+
+@app.get("/traffic-topups")
+@auth
+def traffic_topups_settings():
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key='traffic_topup_price_per_gb'"
+        ).fetchone()
+    price = row["value"] if row else ""
+    body = (
+        '<section class="glass panel"><h2>قیمت افزایش حجم اکانت</h2>'
+        '<p>این قیمت فقط برای مشتریان مدیر اصلی اعمال می‌شود. نماینده‌ها قیمت مستقل خودشان را دارند.</p>'
+        '<form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>قیمت هر گیگابایت (تومان)</label><input class="field" type="number" name="price_per_gb" min="1" max="1000000000000" step="1" value="{escape(str(price))}" required></div>'
+        '<div><button class="btn">ذخیره قیمت هر گیگ</button></div></form></section>'
+    )
+    return page("قیمت افزایش حجم", body)
+
+
+@app.post("/traffic-topups")
+@auth
+def traffic_topups_settings_save():
+    check()
+    try:
+        price = int(request.form.get("price_per_gb", "0"))
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت هر گیگ باید عددی مثبت و معتبر باشد.")
+        with closing(db()) as conn:
+            conn.execute(
+                """INSERT INTO settings(key,value) VALUES('traffic_topup_price_per_gb',?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (str(price),),
+            )
+            conn.commit()
+        flash("قیمت هر گیگ افزایش حجم ذخیره شد.")
+    except (TypeError, ValueError) as exc:
+        flash(str(exc))
+    return redirect("/traffic-topups")
+

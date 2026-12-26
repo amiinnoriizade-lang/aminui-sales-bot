@@ -31,6 +31,17 @@ def order_display_label(order):
         protocol = order["protocol"]
     except (KeyError, IndexError, TypeError):
         protocol = None
+    try:
+        order_type = str(order["order_type"] or "")
+    except (KeyError, IndexError, TypeError):
+        order_type = ""
+    if order_type == "topup":
+        try:
+            topup_gb = int(order["topup_gb"] or order["volume_gb"] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            topup_gb = 0
+        label = f"افزایش حجم · {volume_display_label(topup_gb)}"
+        return label + (f" · {protocol_display_label(protocol)}" if str(protocol or "").strip() else "")
     if not str(protocol or "").strip():
         try:
             return str(order["plan_code"] or "سفارش")
