@@ -817,6 +817,7 @@ async def main():
   for a in rows:
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
+   topup_eligible=False
    try:
     if a['representative_id'] is not None:
      from .representative_panel import panel_for_representative
@@ -829,6 +830,7 @@ async def main():
      up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
      used=up+down
      usage=f"\nمصرف: {used/1024**3:.2f} GB"
+     topup_eligible=(int(a['volume_gb'] or 0)>0 and int(a['expiry_ms'] or 0)>int(__import__('time').time()*1000) and used>=int(a['volume_gb'])*1024**3)
      if a['volume_gb']:
       left=max(0,int(a['volume_gb'])*1024**3-used)
       usage+=f" از {volume_display_label(a['volume_gb'])} | باقی‌مانده: {left/1024**3:.2f} GB"
@@ -839,7 +841,7 @@ async def main():
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-    if int(a['volume_gb'] or 0)>0:
+    if topup_eligible:
      buttons.append([('➕ افزایش حجم',f'topup:{a["id"]}')])
    await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if int(a['volume_gb'] or 0)==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
