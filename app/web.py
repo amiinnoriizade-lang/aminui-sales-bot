@@ -633,9 +633,16 @@ def account_import_existing():
 def account_link_customer(account_id):
  check()
  try:
-  from .account_linking import link_existing_account
+  from .account_linking import link_existing_account, queue_pending_username_link
   telegram_id=request.form.get("telegram_id","").strip()
-  message=link_existing_account(str(dbpath()),account_id,telegram_id)
+  try:
+   message=link_existing_account(str(dbpath()),account_id,telegram_id)
+  except ValueError as link_error:
+   if "هنوز در ربات شناخته نشده" not in str(link_error):
+    raise
+   message=queue_pending_username_link(
+    str(dbpath()),account_id,telegram_id,actor_id=str(session.get("user","admin"))
+   )
   flash(message)
  except Exception as exc:
   flash(str(exc)[:300])
