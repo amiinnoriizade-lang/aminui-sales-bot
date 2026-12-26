@@ -880,25 +880,33 @@ async def main():
   try:
    _,aid_text,plan_text=c.data.split(':',2)
    aid=int(aid_text); plan_id=int(plan_text)
-   method=await representative_payment_method(cfg.database_path,c.from_user.id)
-   if not method:
-    return await c.message.answer('نماینده هنوز روش پرداخت کارت‌به‌کارت فعالی ثبت نکرده است؛ لطفاً از نماینده پیگیری کنید.')
+   rep_context=await get_user_representative(cfg.database_path,c.from_user.id)
+   if not rep_context:
+    return await c.message.answer('نمایندگی این حساب دیگر فعال یا متصل نیست.')
+   rep_payment=await representative_payment_method(cfg.database_path,c.from_user.id)
+   async with connect(cfg.database_path) as db:
+    crypto_methods=[dict(x) for x in await (await db.execute(
+     "SELECT * FROM representative_crypto_methods WHERE representative_id=? AND active=1 ORDER BY id DESC",
+     (int(rep_context['id']),)
+    )).fetchall()]
+   if not rep_payment and not crypto_methods:
+    return await c.message.answer('نماینده هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش تمدید ساخته نشد.')
    oid,plan=await add_representative_renewal_order(
     cfg.database_path,c.from_user.id,aid,plan_id
    )
-   card_number=str(method.get('card_number') or '').strip()
-   cardholder=str(method.get('cardholder') or '').strip()
-   if not card_number or not cardholder:
-    return await c.message.answer('اطلاعات کارت نماینده کامل نیست؛ سفارش ثبت شد اما پرداخت را از نماینده پیگیری کنید.')
+   choices=[]
+   if rep_payment:
+    choices.append([('💳 کارت‌به‌کارت',f'reppay:card:{oid}')])
+   for method in crypto_methods:
+    choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
    await state.update_data(order_id=oid)
-   await state.set_state(Flow.receipt)
+   await state.set_state(Flow.payment_choice)
    await c.message.answer(
     f'سفارش تمدید حساب قبلی #{oid} ثبت شد.\n'
     f'پلن: <b>{escape(str(plan.get("name") or ""))}</b>\n'
     f'حجم تمدید: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\n'
-    f'مبلغ قابل پرداخت: <b>{int(plan["price"]):,} تومان</b>\n'
-    f'شماره کارت: <code>{escape(card_number)}</code>\nبه نام: <b>{escape(cardholder)}</b>\n'
-    f'{escape(str(method.get("instructions") or ""))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.'
+    f'مبلغ قابل پرداخت: <b>{int(plan["price"]):,} تومان</b>\n\n'
+    'روش پرداخت را انتخاب کنید:',reply_markup=kb(choices)
    )
   except Exception as exc:
    await c.message.answer('ثبت تمدید نمایندگی ناموفق بود: '+escape(str(exc)[:250]))
