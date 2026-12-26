@@ -160,14 +160,14 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(fake.calls[0][1]["json"]["amount"], 90000)
 
     def test_vandar_verify_requires_exact_rial_amount_and_factor(self):
-        fake = FakeClient(FakeResponse({"status": 1, "amount": "90000", "realAmount": 85000, "factorNumber": "45", "transId": 555}))
+        fake = FakeClient(FakeResponse({"status": 1, "amount": "95000", "realAmount": 90000, "factorNumber": "45", "transId": 555}))
         with patch("app.tenant_gateways.httpx.Client", return_value=fake):
             self.assertEqual(
                 verify_tenant_gateway_payment("vandar", "key", False, 9000, "v-1",
                     {"token": "v-1", "payment_status": "OK"}, 45),
                 (True, "555")
             )
-        wrong = FakeClient(FakeResponse({"status": 1, "amount": "89999", "factorNumber": "45", "transId": 555}))
+        wrong = FakeClient(FakeResponse({"status": 1, "amount": "95000", "realAmount": 89999, "factorNumber": "45", "transId": 555}))
         with patch("app.tenant_gateways.httpx.Client", return_value=wrong):
             self.assertEqual(
                 verify_tenant_gateway_payment("vandar", "key", False, 9000, "v-1",
