@@ -59,6 +59,18 @@ class RepresentativeTelegramBotTests(unittest.TestCase):
         )
         self.assertIsNone(referral_link("", "REF123"))
 
+    def test_referral_uses_main_bot_until_representative_bot_is_registered(self):
+        from app.representative_bots import referral_bot_username, referral_link
+        selected = referral_bot_username("", "@main_sales_bot")
+        self.assertEqual(selected, "main_sales_bot")
+        self.assertEqual(referral_link(selected, "REF123"), "https://t.me/main_sales_bot?start=ref_REF123")
+
+    def test_referral_switches_to_representative_bot_after_registration(self):
+        from app.representative_bots import referral_bot_username, referral_link
+        selected = referral_bot_username("@rep_shop", "@main_sales_bot")
+        self.assertEqual(selected, "rep_shop")
+        self.assertEqual(referral_link(selected, "REF123"), "https://t.me/rep_shop?start=ref_REF123")
+
     def test_unlink_removes_only_bot_connection(self):
         with sqlite3.connect(self.path) as conn:
             conn.execute("INSERT INTO representative_telegram_bots(representative_id,bot_id,bot_username,token_enc) VALUES(1,123,'rep','encrypted')")
