@@ -31,7 +31,6 @@ from .representative_panel import list_representative_inbounds, representative_r
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
 from .vpnui import VPNUIClient
-from .representative_quota import options as rep_quota_options, create_order as create_rep_quota_order, pending_orders as rep_quota_pending, approve_order as approve_rep_quota_order, reject_order as reject_rep_quota_order
 
 
 def rep_auth(fn):
@@ -103,7 +102,6 @@ def _rep_page(title, body):
         '<a href="/rep/customers">♙ مشتریان من</a>'
         '<a href="/rep/accounts">⌁ اشتراک‌های من</a>'
         '<a href="/rep/traffic-topups">➕ قیمت افزایش حجم</a>'
-        '<a href="/rep/quota">💳 خرید اعتبار VPN-UI</a>'
         '<a href="/rep/plans">▦ پلن‌های من</a>'
         '<a href="/rep/payments">💳 روش پرداخت</a>'
         '<a href="/rep/finance">💰 کیف پول و تسویه</a>'
@@ -2572,176 +2570,6 @@ def representative_bot_self_unlink():
     remove_representative_bot(dbpath(), _rep_id())
     flash("اتصال ربات اختصاصی قطع شد. برای اعمال تغییر، سرویس ربات را restart کنید.")
     return redirect("/rep/telegram-bot")
-
-
-
-@app.get("/representative-quota")
-@auth
-def representative_quota_admin():
-    with closing(db()) as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS representative_quota_packages(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,
-            volume_gb INTEGER NOT NULL CHECK(volume_gb>0),
-            price_toman INTEGER NOT NULL CHECK(price_toman>0),
-            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        vals={r["key"]:r["value"] for r in conn.execute(
-            "SELECT key,value FROM settings WHERE key LIKE 'representative_quota_%' OR key IN ('card_number','cardholder_name','payment_instructions')")}
-        packages=conn.execute("SELECT * FROM representative_quota_packages ORDER BY volume_gb,id").fetchall()
-    payment_cfg=load_config()
-    try:
-        pending=rep_quota_pending(str(dbpath()))
-    except Exception as exc:
-        pending=[]; flash("خواندن سفارش‌های اعتبار ناموفق بود: "+str(exc)[:180])
-    body=(
-        '<section class="glass panel"><h2>تنظیمات خرید اعتبار نمایندگی</h2>'
-        '<p>این اعتبار به حساب Reseller نماینده در VPN-UI اضافه می‌شود؛ با اعتبار حجمی مشتریان و تمدید اشتراک متفاوت است.</p>'
-        '<form method="post" action="/representative-quota/settings" class="form-grid">'
-        f'<input type="hidden" name="_csrf" value="{token()}">'
-        f'<div><label>قیمت هر GB (تومان)</label><input class="field" type="number" min="1" name="price_per_gb" value="{escape(vals.get("representative_quota_price_per_gb",""))}"></div>'
-        f'<div><label>حداقل خرید (GB)</label><input class="field" type="number" min="1" name="min_gb" value="{escape(vals.get("representative_quota_min_gb","1"))}" required></div>'
-        f'<div><label>حداکثر خرید (GB)</label><input class="field" type="number" min="1" name="max_gb" value="{escape(vals.get("representative_quota_max_gb","10000"))}" required></div>'
-        f'<div><label>شماره کارت مدیر</label><input class="field" name="card_number" maxlength="23" value="{escape(vals.get("card_number",payment_cfg.card_number))}"></div>'
-        f'<div><label>نام صاحب کارت</label><input class="field" name="cardholder_name" value="{escape(vals.get("cardholder_name",payment_cfg.cardholder_name))}"></div>'
-        f'<div class="wide"><label>توضیحات پرداخت</label><textarea class="field" name="payment_instructions">{escape(vals.get("payment_instructions",payment_cfg.payment_instructions))}</textarea></div>'
-        '<div><button class="btn">ذخیره تنظیمات</button></div></form></section>'
-        '<section class="glass panel"><h2>بسته‌های ثابت</h2>'
-        '<form method="post" action="/representative-quota/packages" class="form-grid">'
-        f'<input type="hidden" name="_csrf" value="{token()}">'
-        '<div><label>نام بسته</label><input class="field" name="name" maxlength="60" required></div>'
-        '<div><label>حجم (GB)</label><input class="field" type="number" name="volume_gb" min="1" required></div>'
-        '<div><label>قیمت کل (تومان)</label><input class="field" type="number" name="price_toman" min="1" required></div>'
-        '<div><button class="btn">افزودن بسته</button></div></form>'
-        '<table><tr><th>بسته</th><th>حجم</th><th>قیمت</th><th>عملیات</th></tr>'
-        + "".join(f'<tr><td>{escape(p["name"])}</td><td>{p["volume_gb"]} GB</td><td>{int(p["price_toman"]):,}</td>'
-          f'<td><form method="post" action="/representative-quota/packages/{p["id"]}/delete"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">حذف</button></form></td></tr>' for p in packages)
-        + '</table></section><section class="glass panel"><h2>درخواست‌های خرید اعتبار</h2>'
-        '<table><tr><th>سفارش</th><th>نماینده</th><th>حجم</th><th>مبلغ</th><th>وضعیت</th><th>رسید تلگرام</th><th>عملیات</th></tr>'
-        + "".join(f'<tr><td>#{q["id"]}</td><td>{escape(q["display_name"])} / {escape(q["vpnui_username"] or "")}</td>'
-          f'<td>{q["volume_gb"]} GB</td><td>{int(q["amount"]):,} تومان</td><td>{escape(q["status"])}</td>'
-          f'<td><code>{escape((q["receipt_file_id"] or "")[:24])}</code></td><td>'
-          + (f'<form method="post" action="/representative-quota/{q["id"]}/approve"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و شارژ VPN-UI</button></form>'
-             f'<form method="post" action="/representative-quota/{q["id"]}/reject"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">رد</button></form>' if q["status"]=="pending" else "نیازمند تطبیق دستی")
-          + '</td></tr>' for q in pending)
-        + '</table></section>'
-    )
-    return page("خرید اعتبار نمایندگی",body)
-
-
-@app.post("/representative-quota/settings")
-@auth
-def representative_quota_settings_save():
-    check()
-    try:
-        price=int(request.form.get("price_per_gb") or 0)
-        minimum=int(request.form.get("min_gb") or 0)
-        maximum=int(request.form.get("max_gb") or 0)
-        card="".join(ch for ch in request.form.get("card_number","") if ch.isdigit())
-        holder=request.form.get("cardholder_name","").strip()
-        instructions=request.form.get("payment_instructions","").strip()[:1000]
-        if not 1<=price<=10**12: raise ValueError("قیمت هر گیگ باید مثبت باشد.")
-        if not 1<=minimum<=maximum<=2**31-1: raise ValueError("محدوده حداقل و حداکثر حجم معتبر نیست.")
-        if len(card)!=16 or not holder: raise ValueError("شماره کارت ۱۶ رقمی و نام صاحب کارت الزامی است.")
-        with closing(db()) as conn:
-            for k,v in (("representative_quota_price_per_gb",price),("representative_quota_min_gb",minimum),
-                        ("representative_quota_max_gb",maximum),("card_number",card),
-                        ("cardholder_name",holder),("payment_instructions",instructions)):
-                conn.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,str(v)))
-            conn.commit()
-        flash("تنظیمات خرید اعتبار نمایندگی ذخیره شد.")
-    except (ValueError,TypeError) as exc: flash(str(exc))
-    return redirect("/representative-quota")
-
-
-@app.post("/representative-quota/packages")
-@auth
-def representative_quota_package_create():
-    check()
-    try:
-        name=request.form.get("name","").strip(); volume=int(request.form.get("volume_gb","0")); price=int(request.form.get("price_toman","0"))
-        if not name or len(name)>60 or not 1<=volume<=2**31-1 or not 1<=price<=10**12: raise ValueError("اطلاعات بسته ثابت معتبر نیست.")
-        with closing(db()) as conn:
-            conn.execute("INSERT INTO representative_quota_packages(name,volume_gb,price_toman) VALUES(?,?,?)",(name,volume,price)); conn.commit()
-        flash("بسته ثابت اعتبار ایجاد شد.")
-    except (ValueError,TypeError) as exc: flash(str(exc))
-    return redirect("/representative-quota")
-
-
-@app.post("/representative-quota/packages/<int:package_id>/delete")
-@auth
-def representative_quota_package_delete(package_id):
-    check()
-    with closing(db()) as conn: conn.execute("DELETE FROM representative_quota_packages WHERE id=?",(package_id,)); conn.commit()
-    flash("بسته حذف شد."); return redirect("/representative-quota")
-
-
-@app.post("/representative-quota/<int:order_id>/approve")
-@auth
-def representative_quota_order_approve(order_id):
-    check()
-    try:
-        result=asyncio.run(approve_rep_quota_order(str(dbpath()),order_id,str(session.get("username") or "manager")))
-        flash(f'پرداخت تأیید و {result["volume_gb"]} GB به Reseller در VPN-UI اضافه شد.')
-    except Exception as exc: flash("شارژ انجام نشد یا نیازمند تطبیق است: "+str(exc)[:250])
-    return redirect("/representative-quota")
-
-
-@app.post("/representative-quota/<int:order_id>/reject")
-@auth
-def representative_quota_order_reject(order_id):
-    check()
-    try: reject_rep_quota_order(str(dbpath()),order_id,str(session.get("username") or "manager"),"رد توسط مدیر")
-    except Exception as exc: flash(str(exc)[:200])
-    else: flash("درخواست رد شد.")
-    return redirect("/representative-quota")
-
-
-@app.get("/rep/quota")
-@rep_auth
-def representative_quota_page():
-    rid=_rep_id()
-    try: opt=rep_quota_options(str(dbpath()))
-    except Exception as exc: abort(503,str(exc))
-    with closing(db()) as conn:
-        vals={r["key"]:r["value"] for r in conn.execute("SELECT key,value FROM settings WHERE key IN ('card_number','cardholder_name','payment_instructions')")}
-        orders=conn.execute("SELECT * FROM representative_quota_orders WHERE representative_id=? ORDER BY id DESC LIMIT 30",(rid,)).fetchall()
-    payment_cfg=load_config()
-    buttons=''
-    if opt["custom_enabled"]:
-        buttons+=f'<form method="post" action="/rep/quota/create" class="form-grid"><input type="hidden" name="_csrf" value="{token()}"><div><label>حجم دلخواه (GB) · حداقل {opt["min_gb"]} / حداکثر {opt["max_gb"]}</label><input class="field" type="number" name="volume_gb" min="{opt["min_gb"]}" max="{opt["max_gb"]}" required></div><div><button class="btn">ثبت سفارش حجم دلخواه</button></div></form>'
-    body='<section class="glass panel"><h2>خرید اعتبار Reseller در VPN-UI</h2><p>این خرید اعتبار فروش شما را افزایش می‌دهد؛ به اکانت مشتری اضافه نمی‌شود.</p>'
-    body+=f'<p>قیمت هر GB: {opt["price_per_gb"]:,} تومان · محدوده خرید: {opt["min_gb"]} تا {opt["max_gb"]} GB</p>{buttons}'
-    body+='<h3>بسته‌های ثابت</h3>'
-    for p in opt["packages"]:
-        body+=f'<form method="post" action="/rep/quota/package/{p["id"]}"><input type="hidden" name="_csrf" value="{token()}"><p>{escape(p["name"])} · {p["volume_gb"]} GB · {int(p["price_toman"]):,} تومان <button class="btn">خرید بسته</button></p></form>'
-    body+='</section><section class="glass panel"><h3>روش پرداخت مدیر</h3>'
-    body+=f'<p>شماره کارت: <code>{escape(vals.get("card_number",payment_cfg.card_number or "تنظیم نشده"))}</code><br>به نام: {escape(vals.get("cardholder_name",payment_cfg.cardholder_name or ""))}<br>{escape(vals.get("payment_instructions",payment_cfg.payment_instructions or ""))}</p>'
-    body+='<p>پس از ثبت سفارش، رسید را از طریق ربات تلگرام نمایندگی ارسال کنید.</p></section><section class="glass panel"><h3>سوابق سفارش اعتبار</h3><table><tr><th>شناسه</th><th>حجم</th><th>مبلغ</th><th>وضعیت</th><th>زمان</th></tr>'
-    for q in orders: body+=f'<tr><td>#{q["id"]}</td><td>{q["volume_gb"]} GB</td><td>{int(q["amount"]):,}</td><td>{escape(q["status"])}</td><td>{escape(q["created_at"])}</td></tr>'
-    body+='</table></section>'
-    return _rep_page("خرید اعتبار VPN-UI",body)
-
-
-@app.post("/rep/quota/create")
-@rep_auth
-def representative_quota_order_create():
-    check()
-    try:
-        oid,info=create_rep_quota_order(str(dbpath()),_rep_id(),request.form.get("volume_gb"))
-        flash(f'سفارش #{oid} ثبت شد؛ {info["volume_gb"]} GB · {info["amount"]:,} تومان. رسید را در ربات تلگرام ارسال کنید.')
-    except Exception as exc: flash(str(exc)[:250])
-    return redirect("/rep/quota")
-
-
-@app.post("/rep/quota/package/<int:package_id>")
-@rep_auth
-def representative_quota_package_order(package_id):
-    check()
-    try:
-        oid,info=create_rep_quota_order(str(dbpath()),_rep_id(),package_id=package_id)
-        flash(f'سفارش #{oid} ثبت شد؛ {info["volume_gb"]} GB · {info["amount"]:,} تومان. رسید را در ربات تلگرام ارسال کنید.')
-    except Exception as exc: flash(str(exc)[:250])
-    return redirect("/rep/quota")
 
 
 @app.get("/rep/traffic-topups")

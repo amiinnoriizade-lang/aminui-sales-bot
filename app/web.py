@@ -146,7 +146,7 @@ STAFF_PERMISSION_PREFIXES = {
  "/accounts": "accounts.view", "/plans": "catalog.manage", "/services": "catalog.manage",
  "/welcome": "settings.manage", "/branding": "settings.manage", "/payments": "finance.manage", "/reports": "reports.view",
  "/promotions": "promotions.manage", "/support": "support.manage",
- "/representatives": "representatives.manage", "/representative-applications": "representatives.manage", "/representative-contract-plans": "representatives.manage", "/representative-quota": "representatives.manage", "/backup": "system.backup",
+ "/representatives": "representatives.manage", "/representative-applications": "representatives.manage", "/representative-contract-plans": "representatives.manage", "/backup": "system.backup",
  "/restore": "system.restore", "/activity": "audit.view", "/system": "system.view",
  "/monitoring": "monitoring.view", "/api/host-stats": "monitoring.view", "/api/system-health": "system.view",
  "/api/inbound-health": "monitoring.view"
@@ -345,7 +345,7 @@ def page(title,body,nav=True):
  '<a href="/payments">💳 روش‌های پرداخت</a><a href="/reports">📊 گزارش فروش</a>'
  '<a href="/promotions">🏷 تخفیف‌ها و کمپین‌ها</a><a href="/support">🎧 پشتیبانی</a>'
  '<a href="/vpnui-panels">🌐 مدیریت چند پنل VPN-UI</a>'
- '<a href="/representatives">♙ مدیریت نمایندگان</a><a href="/representative-applications">📨 درخواست‌های نمایندگی</a><a href="/representative-contract-plans">📑 پلن‌های قرارداد نمایندگی</a><a href="/representative-quota">💳 خرید اعتبار نمایندگی</a><a href="/admins">🛡 مدیران پنل</a>'
+ '<a href="/representatives">♙ مدیریت نمایندگان</a><a href="/representative-applications">📨 درخواست‌های نمایندگی</a><a href="/representative-contract-plans">📑 پلن‌های قرارداد نمایندگی</a><a href="/admins">🛡 مدیران پنل</a>'
  '<a href="/api-keys">🔑 API</a><a href="/backup">💾 دریافت بکاپ کامل</a>'
  '<a href="/restore">♻️ بازیابی بکاپ</a><a href="/logout">↪ خروج</a></nav></aside>')) if nav and (session.get("ok") or session.get("representative_ok")) else ""
  style=STYLE.replace("--cyan:#37e8ef",f"--cyan:{brand['primary']}").replace("--violet:#a879ff",f"--violet:{brand['secondary']}")
