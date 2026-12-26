@@ -233,10 +233,12 @@ def tenant_checkout(raw_token):
         row = conn.execute("""SELECT p.*,o.username,o.plan_code,o.protocol,o.volume_gb,o.months
             FROM tenant_gateway_payments p JOIN orders o ON o.id=p.order_id
             WHERE p.token_hash=?""", (digest,)).fetchone()
-        if not row or row["status"] != "pending":
+        if not row:
             abort(404)
         if row["status"] == "paid":
             return page("پرداخت تأیید شد", '<section class="glass panel">این سفارش قبلاً پرداخت شده است.</section>')
+        if row["status"] != "pending":
+            abort(404)
         if request.method == "GET":
             body = ('<section class="glass panel"><h2>پرداخت امن سفارش</h2>'
                 f'<p>سفارش: #{int(row["order_id"])}</p><p>نام کاربری: {escape(str(row["username"]))}</p>'
@@ -290,8 +292,12 @@ def tenant_gateway_callback(raw_token):
         if not ok:
             return page("تأیید پرداخت ناموفق", '<section class="glass panel">تأیید سمت سرور انجام نشد؛ سفارش تحویل داده نشده است.</section>'), 400
         conn.execute("BEGIN IMMEDIATE")
-        current = conn.execute("SELECT status,amount,telegram_id FROM orders WHERE id=?", (int(row["order_id"]),)).fetchone()
-        if not current or current["status"] != "awaiting_receipt" or int(current["amount"]) != int(row["amount_toman"]):
+        current = conn.execute("SELECT status,amount,telegram_id,representative_id FROM orders WHERE id=?", (int(row["order_id"]),)).fetchone()
+        current_owner_type = "representative" if current and current["representative_id"] else "manager"
+        current_owner_id = int(current["representative_id"] or 0) if current else -1
+        if (not current or current["status"] != "awaiting_receipt"
+                or int(current["amount"]) != int(row["amount_toman"])
+                or (current_owner_type, current_owner_id) != (row["owner_type"], int(row["owner_id"]))):
             conn.rollback()
             abort(409)
         cur = conn.execute("""UPDATE tenant_gateway_payments SET status='paid',reference=?,
