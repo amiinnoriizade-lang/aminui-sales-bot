@@ -292,7 +292,10 @@ def tenant_gateway_callback(raw_token):
             row["provider"], config["secret"], config["sandbox"], int(row["amount_toman"]),
             row["gateway_token"], callback_data, int(row["order_id"]))
         if not ok:
-            return page("تأیید پرداخت ناموفق", '<section class="glass panel">تأیید سمت سرور انجام نشد؛ سفارش تحویل داده نشده است.</section>'), 400
+            if reference in ("payment_not_successful", "verification_failed"):
+                conn.execute("UPDATE tenant_gateway_payments SET status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'", (int(row["id"]),))
+                conn.commit()
+            return page("تأیید پرداخت ناموفق", '<section class="glass panel">تأیید سمت سرور انجام نشد؛ سفارش تحویل داده نشده است. در صورت لغو پرداخت، لینک جدیدی برای سفارش صادر کنید.</section>'), 400
         conn.execute("BEGIN IMMEDIATE")
         current = conn.execute("SELECT status,amount,telegram_id,representative_id FROM orders WHERE id=?", (int(row["order_id"]),)).fetchone()
         current_owner_type = "representative" if current and current["representative_id"] else "manager"
