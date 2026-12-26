@@ -49,8 +49,8 @@ class TestTrafficTopups(unittest.IsolatedAsyncioTestCase):
     async def test_manager_order_snapshots_arbitrary_quantity_and_price(self):
         await self.seed_account()
         order_id, quote = await create_topup_order(self.path, 100, 1, "7")
-        order = await (await connect(self.path).__aenter__()).execute("SELECT * FROM orders WHERE id=?", (order_id,))
-        row = await order.fetchone()
+        async with connect(self.path) as db:
+            row = await (await db.execute("SELECT * FROM orders WHERE id=?", (order_id,))).fetchone()
         self.assertEqual((quote["gigabytes"], quote["price_per_gb"], quote["amount"]), (7, 1500, 10500))
         self.assertEqual((row["order_type"], row["topup_gb"], row["price_per_gb"], row["months"]), ("topup", 7, 1500, 0))
         self.assertEqual(row["renewal_account_id"], 1)
