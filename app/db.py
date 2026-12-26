@@ -191,7 +191,7 @@ async def init_db(path,plans,inbounds=None):
   for table in ('plans','dynamic_services','representative_plans'):
    cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
    if 'show_description' not in cols:
-    await db.execute('ALTER TABLE '+table+' ADD COLUMN show_description INTEGER NOT NULL DEFAULT 0 CHECK(show_description IN (0,1))')
+    await db.execute('ALTER TABLE '+table+' ADD COLUMN show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1))')
   rep_plan_sql_row=await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_plans'")).fetchone()
   rep_plan_sql="".join(str(rep_plan_sql_row[0] if rep_plan_sql_row else "").split()).lower()
   rep_plan_cols={r['name'] for r in await (await db.execute("PRAGMA table_info(representative_plans)")).fetchall()}
@@ -682,7 +682,7 @@ async def representative_catalog(path, uid):
   row=await (await db.execute("""SELECT r.id FROM users u JOIN representatives r
    ON r.id=u.representative_id WHERE u.telegram_id=? AND r.active=1""",(int(uid),))).fetchone()
   if not row: return None
-  rows=await (await db.execute("""SELECT id,name,description,protocol,inbound_id,volume_gb,min_gb,max_gb,
+  rows=await (await db.execute("""SELECT id,name,description,show_description,protocol,inbound_id,volume_gb,min_gb,max_gb,
    months,pricing_mode,price FROM representative_plans
    WHERE representative_id=? AND enabled=1 ORDER BY id""",(int(row['id']),))).fetchall()
   return [dict(x) for x in rows]
