@@ -168,9 +168,9 @@ def representative_contract_plans_admin():
       '<div><label>تعداد اکانت یا حجم GB (بسته به نوع پلن)</label><input class="field" type="number" name="quantity" min="1" value="1"></div>'
       '<div><label>یادداشت</label><input class="field" name="note" maxlength="500"></div>'
       '<div><button class="btn">اختصاص / تمدید پلن</button></div></form></section>'
-      '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
+      '<section class="glass panel"><h3>قراردادهای نمایندگی</h3><table><tr><th>نماینده</th><th>پلن</th><th>تعداد / حجم</th><th>مبلغ</th><th>انقضا</th><th>وضعیت</th><th>یادداشت</th></tr>')
     for x in contracts:
-        body += (f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{x["quantity"]}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}'
+        body += (f'<tr><td>{escape(x["display_name"])}</td><td>{escape(x["plan_name"])}</td><td>{str(x["quantity"]) + (" GB" if x["plan_type"]=="volume" else " اکانت" if x["plan_type"]=="per_account" else "")}</td><td>{int(x["amount"]):,}</td><td>{escape(x["expires_at"])}</td><td>{escape(x["status"])}</td><td>{escape(x["note"])}'
           f'<form method="post" action="/representative-contracts/{x["id"]}/status" style="display:inline">'
           f'<input type="hidden" name="_csrf" value="{token()}">'
           f'<select class="field" name="status"><option value="active">فعال</option><option value="suspended">تعلیق</option><option value="cancelled">لغو</option></select>'
@@ -409,7 +409,7 @@ def representative_applications_admin():
         body += (
             f'<tr><td>#{int(row["id"])}</td><td>{escape(row["full_name"])}</td>'
             f'<td><code>{int(row["telegram_id"])}</code></td><td>{escape(row["contact"] or "—")}</td>'
-            f'<td>{escape(plan_detail)}</td><td>{int(row["requested_quantity"] or 1)}</td>'
+            f'<td>{escape(plan_detail)}</td><td>{str(int(row["requested_quantity"] or 1)) + (" GB" if row["plan_type"]=="volume" else " اکانت" if row["plan_type"]=="per_account" else "")}</td>'
             f'<td>{escape(row["note"] or "—")}</td><td>{status_labels.get(row["status"], escape(row["status"]))}</td>'
             f'<td>{actions}</td></tr>'
         )
