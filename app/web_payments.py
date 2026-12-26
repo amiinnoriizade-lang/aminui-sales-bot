@@ -29,7 +29,7 @@ def payment_settings():
         configs={p:get_provider_config(c,p) for p in ("zarinpal","zibal")}
         manual={k:(c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone() or [""])[0] for k in ("card_number","cardholder_name","payment_instructions","manual_payment_enabled")}
         c.commit()
-    body='<section class="glass panel"><h3>مدیریت کامل درگاه‌ها و رمزارز</h3><p>برای اتصال درگاه رمزارزی میزبانی‌شده، کیف پول‌های BTC / USDT / TRX / BNB و شبکه‌های مختلف، یا API سفارشی وارد شوید.</p><a class="btn" href="/payments/hub">باز کردن مدیریت پیشرفته درگاه‌ها</a></section><section class="grid">'
+    body='<section class="glass panel"><h3>درگاه‌های بانکی اختصاصی مدیر</h3><p>برای اتصال IDPay، PayPing، NextPay یا Vandar با کلید پذیرنده مستقل، وارد تنظیمات درگاه‌های بانکی شوید.</p><a class="btn" href="/payments/gateways">تنظیم درگاه‌های بانکی مدیر</a></section><section class="glass panel"><h3>مدیریت کامل درگاه‌ها و رمزارز</h3><p>برای اتصال درگاه رمزارزی میزبانی‌شده، کیف پول‌های BTC / USDT / TRX / BNB و شبکه‌های مختلف، یا API سفارشی وارد شوید.</p><a class="btn" href="/payments/hub">باز کردن مدیریت پیشرفته درگاه‌ها</a></section><section class="grid">'
     body+=('<article class="glass panel"><h3>💳 کارت‌به‌کارت</h3>'
       '<p>شماره کارت در خرید ربات تلگرام و صفحه پرداخت وب نمایش داده می‌شود. مشتری تصویر رسید را در ربات می‌فرستد و مدیر همان رسید را در تلگرام و وب‌پنل بررسی می‌کند.</p>'
       '<form method="post" action="/payments/manual" class="form-grid"><input type="hidden" name="_csrf" value="'+token()+'">'
