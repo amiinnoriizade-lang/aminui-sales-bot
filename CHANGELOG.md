@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1 — 2026-12-27
+- Simplify Telegram volume-service buttons to show only protocol, selectable volume range, and base price per GB.
+- Keep existing discount calculations and order totals unchanged; discount details and subscription duration are hidden from the button title.
+
 ## Unreleased — AMIN SALES web-panel expansion
 - Add private customer portal links with SHA-256 token storage, seven-day expiry, rotation, revocation, and no-cache/referrer protections.
 - Add percentage/fixed promotion codes with date windows, usage limits, one-use-per-customer enforcement, reservation, and release after rejected orders.

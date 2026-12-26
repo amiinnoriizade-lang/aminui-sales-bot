@@ -61,6 +61,12 @@ else
   git pull --ff-only origin main
 fi
 
+APP_VERSION="$(tr -d '[:space:]' < VERSION)"
+if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "شماره نسخه نامعتبر است: $APP_VERSION" >&2
+  exit 1
+fi
+
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m compileall -q app run.py
 .venv/bin/python -m unittest discover -s tests -v
@@ -126,4 +132,5 @@ if [[ "$WAS_ACTIVE" -eq 1 ]]; then systemctl restart "$SERVICE"; fi
 if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl restart "$WEB_SERVICE"; fi
 systemctl --no-pager --full status "$SERVICE" || true
 if [[ "$WAS_WEB_ACTIVE" -eq 1 ]]; then systemctl --no-pager --full status "$WEB_SERVICE" || true; fi
+echo "نسخه نصب‌شده: $APP_VERSION"
 echo "سورس پشتیبان: $SOURCE_BACKUP"
