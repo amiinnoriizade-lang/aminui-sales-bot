@@ -246,9 +246,9 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                 json={"api_key": secret, "token": token}))
             ok = data.get("status") in (1, "1", True)
             try:
-                # Vandar IPG documents amount in Rial; realAmount is the net
-                # wallet credit and may differ because of fees.
-                actual_rial = int(float(data.get("amount") or 0))
+                # Vandar's amount may include payer-paid fees. realAmount is
+                # the net merchant credit and must equal the order amount.
+                actual_rial = int(float(data.get("realAmount") or 0))
             except (TypeError, ValueError):
                 return False, "verification_failed"
             same_order = str(data.get("factorNumber") or "") == str(order_id)
