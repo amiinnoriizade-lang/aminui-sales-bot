@@ -102,7 +102,7 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(token, "tx-1")
         self.assertEqual(url, "https://nextpay.org/nx/gateway/payment/tx-1")
         self.assertEqual(fake.calls[0][1]["data"]["currency"], "IRT")
-        self.assertEqual(fake.calls[0][1]["data"]["amount"], 90000)
+        self.assertEqual(fake.calls[0][1]["json"]["amount"], 90000)
 
     def test_vandar_create_returns_server_token_and_ipg_url(self):
         fake = FakeClient(FakeResponse({"status": 1, "token": "v-1"}))
@@ -113,6 +113,32 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(token, "v-1")
         self.assertEqual(url, "https://ipg.vandar.io/v3/v-1")
         self.assertEqual(fake.calls[0][1]["data"]["amount"], 9000)
+
+    def test_vandar_verify_requires_exact_rial_amount_and_factor(self):
+        fake = FakeClient(FakeResponse({"status": 1, "amount": "90000", "realAmount": 85000, "factorNumber": "45", "transId": 555}))
+        with patch("app.tenant_gateways.httpx.Client", return_value=fake):
+            self.assertEqual(
+                verify_tenant_gateway_payment("vandar", "key", False, 9000, "v-1",
+                    {"token": "v-1", "payment_status": "OK"}, 45),
+                (True, "555")
+            )
+        wrong = FakeClient(FakeResponse({"status": 1, "amount": "89999", "factorNumber": "45", "transId": 555}))
+        with patch("app.tenant_gateways.httpx.Client", return_value=wrong):
+            self.assertEqual(
+                verify_tenant_gateway_payment("vandar", "key", False, 9000, "v-1",
+                    {"token": "v-1", "payment_status": "OK"}, 45),
+                (False, "verification_failed")
+            )
+
+    def test_payping_verification_uses_nested_callback_data_and_matches_order(self):
+        fake = FakeClient(FakeResponse({"amount": 12000, "clientRefId": "43", "paymentRefId": 1234}))
+        with patch("app.tenant_gateways.httpx.Client", return_value=fake):
+            self.assertEqual(
+                verify_tenant_gateway_payment("payping", "key", False, 12000, "pc",
+                    {"status": "1", "data": '{"paymentRefId":1234,"paymentCode":"pc","clientRefId":"43"}'}, 43),
+                (True, "1234")
+            )
+        self.assertEqual(fake.calls[0][1]["headers"]["Authorization"], "Bearer key")
 
     def test_callback_order_mismatch_is_rejected_before_verify(self):
         fake = FakeClient(FakeResponse({"status": 100, "amount": "120000", "track_id": "ref"}))
