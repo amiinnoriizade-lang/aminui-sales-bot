@@ -855,7 +855,7 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         created = self.client.post("/representative-contract-plans/create", data={
             "_csrf": "test-csrf", "name": "بسته حجمی ۱۰۰۰", "description": "سه ماهه",
             "plan_type": "volume", "duration_months": "3", "price": "0",
-            "price_per_account": "0", "min_accounts": "1", "max_accounts": "1",
+            "price_per_account": "0", "min_accounts": "0", "max_accounts": "0",
             "price_per_gb_month": "10000", "min_gb": "500", "max_gb": "2000",
         })
         self.assertEqual(created.status_code, 302)
@@ -876,12 +876,31 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(contract, (1000, 30000000, "active"))
 
+        # Volume plans are independent of account-count bounds in both create and edit flows.
+        edited = self.client.post(f"/representative-contract-plans/{row[0]}/edit", data={
+            "_csrf": "test-csrf", "name": "بسته حجمی ۱۰۰۰", "description": "سه ماهه",
+            "plan_type": "volume", "duration_months": "3", "price": "0",
+            "price_per_account": "0", "min_accounts": "0", "max_accounts": "0",
+            "price_per_gb_month": "10000", "min_gb": "500", "max_gb": "2000",
+        })
+        self.assertEqual(edited.status_code, 302)
+        edit_page = self.client.get(f"/representative-contract-plans/{row[0]}/edit")
+        self.assertEqual(edit_page.status_code, 200)
+        self.assertIn(b'data-contract-account-fields hidden', edit_page.data)
+        self.assertIn(b'const v=s.value==="per_account"', edit_page.data)
+        with sqlite3.connect(self.path) as conn:
+            bounds = conn.execute(
+                "SELECT min_accounts,max_accounts FROM representative_contract_plans WHERE id=?",
+                (row[0],),
+            ).fetchone()
+        self.assertEqual(bounds, (1, 1))
+
     def test_volume_contract_rejects_quantity_above_optional_maximum(self):
         self._login_as_admin()
         self.client.post("/representative-contract-plans/create", data={
             "_csrf": "test-csrf", "name": "سقف حجمی", "description": "",
             "plan_type": "volume", "duration_months": "2", "price": "0",
-            "price_per_account": "0", "min_accounts": "1", "max_accounts": "1",
+            "price_per_account": "0", "min_accounts": "0", "max_accounts": "0",
             "price_per_gb_month": "5000", "min_gb": "100", "max_gb": "500",
         })
         with sqlite3.connect(self.path) as conn:
