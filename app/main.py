@@ -63,6 +63,27 @@ async def main():
   if admin(uid): rows.append([('⚙️ مدیریت ربات','admin:home')])
   return rows
 
+ @dp.message(F.text.startswith('/linkaccount'))
+ async def link_existing_account_command(m:Message):
+  parts=(m.text or '').strip().split()
+  if len(parts)!=3 or not parts[1].isdigit() or not parts[2].isdigit():
+   return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
+  actor=int(m.from_user.id)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
+  rep_id=None
+  if not admin(actor):
+   if not rep or not permission_enabled(rep,'accounts.manage'):
+    return await m.answer('دسترسی اتصال حساب ندارید.')
+   rep_id=int(rep['id'])
+  try:
+   from .account_linking import link_existing_account
+   result=await asyncio.to_thread(
+    link_existing_account,cfg.database_path,int(parts[1]),int(parts[2]),rep_id
+   )
+   await m.answer(result)
+  except Exception as exc:
+   await m.answer('اتصال حساب انجام نشد: '+escape(str(exc)[:250]))
+
  @dp.message(CommandStart())
  async def start(m:Message):
   parts=(m.text or '').split(maxsplit=1)
