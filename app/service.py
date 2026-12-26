@@ -346,7 +346,7 @@ async def topup_panel_account(panel, account, gigabytes):
     if current_total <= 0:
         # Only convert a time-limited zero-quota account to a metered account.
         # An actually unlimited account must never be silently changed.
-        if int(account.get("volume_gb") or 0) != 0 or int(account.get("expiry_ms") or 0) <= 0:
+        if int(account["volume_gb"] or 0) != 0 or int(account["expiry_ms"] or 0) <= 0:
             raise VPNUIError("حساب نامحدود است یا سقف حجم آن در VPN-UI قابل تشخیص نیست.")
         new_total = gb_bytes(gigabytes)
     else:
