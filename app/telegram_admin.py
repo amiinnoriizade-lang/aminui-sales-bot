@@ -180,8 +180,10 @@ def promotion_create(path: str, code: str, discount_type: str, value: int, max_u
         raise ValueError("تخفیف درصدی نمی‌تواند بیشتر از ۹۰ درصد باشد.")
     if max_uses not in (None, ""):
         max_uses = int(max_uses)
-        if not 1 <= max_uses <= 1_000_000:
-            raise ValueError("حداکثر استفاده باید بین ۱ تا یک میلیون باشد.")
+        if not 0 <= max_uses <= 1_000_000:
+            raise ValueError("حداکثر استفاده باید صفر یا بین ۱ تا یک میلیون باشد.")
+        if max_uses == 0:
+            max_uses = None
     else:
         max_uses = None
     starts_at = (starts_at or "").strip().replace("T", " ") or None
