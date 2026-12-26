@@ -100,8 +100,8 @@ def _rep_page(title, body):
         '<a href="/rep">◈ داشبورد</a>'
         '<a href="/rep/orders">▤ سفارش‌های من</a>'
         '<a href="/rep/customers">♙ مشتریان من</a>'
-        '<a href="/rep/accounts">⌁ اشتراک‌های من</a>
-        '<a href="/rep/traffic-topups">➕ قیمت افزایش حجم</a>''
+        '<a href="/rep/accounts">⌁ اشتراک‌های من</a>'
+        '<a href="/rep/traffic-topups">➕ قیمت افزایش حجم</a>'
         '<a href="/rep/plans">▦ پلن‌های من</a>'
         '<a href="/rep/payments">💳 روش پرداخت</a>'
         '<a href="/rep/finance">💰 کیف پول و تسویه</a>'
