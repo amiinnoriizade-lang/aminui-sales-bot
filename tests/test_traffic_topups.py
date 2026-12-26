@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from app.db import connect, init_db
+from app.db import connect, init_db, attach_receipt, claim_order, finish_topup
 from app.traffic_topups import create_topup_order, topup_price_per_gb
 from app.service import topup_panel_account
 
@@ -71,6 +71,22 @@ class TestTrafficTopups(unittest.IsolatedAsyncioTestCase):
             await db.commit()
         with self.assertRaisesRegex(ValueError, "نامحدود"):
             await create_topup_order(self.path, 100, 1, 1)
+
+    async def test_finalize_topup_increases_stored_quota_without_changing_expiry(self):
+        await self.seed_account()
+        order_id, _ = await create_topup_order(self.path, 100, 1, 4)
+        self.assertTrue(await attach_receipt(self.path, order_id, 100, "receipt-id"))
+        self.assertTrue(await claim_order(self.path, order_id))
+        await finish_topup(self.path, order_id, 1, 4)
+        async with connect(self.path) as db:
+            account = await (await db.execute(
+                "SELECT volume_gb,expiry_ms FROM accounts WHERE id=1"
+            )).fetchone()
+            order = await (await db.execute(
+                "SELECT status,order_type FROM orders WHERE id=?", (order_id,)
+            )).fetchone()
+        self.assertEqual((account["volume_gb"], account["expiry_ms"]), (14, 1800000000000))
+        self.assertEqual((order["status"], order["order_type"]), ("paid", "topup"))
 
     async def test_missing_manager_price_is_rejected(self):
         await self.seed_account()
