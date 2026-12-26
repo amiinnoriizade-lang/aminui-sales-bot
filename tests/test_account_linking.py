@@ -58,7 +58,7 @@ class TestExistingAccountLinking(unittest.TestCase):
             ).fetchone()[0], 1)
 
     def test_representative_can_only_link_own_customer_and_account(self):
-        with self.assertRaisesRegex(ValueError, "به نمایندگی شما تعلق ندارد"):
+        with self.assertRaisesRegex(ValueError, "حساب متعلق به نمایندگی شما نیست"):
             link_existing_account(self.path, 1, 201, representative_id=7)
         with self.assertRaisesRegex(ValueError, "مشتری به نمایندگی"):
             link_existing_account(self.path, 2, 202, representative_id=7)
@@ -83,7 +83,7 @@ class TestExistingAccountLinking(unittest.TestCase):
             link_existing_account(self.path, 1, "@not_known_user")
 
     def test_representative_username_is_tenant_scoped(self):
-        with self.assertRaisesRegex(ValueError, "متعلق به نمایندگی"):
+        with self.assertRaisesRegex(ValueError, "مشتری به نمایندگی شما تعلق ندارد"):
             link_existing_account(self.path, 2, "@admin_customer", representative_id=7)
         self.assertIn("با موفقیت", link_existing_account(
             self.path, 2, "@rep_customer", representative_id=7
