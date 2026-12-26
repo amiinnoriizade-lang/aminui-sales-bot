@@ -823,6 +823,7 @@ def plan_add():
   if transport not in ("tcp","udp"): raise ValueError("نوع انتقال نامعتبر است.")
   if protocol!="openvpn": transport="udp"
   with closing(db()) as c:
+   ensure_plan_catalog_schema(c)
    c.execute("INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description,show_description) VALUES(?,?,?,?,?,?,1,?,?,?)",(code,protocol,inbound_id,volume,months,price,transport,description,show_description))
    c.commit()
   flash("پلن جدید با موفقیت اضافه شد.")
@@ -841,6 +842,7 @@ def plan_update(code):
   if len(description)>1000: raise ValueError()
   if not 0<=price<=10**12 or enabled not in (0,1) or not 0<=volume<=10000 or not 1<=months<=36:raise ValueError()
   with db() as c:
+   ensure_plan_catalog_schema(c)
    cur=c.execute("update plans set price=?,enabled=?,volume_gb=?,months=?,description=?,show_description=? where code=?",(price,enabled,volume,months,description,show_description,code))
    if cur.rowcount!=1:abort(404)
    c.commit()
