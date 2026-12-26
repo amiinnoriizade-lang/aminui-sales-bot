@@ -895,6 +895,24 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(bounds, (1, 1))
 
+    def test_per_account_contract_accepts_zero_maximum_as_unlimited(self):
+        self._login_as_admin()
+        created = self.client.post("/representative-contract-plans/create", data={
+            "_csrf": "test-csrf", "name": "بدون سقف تعداد", "description": "تست",
+            "plan_type": "per_account", "duration_months": "2", "price": "0",
+            "price_per_account": "10000", "min_accounts": "5", "max_accounts": "0",
+            "price_per_gb_month": "0", "min_gb": "1", "max_gb": "0",
+        })
+        self.assertEqual(created.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT id,min_accounts,max_accounts FROM representative_contract_plans WHERE name='بدون سقف تعداد'"
+            ).fetchone()
+        self.assertEqual(row[1:], (5, 0))
+        page = self.client.get(f"/representative-contract-plans/{row[0]}/edit")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("۰ = بدون سقف".encode(), page.data)
+
     def test_volume_contract_rejects_quantity_above_optional_maximum(self):
         self._login_as_admin()
         self.client.post("/representative-contract-plans/create", data={
