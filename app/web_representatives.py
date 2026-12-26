@@ -1656,11 +1656,19 @@ def representative_account_link(account_id):
     if not _can("accounts.manage"):
         abort(403)
     try:
-        from .account_linking import link_existing_account
+        from .account_linking import link_existing_account, queue_pending_username_link
         telegram_id = request.form.get("telegram_id", "").strip()
-        message = link_existing_account(
-            str(dbpath()), account_id, telegram_id, representative_id=_rep_id()
-        )
+        try:
+            message = link_existing_account(
+                str(dbpath()), account_id, telegram_id, representative_id=_rep_id()
+            )
+        except ValueError as link_error:
+            if "هنوز در ربات شناخته نشده" not in str(link_error):
+                raise
+            message = queue_pending_username_link(
+                str(dbpath()), account_id, telegram_id,
+                representative_id=_rep_id(), actor_id=str(_rep_id())
+            )
         flash(message)
     except Exception as exc:
         flash(str(exc)[:300])
