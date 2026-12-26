@@ -345,12 +345,12 @@ async def init_db(path,plans,inbounds=None):
   await db.execute("""UPDATE plans AS p SET catalog_owner_representative_id=(
     SELECT COALESCE(ro.representative_id,ru.representative_id) FROM orders ro
     LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id WHERE ro.plan_code=p.code
-    AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL)
+    AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL))
     ORDER BY ro.id DESC LIMIT 1) WHERE p.catalog_owner_representative_id IS NULL
     AND EXISTS(SELECT 1 FROM orders ro LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id
-      WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL))
+      WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
     AND NOT EXISTS(SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
-      WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL)""")
+      WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))""")
   cur=await db.execute('SELECT COUNT(*) n FROM plans'); n=(await cur.fetchone())['n']
   if not n:
    for p in plans:
@@ -399,9 +399,9 @@ async def plans(path):
   return await (await db.execute("""SELECT p.* FROM plans p WHERE p.enabled=1
    AND p.catalog_owner_representative_id IS NULL AND (
    NOT EXISTS (SELECT 1 FROM orders ro LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id
-    WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL))
+    WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
    OR EXISTS (SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
-    WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL)
+    WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))
   ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
 async def _representative_price(db,uid,base_amount,plan_code=None,protocol=None,inbound_id=None):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
@@ -817,9 +817,9 @@ async def all_plans(path):
   return await (await db.execute("""SELECT p.* FROM plans p WHERE
    p.catalog_owner_representative_id IS NULL AND (
    NOT EXISTS (SELECT 1 FROM orders ro LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id
-    WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL))
+    WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
    OR EXISTS (SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
-    WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL)
+    WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))
    ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
 async def set_plan_enabled(path,code,enabled):
  async with connect(path) as db:
