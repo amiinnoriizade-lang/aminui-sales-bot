@@ -69,7 +69,7 @@ class TestTrafficTopups(unittest.IsolatedAsyncioTestCase):
         async with connect(self.path) as db:
             await db.execute("UPDATE accounts SET volume_gb=0,expiry_ms=0 WHERE id=1")
             await db.commit()
-        with self.assertRaisesRegex(ValueError, "نامحدود"):
+        with self.assertRaisesRegex(ValueError, "فقط برای اکانت‌های حجمی"):
             await create_topup_order(self.path, 100, 1, 1)
 
     async def test_finalize_topup_increases_stored_quota_without_changing_expiry(self):
