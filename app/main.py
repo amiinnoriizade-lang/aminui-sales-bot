@@ -2110,12 +2110,54 @@ async def main():
    items=await asyncio.to_thread(representative_customers,cfg.database_path,rid,30)
    lines=[f"<code>{x['telegram_id']}</code> @{escape(x['username'] or '-')} | سفارش {x['order_count']} | فعال {x['active_accounts']}" for x in items]
    return await c.message.answer('<b>مشتریان</b>\n'+('\n'.join(lines) if lines else 'مشتری‌ای ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
+  if action.startswith('account:') or action.startswith('accounttoggle:') or action.startswith('accountdelete:') or action.startswith('accountdeleteconfirm:'):
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت اشتراک‌ها فعال نیست.')
+   try: aid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه اشتراک نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    account=await (await db.execute('SELECT * FROM accounts WHERE id=? AND representative_id=?',(aid,rid))).fetchone()
+   if not account: return await c.message.answer('اشتراک متعلق به نمایندگی شما پیدا نشد.')
+   if action.startswith('accountdelete:'):
+    return await c.message.answer('حذف این اشتراک از پنل VPN قطعی است. ادامه می‌دهید؟',reply_markup=kb([[('بله، حذف شود',f'repbot:accountdeleteconfirm:{aid}'),('انصراف',f'repbot:account:{aid}')]]))
+   if action.startswith('accountdeleteconfirm:'):
+    operation='delete'
+   elif action.startswith('accounttoggle:'):
+    operation='disable' if account['status']=='active' else 'enable'
+   else:
+    expiry=__import__('datetime').datetime.fromtimestamp(account['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M') if account['expiry_ms'] else 'بدون انقضا'
+    buttons=[]
+    if account['status']!='deleted':
+     buttons.append([('⛔ غیرفعال‌سازی' if account['status']=='active' else '🟢 فعال‌سازی',f'repbot:accounttoggle:{aid}')])
+     buttons.append([('🗑 حذف از پنل VPN',f'repbot:accountdelete:{aid}')])
+    buttons.append([('↩️ بازگشت به اشتراک‌ها','repbot:accounts')])
+    return await c.message.answer(f"اشتراک #{aid}\nکاربر: {account['telegram_id']}\nنام کاربری: {escape(account['username'])}\nپروتکل: {protocol_display_label(account['protocol'])}\nInbound: #{account['inbound_id']}\nحجم: {volume_display_label(account['volume_gb'])}\nانقضا: {expiry}\nوضعیت: {escape(account['status'])}",reply_markup=kb(buttons))
+   try:
+    from .web_ops import run_account_action
+    result=await asyncio.to_thread(run_account_action,aid,operation)
+    return await c.message.answer(result,reply_markup=kb([[('بازگشت به اشتراک','repbot:account:'+str(aid))],[('فهرست اشتراک‌ها','repbot:accounts')]]))
+   except Exception as exc:
+    logging.exception('representative Telegram account operation failed')
+    return await c.message.answer('عملیات اشتراک ناموفق بود: '+escape(str(exc)[:250]))
   if action=='accounts':
    if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
    from datetime import datetime
    items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
-   lines=[f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {volume_display_label(x['volume_gb'])} | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
-   return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
+   lines=[]; buttons=[]
+   for x in items:
+    expiry=datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'بدون انقضا'
+    lines.append(f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {volume_display_label(x['volume_gb'])} | {expiry} | {escape(x['status'])}")
+    if permission_enabled(rep,'accounts.manage'):
+     buttons.append([(f"مدیریت #{x['id']} · {x['username'][:20]}",f"repbot:account:{x['id']}")])
+   if permission_enabled(rep,'accounts.manage'):
+    buttons.append([('📥 راهنمای واردکردن اکانت قدیمی','repbot:accountimporthelp'),('🔗 راهنمای اتصال اکانت','repbot:accountlinkhelp')])
+   buttons.append([('بازگشت','repbot:home')])
+   return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb(buttons))
+  if action=='accountimporthelp':
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت اشتراک‌ها فعال نیست.')
+   return await c.message.answer('برای واردکردن اکانت قدیمی از پنل VPN-UI نمایندگی، دستور زیر را با اطلاعات واقعی ارسال کنید:\n<code>/importaccount INBOUND_ID EMAIL TELEGRAM_ID</code>\nابتدا مشتری باید ربات را Start کرده باشد.',reply_markup=kb([[('بازگشت به اشتراک‌ها','repbot:accounts')]]))
+  if action=='accountlinkhelp':
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت اشتراک‌ها فعال نیست.')
+   return await c.message.answer('برای اتصال یک اکانت ثبت‌شده به مشتری، دستور زیر را ارسال کنید:\n<code>/linkaccount ACCOUNT_ID TELEGRAM_ID</code>\nاگر مشتری هنوز ربات را Start نکرده باشد، درخواست اتصال معلق می‌ماند.',reply_markup=kb([[('بازگشت به اشتراک‌ها','repbot:accounts')]]))
   if action=='finance':
    if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
    x=await asyncio.to_thread(representative_finances,cfg.database_path,rid)
@@ -2897,8 +2939,8 @@ async def main():
    await set_setting(cfg.database_path,'traffic_topup_price_per_gb',str(price))
    return await m.answer(f'قیمت افزایش حجم مشتریان مدیر ذخیره شد: هر گیگ {price:,} تومان')
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
-  if not rep:
-   return await m.answer('فقط مدیر یا نماینده می‌تواند قیمت افزایش حجم را تنظیم کند.')
+  if not rep or not permission_enabled(rep,'accounts.manage'):
+   return await m.answer('برای تنظیم قیمت افزایش حجم، دسترسی مدیریت اشتراک‌ها لازم است.')
   import json
   async with connect(cfg.database_path) as db:
    row=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
