@@ -432,6 +432,17 @@ def representatives_admin():
                 "SELECT representative_id,vpnui_username,verified_at FROM representative_vpnui_links"
             ).fetchall()
         }
+    reseller_balances = {}
+    balance_cfg = load_config()
+    for rep_row in rows:
+        rep_id = int(rep_row["id"])
+        try:
+            reseller_balances[rep_id] = asyncio.run(
+                representative_reseller_balance(balance_cfg, rep_id)
+            )
+        except Exception as exc:
+            reseller_balances[rep_id] = {"error": str(exc)[:180]}
+
     html = (
         '<section class="glass panel"><h3>افزودن نماینده</h3>'
         '<form method="post" action="/representatives/add" class="form-grid">'
@@ -441,7 +452,7 @@ def representatives_admin():
         '<div><label>رمز اولیه (حداقل ۱۲ نویسه)</label><input class="field" type="password" name="password" minlength="12" required></div>'
         '<div><button class="btn">ساخت نماینده</button></div></form></section>'
         '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-applications">درخواست‌های نمایندگی</a> <a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
-        '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>اتصال VPN-UI</th><th>عملیات</th></tr>'
+        '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>اتصال VPN-UI</th><th>اعتبار VPN-UI (زنده)</th><th>عملیات</th></tr>'
     )
     with closing(db()) as conn:
         ensure_representative_bot_schema(conn)
@@ -458,6 +469,23 @@ def representatives_admin():
         bot_name = referral_bot_username(registered_bot_name, main_bot_name)
         link = representative_referral_link(bot_name, row["referral_code"]) or f"ref_{row['referral_code']}"
         status = "فعال" if row["active"] else "معلق"
+        balance = reseller_balances.get(rid, {"error": "اطلاعات در دسترس نیست"})
+        if balance.get("error"):
+            balance_html = (
+                '<span class="pill" style="color:#ffbd83;border-color:#a66a35">نامشخص</span>'
+                f'<div class="muted" style="max-width:230px;font-size:12px">{escape(balance["error"])}</div>'
+            )
+        elif balance.get("unlimited"):
+            balance_html = (
+                '<strong>اعتبار کل: نامحدود</strong><br>'
+                f'مصرف‌شده: {balance["spent_gb"]:.2f} GB<br>مانده: نامحدود'
+            )
+        else:
+            balance_html = (
+                f'<strong>اعتبار کل: {balance["allowance_gb"]:.2f} GB</strong><br>'
+                f'مصرف‌شده: {balance["spent_gb"]:.2f} GB<br>'
+                f'مانده: {balance["available_gb"]:.2f} GB'
+            )
         html += (
             f'<tr><td>{rid}</td><td>{escape(row["display_name"])}</td>'
             f'<td>{escape(row["username"])}</td><td><code>{escape(link)}</code></td>'
@@ -465,7 +493,7 @@ def representatives_admin():
             f'اشتراک فعال: {row["max_active_accounts"] or "نامحدود"} · '
             f'اعتبار: {row["credit_limit"]:,}</td><td>'
             + (f'<span class="pill" style="display:inline-flex;padding:8px 12px;color:#7df0b4;border-color:#29966a">متصل · {escape(vpnui_links[rid]["username"])}</span>' if rid in vpnui_links else '<span class="pill" style="display:inline-flex;padding:8px 12px;color:#ffbd83;border-color:#a66a35">متصل نیست</span>')
-            + '</td><td>'
+            + f'</td><td style="min-width:190px">{balance_html}</td><td>'
             f'<form method="post" action="/representatives/{rid}/toggle" style="display:inline">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
             f'<button class="btn">{"فعال‌سازی" if not row["active"] else "تعلیق"}</button></form> '
