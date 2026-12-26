@@ -27,7 +27,6 @@ def _db(path):
     conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
     ensure_schema(conn)
-    ensure_plan_catalog_schema(conn)
     return conn
 
 
@@ -570,6 +569,8 @@ def set_representative_price_rule(path: str, telegram_id: int, scope_type: str, 
     if not scope_key or len(scope_key) > 80 or not 1 <= price <= 10**12:
         raise ValueError("شناسه یا قیمت نامعتبر است.")
     with closing(_db(path)) as conn:
+        if scope_type == "plan":
+            ensure_plan_catalog_schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         rep = conn.execute("SELECT id,allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE telegram_id=? AND active=1", (int(telegram_id),)).fetchone()
         if not rep:
