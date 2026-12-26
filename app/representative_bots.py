@@ -146,3 +146,11 @@ def representative_bot_for(database_path, encryption_key, representative_id):
     if not row:
         return None
     return Bot(box.dec(row[0]), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+
+def referral_link(bot_username, referral_code):
+    """Build a referral deep link for the representative's own Telegram bot."""
+    username = (bot_username or "").strip().lstrip("@")
+    code = (referral_code or "").strip()
+    if not username or not code:
+        return None
+    return f"https://t.me/{username}?start=ref_{code}"
