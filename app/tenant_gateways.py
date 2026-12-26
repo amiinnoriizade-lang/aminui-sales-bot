@@ -182,6 +182,9 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
     callback_data = callback_data or {}
     with httpx.Client(timeout=TIMEOUT) as client:
         if provider == "idpay":
+            callback_status = callback_data.get("status")
+            if callback_status not in (None, "", 100, "100", 101, "101"):
+                return False, "payment_not_successful"
             returned_id = str(callback_data.get("id") or callback_data.get("idpay_id") or gateway_token)
             if returned_id != str(gateway_token):
                 return False, "gateway_token_mismatch"
