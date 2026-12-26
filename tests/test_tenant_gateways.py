@@ -198,6 +198,16 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(reason, "order_mismatch")
         self.assertEqual(fake.calls, [])
 
+    def test_idpay_unsuccessful_callback_does_not_call_verify(self):
+        fake = FakeClient(FakeResponse({"status": 100, "amount": "120000", "order_id": "42", "track_id": "track"}))
+        with patch("app.tenant_gateways.httpx.Client", return_value=fake):
+            self.assertEqual(
+                verify_tenant_gateway_payment("idpay", "key", False, 12000, "id-1",
+                    {"id": "id-1", "status": "2"}, 42),
+                (False, "payment_not_successful")
+            )
+        self.assertEqual(fake.calls, [])
+
     def test_idpay_verification_requires_success_and_exact_rial_amount(self):
         good = FakeClient(FakeResponse({"status": 100, "amount": "120000", "order_id": "42", "track_id": "track-1"}))
         with patch("app.tenant_gateways.httpx.Client", return_value=good):
