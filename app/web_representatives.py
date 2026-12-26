@@ -29,7 +29,7 @@ from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from .order_labels import protocol_display_label
 from .representative_panel import list_representative_inbounds
 from .security import SecretBox
-from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema
+from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link
 from .vpnui import VPNUIClient
 
 
@@ -442,10 +442,17 @@ def representatives_admin():
         '<section class="glass panel"><h3>نمایندگان و لینک ارجاع</h3><p><a class="pill" href="/representative-applications">درخواست‌های نمایندگی</a> <a class="pill" href="/representative-contract-plans">مدیریت پلن‌ها و قراردادهای نمایندگی</a></p>'
         '<table><tr><th>#</th><th>نام</th><th>ورود</th><th>کد ارجاع</th><th>وضعیت</th><th>محدودیت‌ها</th><th>اتصال VPN-UI</th><th>عملیات</th></tr>'
     )
-    bot_name = __import__("os").getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+    with closing(db()) as conn:
+        ensure_representative_bot_schema(conn)
+        linked_bots = conn.execute(
+            "SELECT representative_id,bot_username,active FROM representative_telegram_bots"
+        ).fetchall()
+    bot_by_rep = {int(item["representative_id"]): item for item in linked_bots}
     for row in rows:
         rid = int(row["id"])
-        link = f"https://t.me/{bot_name}?start=ref_{row['referral_code']}" if bot_name else f"ref_{row['referral_code']} (TELEGRAM_BOT_USERNAME تنظیم نشده)"
+        assigned_bot = bot_by_rep.get(rid)
+        bot_name = (assigned_bot["bot_username"] or "").strip().lstrip("@") if assigned_bot and assigned_bot["active"] else ""
+        link = representative_referral_link(bot_name, row["referral_code"]) or f"ربات اختصاصی متصل نیست · کد: {row['referral_code']}"
         status = "فعال" if row["active"] else "معلق"
         html += (
             f'<tr><td>{rid}</td><td>{escape(row["display_name"])}</td>'
