@@ -642,7 +642,7 @@ def account_link_customer(account_id):
 @app.get("/plans")
 @auth
 def plans():
- with closing(db()) as c: rows=c.execute("select * from plans order by protocol,months,volume_gb").fetchall()
+ with closing(db()) as c: rows=c.execute("""select p.* from plans p where not exists (select 1 from orders ro where ro.plan_code=p.code and ro.representative_id is not null) or exists (select 1 from orders mo where mo.plan_code=p.code and mo.representative_id is null) order by p.protocol,p.months,p.volume_gb""").fetchall()
  inbound_error=None
  try:
   all_inbounds=live_plan_inbounds()
