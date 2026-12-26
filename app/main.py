@@ -572,6 +572,44 @@ async def main():
   await state.set_state(Flow.payment_choice)
   await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\nروش پرداخت را انتخاب کنید:',reply_markup=kb(choices))
 
+ @dp.callback_query(F.data.startswith('paymethod:'))
+ async def manager_payment_method_choice(c:CallbackQuery,state):
+  parts=c.data.split(':')
+  try:
+   if len(parts)!=3 or parts[1]!='card': return await c.answer('روش پرداخت نامعتبر است.',show_alert=True)
+   oid=int(parts[2]); order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt' or order['representative_id']:
+    return await c.answer('این سفارش دیگر در انتظار پرداخت مدیر نیست.',show_alert=True)
+   card=await get_setting(cfg.database_path,'card_number','')
+   holder=await get_setting(cfg.database_path,'cardholder_name','')
+   instructions=await get_setting(cfg.database_path,'payment_instructions','')
+   if len(''.join(ch for ch in str(card) if ch.isdigit()))!=16 or not str(holder).strip():
+    return await c.answer('کارت مدیر فعال نیست.',show_alert=True)
+   await c.answer(); await state.update_data(order_id=oid); await state.set_state(Flow.receipt)
+   return await c.message.answer(
+    f'پرداخت سفارش #{oid}\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\n'
+    f'شماره کارت: <code>{escape(str(card))}</code>\nبه نام: <b>{escape(str(holder))}</b>\n'
+    f'{escape(str(instructions))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+  except Exception as exc:
+   logging.exception('manager payment method selection failed')
+   return await c.answer(str(exc)[:180],show_alert=True)
+
+ @dp.callback_query(F.data.startswith('paygateway:'))
+ async def manager_gateway_payment_choice(c:CallbackQuery):
+  parts=c.data.split(':')
+  try:
+   if len(parts)!=3: return await c.answer('درخواست پرداخت نامعتبر است.',show_alert=True)
+   oid=int(parts[1]); provider=parts[2]
+   order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt' or order['representative_id']:
+    return await c.answer('این سفارش متعلق به شما نیست یا دیگر در انتظار پرداخت نیست.',show_alert=True)
+   link=await asyncio.to_thread(create_tenant_checkout_link,cfg.database_path,oid,provider,'manager',0)
+   await c.answer()
+   return await c.message.answer(f'برای پرداخت سفارش #{oid} روی لینک امن زیر بزنید:\n{escape(link)}')
+  except Exception as exc:
+   logging.exception('manager gateway checkout link failed')
+   return await c.answer(str(exc)[:180],show_alert=True)
+
  @dp.callback_query(F.data.startswith('reppay:'))
  async def representative_payment_choice(c:CallbackQuery,state):
   parts=c.data.split(':')
