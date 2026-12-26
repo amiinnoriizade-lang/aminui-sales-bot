@@ -72,14 +72,6 @@ class TestTrafficTopups(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "نامحدود"):
             await create_topup_order(self.path, 100, 1, 1)
 
-    async def test_time_limited_zero_quota_account_can_receive_first_topup(self):
-        await self.seed_account(volume=0)
-        order_id, quote = await create_topup_order(self.path, 100, 1, 6)
-        self.assertEqual(quote["gigabytes"], 6)
-        async with connect(self.path) as db:
-            order = await (await db.execute("SELECT order_type,topup_gb,months FROM orders WHERE id=?", (order_id,))).fetchone()
-        self.assertEqual((order["order_type"], order["topup_gb"], order["months"]), ("topup", 6, 0))
-
     async def test_finalize_topup_increases_stored_quota_without_changing_expiry(self):
         await self.seed_account()
         order_id, _ = await create_topup_order(self.path, 100, 1, 4)
@@ -141,21 +133,17 @@ class TestTopupPanelMutation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((updated["up"], updated["down"], updated["reset"]), (4 * 1024**3, 6 * 1024**3, 2))
         self.assertEqual(panel.updated[:2], (3, "uuid-1"))
 
-    async def test_time_limited_zero_quota_account_gets_first_quota_without_changing_expiry(self):
+    async def test_zero_quota_account_is_never_converted_to_metered(self):
         client = {"id": "uuid-1", "enable": True, "expiryTime": 1900000000000, "totalGB": 0, "up": 0, "down": 0, "reset": 0}
         class FakePanel:
-            updated = None
             async def get_inbound(self, inbound_id):
                 return {"settings": {"clients": [client]}}
-            async def update_client(self, inbound_id, identity, value):
-                self.updated = (inbound_id, identity, dict(value))
-                return {"success": True}
+            async def update_client(self, *args):
+                raise AssertionError("zero-quota/unlimited account must never be modified")
         panel = FakePanel()
         account = {"inbound_id": 3, "protocol": "vless", "panel_identity": "uuid-1", "volume_gb": 0, "expiry_ms": 1900000000000}
-        new_volume = await topup_panel_account(panel, account, 5)
-        self.assertEqual(new_volume, 5)
-        self.assertEqual(panel.updated[2]["totalGB"], 5 * 1024**3)
-        self.assertEqual(panel.updated[2]["expiryTime"], 1900000000000)
+        with self.assertRaisesRegex(Exception, "سقف حجم اکانت حجمی"):
+            await topup_panel_account(panel, account, 5)
 
     async def test_unlimited_or_missing_client_is_not_modified(self):
         class FakePanel:
