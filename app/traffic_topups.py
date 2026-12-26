@@ -53,8 +53,12 @@ async def create_topup_order(path, telegram_id, account_id, gigabytes):
         )).fetchone()
         if not account:
             raise ValueError("اکانت فعال متعلق به شما پیدا نشد.")
+        # Top-ups are only for accounts originally sold with a finite quota.
+        # A zero quota denotes an unlimited account and must never be converted.
         if int(account["volume_gb"] or 0) <= 0:
-            raise ValueError("برای اکانت نامحدود امکان افزایش حجم وجود ندارد.")
+            raise ValueError("افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.")
+        if int(account["expiry_ms"] or 0) <= int(__import__("time").time() * 1000):
+            raise ValueError("افزایش حجم فقط تا زمانی ممکن است که مهلت اکانت هنوز تمام نشده باشد.")
         rep_id = account["representative_id"]
         if rep_id is not None:
             if account["customer_representative_id"] is None or int(account["customer_representative_id"]) != int(rep_id):

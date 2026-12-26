@@ -32,7 +32,7 @@ from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 from .representative_bots import load_bots, representative_for_bot, representative_referral_link, BotProxy, BotContextMiddleware
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State(); topup_price=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -107,8 +107,8 @@ async def main():
  @dp.message(F.text.startswith('/linkaccount'))
  async def link_existing_account_command(m:Message):
   parts=(m.text or '').strip().split()
-  if len(parts)!=3 or not parts[1].isdigit() or not parts[2].isdigit():
-   return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
+  if len(parts)!=3 or not parts[1].isdigit():
+   return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID_OR_USERNAME\nبرای یوزرنیم می‌توانید @ را هم وارد کنید؛ مشتری باید اتصال را در ربات تأیید کند.')
   actor=int(m.from_user.id)
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
   bot_rep_id=await asyncio.to_thread(representative_for_bot,cfg.database_path,m.bot.id)
@@ -122,10 +122,12 @@ async def main():
     return await m.answer('دسترسی اتصال حساب ندارید.')
    rep_id=int(rep['id'])
   try:
-   from .account_linking import link_existing_account
-   result=await asyncio.to_thread(
-    link_existing_account,cfg.database_path,int(parts[1]),int(parts[2]),rep_id
-   )
+   from .account_linking import link_existing_account, queue_pending_username_link
+   target=parts[2].strip()
+   if target.lstrip('@').isdigit():
+    result=await asyncio.to_thread(link_existing_account,cfg.database_path,int(parts[1]),int(target),rep_id)
+   else:
+    result=await asyncio.to_thread(queue_pending_username_link,cfg.database_path,int(parts[1]),target,rep_id,str(actor))
    await m.answer(result)
   except Exception as exc:
    await m.answer('اتصال حساب انجام نشد: '+escape(str(exc)[:250]))
@@ -815,6 +817,7 @@ async def main():
   for a in rows:
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
+   topup_eligible=False
    try:
     if a['representative_id'] is not None:
      from .representative_panel import panel_for_representative
@@ -827,6 +830,7 @@ async def main():
      up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
      used=up+down
      usage=f"\nمصرف: {used/1024**3:.2f} GB"
+     topup_eligible=(int(a['volume_gb'] or 0)>0 and int(a['expiry_ms'] or 0)>int(__import__('time').time()*1000) and used>=int(a['volume_gb'])*1024**3)
      if a['volume_gb']:
       left=max(0,int(a['volume_gb'])*1024**3-used)
       usage+=f" از {volume_display_label(a['volume_gb'])} | باقی‌مانده: {left/1024**3:.2f} GB"
@@ -837,9 +841,9 @@ async def main():
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-    if int(a['volume_gb'] or 0)>0:
+    if topup_eligible:
      buttons.append([('➕ افزایش حجم',f'topup:{a["id"]}')])
-   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if a['volume_gb']==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
+   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if int(a['volume_gb'] or 0)==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
  @dp.callback_query(F.data.startswith('getconfig:'))
  async def get_account_config(c:CallbackQuery):
@@ -906,7 +910,24 @@ async def main():
      (aid,int(c.from_user.id)))).fetchone()
    if not account: return await c.message.answer('اکانت فعال متعلق به شما پیدا نشد.')
    if int(account['volume_gb'] or 0)<=0:
-    return await c.message.answer('این اکانت نامحدود است و نیازی به افزایش حجم ندارد.')
+    return await c.message.answer('افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.')
+   if int(account['expiry_ms'] or 0)<=int(__import__('time').time()*1000):
+    return await c.message.answer('مهلت زمانی این اکانت به پایان رسیده است؛ برای استفاده مجدد باید تمدید انجام دهید.')
+   if account['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(account['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=account['panel_id'])
+   try:
+    traffic=await account_panel.get_client_traffic(account['panel_identity'])
+    used=int(traffic.get('up') or 0)+int(traffic.get('down') or 0)
+   finally:
+    await account_panel.close()
+   quota=int(account['volume_gb'])*1024**3
+   if used<quota:
+    remaining=(quota-used)/1024**3
+    return await c.message.answer(f'حجم این اکانت هنوز تمام نشده است؛ حدود {remaining:.2f} گیگابایت باقی مانده. افزایش حجم فقط پس از اتمام حجم و در زمان باقی‌مانده اعتبار ممکن است.')
    price=await topup_price_per_gb(cfg.database_path,account['representative_id'])
    await state.update_data(topup_account_id=aid)
    await state.set_state(Flow.topup_gb)
@@ -927,8 +948,22 @@ async def main():
   try:
    aid=int(data.get('topup_account_id') or 0)
    async with connect(cfg.database_path) as db:
-    pre=await (await db.execute("SELECT representative_id FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,int(m.from_user.id)))).fetchone()
+    pre=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,int(m.from_user.id)))).fetchone()
    if not pre: raise ValueError('اکانت فعال متعلق به شما پیدا نشد.')
+   if int(pre['volume_gb'] or 0)<=0: raise ValueError('افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.')
+   if int(pre['expiry_ms'] or 0)<=int(__import__('time').time()*1000): raise ValueError('مهلت اکانت به پایان رسیده است؛ ابتدا باید تمدید شود.')
+   if pre['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(pre['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=pre['panel_id'])
+   try:
+    traffic=await account_panel.get_client_traffic(pre['panel_identity'])
+    used=int(traffic.get('up') or 0)+int(traffic.get('down') or 0)
+   finally:
+    await account_panel.close()
+   if used<int(pre['volume_gb'])*1024**3: raise ValueError('حجم اکانت هنوز تمام نشده است؛ فقط پس از اتمام حجم می‌توانید حجم اضافه بخرید.')
    if pre['representative_id'] is None:
     card_check=await get_setting(cfg.database_path,'card_number',cfg.card_number)
     holder_check=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
@@ -975,6 +1010,45 @@ async def main():
   except Exception as exc:
    await state.clear()
    await m.answer('ثبت سفارش افزایش حجم ناموفق بود: '+escape(str(exc)[:250]))
+
+ @dp.message(Flow.topup_price)
+ async def save_topup_price_setting(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear()
+   return await m.answer('تنظیم قیمت افزایش حجم لغو شد.')
+  if not raw.isdigit() or not 1<=int(raw)<=10**12:
+   return await m.answer('قیمت باید عدد صحیح مثبت و حداکثر ۱٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰ تومان باشد.')
+  data=await state.get_data()
+  owner=data.get('topup_price_owner')
+  price=int(raw)
+  try:
+   if owner=='admin':
+    if not admin(m.from_user.id): raise ValueError('فقط مدیر می‌تواند قیمت مشتریان مستقیم را تغییر دهد.')
+    await set_setting(cfg.database_path,'traffic_topup_price_per_gb',str(price))
+    message=f'قیمت افزایش حجم مشتریان مدیر ذخیره شد: هر گیگ {price:,} تومان.'
+    keyboard=kb([[('⚙️ بازگشت به مدیریت ربات','admin:home')]])
+   elif owner=='representative':
+    rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+    if not rep or not permission_enabled(rep,'accounts.manage'):
+     raise ValueError('دسترسی مدیریت افزایش حجم نمایندگی را ندارید.')
+    import json
+    async with connect(cfg.database_path) as db:
+     row=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
+     if not row: raise ValueError('نمایندگی فعال پیدا نشد.')
+     try: rules=json.loads(row['price_rules_json'] or '{}')
+     except (TypeError,ValueError): rules={}
+     rules['topup_price_per_gb']=price
+     await db.execute('UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',(json.dumps(rules,ensure_ascii=False),int(rep['id'])))
+     await db.commit()
+    message=f'قیمت افزایش حجم مشتریان نمایندگی ذخیره شد: هر گیگ {price:,} تومان.'
+    keyboard=kb([[('🏢 بازگشت به پنل نماینده','repbot:home')]])
+   else:
+    raise ValueError('درخواست تنظیم قیمت معتبر نیست؛ دوباره از منو وارد شوید.')
+   await state.clear()
+   return await m.answer(message,reply_markup=keyboard)
+  except Exception as exc:
+   return await m.answer('ذخیره قیمت ناموفق بود: '+escape(str(exc)[:220]))
 
  @dp.callback_query(F.data.startswith('renew:'))
  async def renew_start(c:CallbackQuery):
@@ -1147,11 +1221,16 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('➕ قیمت افزایش حجم','admin:topupprice')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
   await c.answer(); action=c.data.split(':',1)[1]
+  if action=='topupprice':
+   current=await get_setting(cfg.database_path,'traffic_topup_price_per_gb','')
+   await state.update_data(topup_price_owner='admin')
+   await state.set_state(Flow.topup_price)
+   return await c.message.answer('قیمت هر گیگ افزایش حجم مشتریان مدیر را به تومان وارد کنید. قیمت فعلی: '+(f'{int(current):,}' if str(current).isdigit() else 'تنظیم نشده')+'\nبرای لغو /cancel بزنید.')
   if action=='accounts':
    rows=await all_accounts(cfg.database_path); buttons=[]
    for a in rows:
@@ -1260,9 +1339,30 @@ async def main():
   if action=='representatives':
    reps=await asyncio.to_thread(representative_list,cfg.database_path); buttons=[]
    for r in reps:
-    buttons.append([(f"{'🟢' if r['active'] else '🔴'} {r['display_name']} | {r['telegram_id'] or 'بدون اتصال'}",f"admin:replink:{r['id']}"),("🎨 برند",f"admin:repbrand:{r['id']}")])
+    buttons.append([(f"{'🟢' if r['active'] else '🔴'} {r['display_name']} | {r['telegram_id'] or 'بدون اتصال'}",f"admin:replink:{r['id']}"),("💾 اعتبار VPN-UI",f"admin:repbalance:{r['id']}"),("🎨 برند",f"admin:repbrand:{r['id']}")])
    buttons.append([('⬅️ بازگشت','admin:home')])
-   return await c.message.answer('نماینده را برای اتصال شناسه تلگرام انتخاب کنید:',reply_markup=kb(buttons))
+   return await c.message.answer('برای مشاهده مصرف و مانده اعتبار، دکمه «اعتبار VPN-UI» مقابل نماینده را بزنید؛ برای اتصال تلگرام، نام نماینده را انتخاب کنید:',reply_markup=kb(buttons))
+  if action.startswith('repbalance:'):
+   if not admin(c.from_user.id): return await c.answer('فقط مدیر کل دسترسی دارد.',show_alert=True)
+   try: rid=int(action.split(':',1)[1])
+   except (ValueError,IndexError): return await c.message.answer('شناسه نماینده نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    rep_row=await (await db.execute("SELECT display_name FROM representatives WHERE id=?",(rid,))).fetchone()
+   if not rep_row: return await c.message.answer('نماینده پیدا نشد.')
+   await c.answer('در حال دریافت اطلاعات زنده VPN-UI...')
+   try:
+    from .representative_panel import representative_reseller_balance
+    balance=await representative_reseller_balance(cfg,rid)
+    if balance['unlimited']:
+     details='اعتبار کل: نامحدود\\nمصرف‌شده: '+f"{balance['spent_gb']:.2f} GB"+'\\nمانده: نامحدود'
+    else:
+     details=(f"اعتبار کل: {balance['allowance_gb']:.2f} GB\\n"
+      f"مصرف‌شده: {balance['spent_gb']:.2f} GB\\n"
+      f"مانده قابل‌استفاده: {balance['available_gb']:.2f} GB")
+    await c.message.answer(f"📊 <b>اعتبار نماینده {escape(rep_row['display_name'])}</b>\\nمنبع: VPN-UI (اطلاعات زنده)\\n{details}")
+   except Exception as exc:
+    await c.message.answer(f"⚠️ دریافت اعتبار نماینده {escape(rep_row['display_name'])} از VPN-UI ناموفق بود.\\nعلت: {escape(str(exc)[:220])}\\nنام کاربری/رمز اتصال Reseller و فعال بودن دسترسی را در وب‌پنل مدیر بررسی کنید.")
+   return
   if action.startswith('repbrand:'):
    try: rid=int(action.split(':',1)[1])
    except (ValueError,IndexError): return await c.message.answer('شناسه نماینده نامعتبر است.')
@@ -1996,7 +2096,7 @@ async def main():
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
-  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('➕ قیمت افزایش حجم','repbot:topupprice')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
  @dp.callback_query(F.data.startswith('repbot:'))
  async def representative_bot_menu(c:CallbackQuery,state):
@@ -2016,6 +2116,13 @@ async def main():
     buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
+  if action=='topupprice':
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت افزایش حجم فعال نیست.')
+   await state.update_data(topup_price_owner='representative')
+   await state.set_state(Flow.topup_price)
+   prices=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
+   current=int((prices or {}).get('defaults',{}).get('topup_price_per_gb') or 0)
+   return await c.message.answer(f'قیمت فعلی هر گیگ افزایش حجم: {current:,} تومان\nقیمت جدید را به تومان ارسال کنید. برای لغو /cancel')
   if action=='branding':
    await state.update_data(rep_brand_admin_id=None)
    await state.set_state(Flow.rep_brand_name)
@@ -2037,7 +2144,7 @@ async def main():
    else:
     msg += "\n⚠️ همگام‌سازی اعتبار VPN-UI ناموفق است؛ مانده فعلی قابل تأیید نیست."
    msg += "\nاین عدد حجم تخصیص‌یافته از اعتبار است، نه مصرف ترافیک کاربران."
-   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
+   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('➕ قیمت افزایش حجم','repbot:topupprice')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
   if action=='orders':
    if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
    items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
@@ -2059,12 +2166,54 @@ async def main():
    items=await asyncio.to_thread(representative_customers,cfg.database_path,rid,30)
    lines=[f"<code>{x['telegram_id']}</code> @{escape(x['username'] or '-')} | سفارش {x['order_count']} | فعال {x['active_accounts']}" for x in items]
    return await c.message.answer('<b>مشتریان</b>\n'+('\n'.join(lines) if lines else 'مشتری‌ای ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
+  if action.startswith('account:') or action.startswith('accounttoggle:') or action.startswith('accountdelete:') or action.startswith('accountdeleteconfirm:'):
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت اشتراک‌ها فعال نیست.')
+   try: aid=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه اشتراک نامعتبر است.')
+   async with connect(cfg.database_path) as db:
+    account=await (await db.execute('SELECT * FROM accounts WHERE id=? AND representative_id=?',(aid,rid))).fetchone()
+   if not account: return await c.message.answer('اشتراک متعلق به نمایندگی شما پیدا نشد.')
+   if action.startswith('accountdelete:'):
+    return await c.message.answer('حذف این اشتراک از پنل VPN قطعی است. ادامه می‌دهید؟',reply_markup=kb([[('بله، حذف شود',f'repbot:accountdeleteconfirm:{aid}'),('انصراف',f'repbot:account:{aid}')]]))
+   if action.startswith('accountdeleteconfirm:'):
+    operation='delete'
+   elif action.startswith('accounttoggle:'):
+    operation='disable' if account['status']=='active' else 'enable'
+   else:
+    expiry=__import__('datetime').datetime.fromtimestamp(account['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M') if account['expiry_ms'] else 'بدون انقضا'
+    buttons=[]
+    if account['status']!='deleted':
+     buttons.append([('⛔ غیرفعال‌سازی' if account['status']=='active' else '🟢 فعال‌سازی',f'repbot:accounttoggle:{aid}')])
+     buttons.append([('🗑 حذف از پنل VPN',f'repbot:accountdelete:{aid}')])
+    buttons.append([('↩️ بازگشت به اشتراک‌ها','repbot:accounts')])
+    return await c.message.answer(f"اشتراک #{aid}\nکاربر: {account['telegram_id']}\nنام کاربری: {escape(account['username'])}\nپروتکل: {protocol_display_label(account['protocol'])}\nInbound: #{account['inbound_id']}\nحجم: {volume_display_label(account['volume_gb'])}\nانقضا: {expiry}\nوضعیت: {escape(account['status'])}",reply_markup=kb(buttons))
+   try:
+    from .web_ops import run_account_action
+    result=await asyncio.to_thread(run_account_action,aid,operation)
+    return await c.message.answer(result,reply_markup=kb([[('بازگشت به اشتراک','repbot:account:'+str(aid))],[('فهرست اشتراک‌ها','repbot:accounts')]]))
+   except Exception as exc:
+    logging.exception('representative Telegram account operation failed')
+    return await c.message.answer('عملیات اشتراک ناموفق بود: '+escape(str(exc)[:250]))
   if action=='accounts':
    if not permission_enabled(rep,'accounts.view'): return await c.message.answer('دسترسی اشتراک‌ها فعال نیست.')
    from datetime import datetime
    items=await asyncio.to_thread(representative_accounts,cfg.database_path,rid,30)
-   lines=[f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {volume_display_label(x['volume_gb'])} | {datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'نامحدود'} | {escape(x['status'])}" for x in items]
-   return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb([[('بازگشت','repbot:home')]]))
+   lines=[]; buttons=[]
+   for x in items:
+    expiry=datetime.fromtimestamp(x['expiry_ms']/1000).strftime('%Y-%m-%d') if x['expiry_ms'] else 'بدون انقضا'
+    lines.append(f"#{x['id']} {escape(x['username'])} | {escape(protocol_display_label(x['protocol']))} | {volume_display_label(x['volume_gb'])} | {expiry} | {escape(x['status'])}")
+    if permission_enabled(rep,'accounts.manage'):
+     buttons.append([(f"مدیریت #{x['id']} · {x['username'][:20]}",f"repbot:account:{x['id']}")])
+   if permission_enabled(rep,'accounts.manage'):
+    buttons.append([('📥 راهنمای واردکردن اکانت قدیمی','repbot:accountimporthelp'),('🔗 راهنمای اتصال اکانت','repbot:accountlinkhelp')])
+   buttons.append([('بازگشت','repbot:home')])
+   return await c.message.answer('<b>اشتراک‌ها</b>\n'+('\n'.join(lines) if lines else 'اشتراکی ثبت نشده است.'),reply_markup=kb(buttons))
+  if action=='accountimporthelp':
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت اشتراک‌ها فعال نیست.')
+   return await c.message.answer('برای واردکردن اکانت قدیمی از پنل VPN-UI نمایندگی، دستور زیر را با اطلاعات واقعی ارسال کنید:\n<code>/importaccount INBOUND_ID EMAIL TELEGRAM_ID</code>\nابتدا مشتری باید ربات را Start کرده باشد.',reply_markup=kb([[('بازگشت به اشتراک‌ها','repbot:accounts')]]))
+  if action=='accountlinkhelp':
+   if not permission_enabled(rep,'accounts.manage'): return await c.message.answer('دسترسی مدیریت اشتراک‌ها فعال نیست.')
+   return await c.message.answer('برای اتصال یک اکانت ثبت‌شده به مشتری، دستور زیر را ارسال کنید:\n<code>/linkaccount ACCOUNT_ID TELEGRAM_ID</code>\nاگر مشتری هنوز ربات را Start نکرده باشد، درخواست اتصال معلق می‌ماند.',reply_markup=kb([[('بازگشت به اشتراک‌ها','repbot:accounts')]]))
   if action=='finance':
    if not permission_enabled(rep,'finance.view'): return await c.message.answer('دسترسی مالی فعال نیست.')
    x=await asyncio.to_thread(representative_finances,cfg.database_path,rid)
@@ -2087,7 +2236,7 @@ async def main():
    x=await asyncio.to_thread(representative_prices,cfg.database_path,rid)
    defaults=x['defaults']; lines=[f"افزایش عمومی: {defaults.get('markup_percent',0)}٪ | تخفیف عمومی: {defaults.get('discount_percent',0)}٪"]
    lines += [f"{v['scope_type']} / {escape(v['scope_key'])}: {v['price']:,} تومان" for v in x['rules']]
-   buttons=[[('➕ تعیین افزایش/تخفیف عمومی','repbot:markup')],[('💰 ثبت قیمت اختصاصی پلن/پروتکل','repbot:rule')],[('بازگشت','repbot:home')]]
+   buttons=[[('➕ تعیین افزایش/تخفیف عمومی','repbot:markup')],[('💰 ثبت قیمت اختصاصی پلن/پروتکل','repbot:rule')],[('➕ تعیین قیمت افزایش حجم','repbot:topupprice')],[('بازگشت','repbot:home')]]
    return await c.message.answer('<b>قیمت‌نامه اختصاصی</b>\n'+'\n'.join(lines)+'\n\nبرای تغییر قیمت، یکی از گزینه‌های زیر را بزنید.',reply_markup=kb(buttons))
   if action=='markup':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی قیمت‌گذاری فعال نیست.')
@@ -2846,8 +2995,8 @@ async def main():
    await set_setting(cfg.database_path,'traffic_topup_price_per_gb',str(price))
    return await m.answer(f'قیمت افزایش حجم مشتریان مدیر ذخیره شد: هر گیگ {price:,} تومان')
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
-  if not rep:
-   return await m.answer('فقط مدیر یا نماینده می‌تواند قیمت افزایش حجم را تنظیم کند.')
+  if not rep or not permission_enabled(rep,'accounts.manage'):
+   return await m.answer('برای تنظیم قیمت افزایش حجم، دسترسی مدیریت اشتراک‌ها لازم است.')
   import json
   async with connect(cfg.database_path) as db:
    row=await (await db.execute('SELECT price_rules_json FROM representatives WHERE id=? AND active=1',(int(rep['id']),))).fetchone()
