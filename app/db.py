@@ -257,7 +257,6 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_from_gb INTEGER NOT NULL DEFAULT 0")
   if 'discount_rate' not in service_cols:
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_rate INTEGER NOT NULL DEFAULT 0")
-  await db.execute("UPDATE dynamic_services SET discount_from_gb=50,discount_rate=7500 WHERE rate=10000 AND discount_from_gb=0 AND discount_rate=0")
   dynamic_sql_row=await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='dynamic_services'")).fetchone()
   dynamic_sql="".join(str(dynamic_sql_row[0] if dynamic_sql_row else "").split()).lower()
   if dynamic_sql and "max_gb=0or" not in dynamic_sql:
@@ -273,6 +272,13 @@ async def init_db(path,plans,inbounds=None):
     SELECT id,code,protocol,inbound_id,months,rate,min_gb,max_gb,enabled,transport,description
     FROM dynamic_services_legacy""")
    await db.execute("DROP TABLE dynamic_services_legacy")
+  # The legacy-table rebuild above can replace the table; ensure tier columns exist afterwards.
+  service_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(dynamic_services)')).fetchall()}
+  if 'discount_from_gb' not in service_cols:
+   await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_from_gb INTEGER NOT NULL DEFAULT 0")
+  if 'discount_rate' not in service_cols:
+   await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_rate INTEGER NOT NULL DEFAULT 0")
+  await db.execute("UPDATE dynamic_services SET discount_from_gb=50,discount_rate=7500 WHERE rate=10000 AND discount_from_gb=0 AND discount_rate=0")
   if inbounds:
    for proto,iid in inbounds.items():
     if proto in ('vless','l2tp') and int(iid)>0:
