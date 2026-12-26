@@ -10,27 +10,30 @@
 - 🇷🇺 [Русский](README.ru.md)
 - 🇨🇳 [简体中文](README.zh-CN.md)
 
-## کیف پول‌های حمایت از پروژه
+## کیف پول‌های حمایت از پروژه (Donate)
 
-**TRON (TRX / شبکه TRC20)**
-`TUqbpFe8XmL2qcEdQ77SybMU8YW5vf2qGn`
+**TRON (TRX)**
+`TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
-**Bitcoin (BTC)**
-`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
-
-**Polygon (POL / شبکه Polygon)**
-`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
-
-**USDT (TRC20)**
+**USDT (شبکه TRC20)**
 `TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
 **BNB**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-**Ethereum (ETH)**
+**Ethereum (ETH / شبکه ERC20)**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-> هنگام انتقال، شبکه و ارز را دقیق انتخاب کنید. انتقال روی شبکه اشتباه ممکن است باعث از دست رفتن دارایی شود.
+**Polygon (شبکه Polygon)**
+`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
+
+**Bitcoin Cash (BCH)**
+`qqds5h3ayxy5uhg2nxysu07ulkf2hpgvysmuezxad7`
+
+**Bitcoin (BTC)**
+`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+
+> پیش از ارسال، ارز و شبکه را دقیقاً مطابق گزینهٔ انتخابی بررسی کنید. ارسال دارایی به شبکه یا آدرس اشتباه ممکن است باعث از دست رفتن دائمی آن شود.
 
 ## امکانات ربات
 
