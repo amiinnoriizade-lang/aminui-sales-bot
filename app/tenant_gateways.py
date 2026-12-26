@@ -142,7 +142,7 @@ def create_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             if not payer_identity or not payer_name:
                 raise ValueError("برای پرداخت پی‌پینگ، نام و شماره موبایل یا ایمیل پرداخت‌کننده لازم است.")
             data = _json(client.post("https://api.payping.ir/v3/pay",
-                headers={"Authorization": secret, "Content-Type": "application/json"},
+                headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
                 json={"amount": amount, "returnUrl": callback_url,
                     "payerIdentity": payer_identity, "payerName": payer_name,
                     "clientRefId": order_ref, "description": desc}))
@@ -162,7 +162,7 @@ def create_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             return trans_id, "https://nextpay.org/nx/gateway/payment/" + quote(trans_id, safe=""), {"order_id": order_ref}
         if provider == "vandar":
             data = _json(client.post("https://ipg.vandar.io/api/v3/send",
-                data={"api_key": secret, "amount": amount * 10, "callback_url": callback_url,
+                json={"api_key": secret, "amount": amount * 10, "callback_url": callback_url,
                     "factorNumber": order_ref, "description": desc}))
             token = str(data.get("token") or (data.get("data") or {}).get("token") or "")
             status = data.get("status", (data.get("data") or {}).get("status"))
@@ -222,7 +222,7 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             if callback_data.get("payment_status") not in (None, "", "OK"):
                 return False, "payment_not_successful"
             data = _json(client.post("https://ipg.vandar.io/api/v3/verify",
-                data={"api_key": secret, "token": token}))
+                json={"api_key": secret, "token": token}))
             ok = data.get("status") in (1, "1", True)
             try:
                 # Vandar IPG documents amount in Rial; realAmount is the net
