@@ -58,7 +58,7 @@ class TestExistingAccountLinking(unittest.TestCase):
             ).fetchone()[0], 1)
 
     def test_representative_can_only_link_own_customer_and_account(self):
-        with self.assertRaisesRegex(ValueError, "متعلق به نمایندگی"):
+        with self.assertRaisesRegex(ValueError, "به نمایندگی شما تعلق ندارد"):
             link_existing_account(self.path, 1, 201, representative_id=7)
         with self.assertRaisesRegex(ValueError, "مشتری به نمایندگی"):
             link_existing_account(self.path, 2, 202, representative_id=7)
