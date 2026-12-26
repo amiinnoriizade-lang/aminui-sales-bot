@@ -152,6 +152,19 @@ async def main():
    async with connect(cfg.database_path) as customer_db:
     await customer_db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(assigned_rep,m.from_user.id))
     await customer_db.commit()
+  try:
+   from .account_linking import pending_links_for_username
+   pending_links=await asyncio.to_thread(pending_links_for_username,cfg.database_path,m.from_user.username or '')
+   for pending_link in pending_links:
+    await m.answer(
+     '🔗 یک درخواست اتصال اکانت قدیمی برای شما ثبت شده است.\\n'
+     f"اکانت: <b>{escape(str(pending_link['account_username']))}</b>\\n"
+     'اگر این اکانت متعلق به شماست، اتصال را تأیید کنید.',
+     reply_markup=kb([[('✅ تأیید اتصال اکانت','acctclaim:'+str(pending_link['id']))],
+                      [('❌ این اکانت من نیست','acctclaim_no:'+str(pending_link['id']))]])
+    )
+  except Exception:
+   logging.exception('pending Telegram account-link lookup failed')
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   rep_brand=await get_user_representative(cfg.database_path,m.from_user.id)
   if rep_brand:
@@ -160,6 +173,34 @@ async def main():
    if brand_name: welcome='<b>'+escape(brand_name)+'</b>\n\n'+(escape(rep_welcome) if rep_welcome else escape(welcome))
   await m.answer(welcome if rep_brand else escape(welcome),reply_markup=persistent_menu_kb())
   await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
+
+ @dp.callback_query(F.data.startswith('acctclaim:'))
+ async def confirm_pending_account_claim(c:CallbackQuery):
+  await c.answer()
+  try:
+   pending_id=int(c.data.split(':',1)[1])
+   from .account_linking import confirm_pending_username_link
+   result=await asyncio.to_thread(
+    confirm_pending_username_link,cfg.database_path,pending_id,c.from_user.id,c.from_user.username or ''
+   )
+   await c.message.edit_text('✅ '+escape(result))
+  except Exception as exc:
+   await c.message.answer('اتصال انجام نشد: '+escape(str(exc)[:240]))
+
+ @dp.callback_query(F.data.startswith('acctclaim_no:'))
+ async def reject_pending_account_claim(c:CallbackQuery):
+  await c.answer('درخواست رد شد.')
+  try:
+   pending_id=int(c.data.split(':',1)[1])
+   async with connect(cfg.database_path) as customer_db:
+    await customer_db.execute(
+     "UPDATE pending_account_links SET status='cancelled' WHERE id=? AND status='pending' AND username=? COLLATE NOCASE",
+     (pending_id,c.from_user.username or '')
+    )
+    await customer_db.commit()
+   await c.message.edit_text('درخواست اتصال رد شد. اگر اشتباه است با پشتیبانی تماس بگیرید.')
+  except Exception:
+   logging.exception('pending account-link rejection failed')
 
  @dp.callback_query(F.data=='repapp:request')
  async def representative_application_start(c:CallbackQuery,state):
