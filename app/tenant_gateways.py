@@ -111,7 +111,7 @@ def _json(response):
 
 
 def create_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
-                                  callback_url, order_id, description=""):
+                                  callback_url, order_id, description="", customer=None):
     provider = str(provider or "").strip().lower()
     amount = int(amount_toman)
     if provider not in PROVIDERS:
@@ -136,9 +136,15 @@ def create_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                 raise RuntimeError("آیدی‌پی شناسه یا لینک پرداخت معتبر برنگرداند.")
             return token, url, {"order_id": order_ref}
         if provider == "payping":
+            customer = customer or {}
+            payer_identity = str(customer.get("payer_identity") or "").strip()
+            payer_name = str(customer.get("payer_name") or "").strip()
+            if not payer_identity or not payer_name:
+                raise ValueError("برای پرداخت پی‌پینگ، نام و شماره موبایل یا ایمیل پرداخت‌کننده لازم است.")
             data = _json(client.post("https://api.payping.ir/v3/pay",
                 headers={"Authorization": secret, "Content-Type": "application/json"},
                 json={"amount": amount, "returnUrl": callback_url,
+                    "payerIdentity": payer_identity, "payerName": payer_name,
                     "clientRefId": order_ref, "description": desc}))
             code = str(data.get("paymentCode") or "")
             url = str(data.get("url") or "")
@@ -160,7 +166,7 @@ def create_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                     "factorNumber": order_ref, "description": desc}))
             token = str(data.get("token") or (data.get("data") or {}).get("token") or "")
             status = data.get("status", (data.get("data") or {}).get("status"))
-            if not token or status not in (1, "1", True, None):
+            if not token or status not in (1, "1", True):
                 raise RuntimeError("وند‌ار توکن پرداخت معتبر برنگرداند.")
             return token, "https://ipg.vandar.io/v3/" + quote(token, safe=""), {"order_id": order_ref}
     raise ValueError("درگاه پشتیبانی نمی‌شود.")
