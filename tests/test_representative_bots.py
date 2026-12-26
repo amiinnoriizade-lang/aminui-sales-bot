@@ -51,6 +51,14 @@ class RepresentativeTelegramBotTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "اصلی"):
                 save_bot(self.path, self.key, 1, "999999:main-token", 999999)
 
+    def test_referral_link_uses_the_representative_bot_username(self):
+        from app.representative_bots import referral_link
+        self.assertEqual(
+            referral_link("@rep_shop", "REF123"),
+            "https://t.me/rep_shop?start=ref_REF123",
+        )
+        self.assertIsNone(referral_link("", "REF123"))
+
     def test_unlink_removes_only_bot_connection(self):
         with sqlite3.connect(self.path) as conn:
             conn.execute("INSERT INTO representative_telegram_bots(representative_id,bot_id,bot_username,token_enc) VALUES(1,123,'rep','encrypted')")
