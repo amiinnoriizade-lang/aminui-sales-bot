@@ -2480,7 +2480,8 @@ def representative_bot_self():
         row = conn.execute("SELECT bot_username,active FROM representative_telegram_bots WHERE representative_id=?", (rid,)).fetchone()
         rep = conn.execute("SELECT referral_code FROM representatives WHERE id=?", (rid,)).fetchone()
     status = ("متصل · @" + escape(row["bot_username"]) if row and row["active"] else "هنوز متصل نشده")
-    link = (f'<p>لینک ربات مشتریان: <a href="https://t.me/{escape(row["bot_username"])}" target="_blank" rel="noopener">https://t.me/{escape(row["bot_username"])}</a></p>' if row and row["bot_username"] else "")
+    referral_url = representative_referral_link(row["bot_username"], rep["referral_code"]) if row and row["bot_username"] and rep else None
+    link = (f'<p>لینک اختصاصی ارجاع مشتریان: <a href="{escape(referral_url, quote=True)}" target="_blank" rel="noopener">{escape(referral_url)}</a></p>' if referral_url else "")
     body = (
         '<section class="glass panel"><h3>🤖 ربات اختصاصی تلگرام</h3>'
         '<p>وضعیت: ' + status + '</p>' + link +
