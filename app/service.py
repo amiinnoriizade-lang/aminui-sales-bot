@@ -343,6 +343,10 @@ async def topup_panel_account(panel, account, gigabytes):
     if match is None:
         raise VPNUIError("حساب مقصد در Inbound پنل پیدا نشد؛ افزایش حجم متوقف شد.")
     current_total = int(match.get("totalGB") or 0)
+    if int(account["volume_gb"] or 0) <= 0:
+        raise VPNUIError("افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.")
+    if int(account["expiry_ms"] or 0) <= int(time.time() * 1000):
+        raise VPNUIError("مهلت اکانت به پایان رسیده است؛ افزایش حجم متوقف شد.")
     if current_total <= 0:
         raise VPNUIError("سقف حجم اکانت حجمی در VPN-UI معتبر نیست؛ افزایش حجم متوقف شد.")
     new_total = current_total + gb_bytes(gigabytes)
