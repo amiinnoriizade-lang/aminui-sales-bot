@@ -204,6 +204,10 @@ async def init_db(path,plans,inbounds=None):
    existing={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
    if 'panel_id' not in existing:
     await db.execute('ALTER TABLE '+table+' ADD COLUMN panel_id INTEGER')
+  order_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(orders)')).fetchall()}
+  for col,definition in (("order_type","TEXT NOT NULL DEFAULT 'sale'"),("topup_gb","INTEGER NOT NULL DEFAULT 0"),("price_per_gb","INTEGER NOT NULL DEFAULT 0")):
+   if col not in order_cols:
+    await db.execute('ALTER TABLE orders ADD COLUMN '+col+' '+definition)
   # Additive migrations for representative self-service plans and applications.
   for table, definitions in (
    ('representative_plans', (('min_gb','INTEGER NOT NULL DEFAULT 1'),('max_gb','INTEGER NOT NULL DEFAULT 10000'))),
