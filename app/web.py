@@ -479,7 +479,7 @@ def orders():
   rid=int(r["id"]); status=escape(str(r["status"])); receipt=f'<a href="/orders/{rid}/receipt" target="_blank" rel="noopener"><img src="/orders/{rid}/receipt" alt="رسید سفارش {rid}" loading="lazy" style="width:92px;height:68px;object-fit:cover;border-radius:10px;border:1px solid #6f91b5"></a>' if r["receipt_file_id"] else '—'
   actions='—'
   if r["status"]=="review":
-   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت/تمدید</button></form> '
+   actions=(f'<form method="post" action="/orders/{rid}/approve" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if r["order_type"] == "topup" else "تأیید و ساخت/تمدید" }</button></form> '
             f'<form method="post" action="/orders/{rid}/reject" style="display:inline"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>')
   elif r["status"]=="provisioning_unknown":
    actions='<span class="pill" style="color:#ffb36b">نیازمند بررسی دستی پنل؛ تأیید مجدد ممنوع</span>'
