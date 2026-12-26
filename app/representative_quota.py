@@ -157,3 +157,14 @@ def reject_order(path, order_id, actor, note=""):
             WHERE id=? AND status='pending'""",(str(actor)[:100],str(note)[:500],int(order_id)))
         conn.commit()
         if cur.rowcount!=1: raise ValueError("فقط سفارش در انتظار بررسی قابل رد است.")
+
+
+
+def awaiting_receipt_orders(path, representative_id, limit=20):
+    with closing(sqlite3.connect(path,timeout=10)) as conn:
+        conn.row_factory=sqlite3.Row
+        ensure_schema(conn)
+        return [dict(row) for row in conn.execute(
+            "SELECT id,volume_gb,amount,package_name,created_at FROM representative_quota_orders "
+            "WHERE representative_id=? AND status='awaiting_receipt' ORDER BY id DESC LIMIT ?",
+            (int(representative_id),max(1,min(int(limit),50))))]
