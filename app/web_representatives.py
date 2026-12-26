@@ -1525,13 +1525,37 @@ def representative_accounts():
                 f'<form method="post" action="/rep/accounts/{row["id"]}/{action}">'
                 f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{label}</button></form>'
             )
+        link_form = (
+            f'<form method="post" action="/rep/accounts/{row["id"]}/link" style="display:flex;gap:4px;min-width:190px">'
+            f'<input type="hidden" name="_csrf" value="{token()}">'
+            '<input class="field" name="telegram_id" type="number" min="1" placeholder="Telegram ID" required>'
+            '<button class="btn">اتصال</button></form>'
+        )
         body += (
             f'<tr><td>{row["id"]}</td><td>{row["telegram_id"]}</td>'
             f'<td>{escape(str(row["username"]))}</td><td>{escape(str(row["protocol"]))}</td>'
             f'<td>{row["inbound_id"]}</td><td>{row["volume_gb"]} GB</td>'
-            f'<td>{escape(str(row["status"]))}</td><td>{expiry}</td><td>{actions}</td></tr>'
+            f'<td>{escape(str(row["status"]))}</td><td>{expiry}</td><td>{actions}<br>{link_form}</td></tr>'
         )
     return _rep_page("اشتراک‌های نمایندگی", body + "</table></section>")
+
+
+@app.post("/rep/accounts/<int:account_id>/link")
+@rep_auth
+def representative_account_link(account_id):
+    check()
+    if not _can("accounts.manage"):
+        abort(403)
+    try:
+        from .account_linking import link_existing_account
+        telegram_id = int(request.form.get("telegram_id", "0"))
+        message = link_existing_account(
+            str(dbpath()), account_id, telegram_id, representative_id=_rep_id()
+        )
+        flash(message)
+    except Exception as exc:
+        flash(str(exc)[:300])
+    return redirect("/rep/accounts")
 
 
 @app.post("/rep/accounts/<int:account_id>/<action>")
