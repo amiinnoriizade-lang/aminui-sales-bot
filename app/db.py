@@ -215,7 +215,7 @@ async def init_db(path,plans,inbounds=None):
     UNIQUE(representative_id,name COLLATE NOCASE))""")
    copy_columns=("id","representative_id","name","description","show_description","protocol","inbound_id","volume_gb","months",
                  "min_gb","max_gb","pricing_mode","price","enabled","created_at","updated_at")
-   defaults={"description":"''","show_description":"0","min_gb":"1","max_gb":"10000","enabled":"1",
+   defaults={"description":"''","show_description":"1","min_gb":"1","max_gb":"10000","enabled":"1",
              "created_at":"CURRENT_TIMESTAMP","updated_at":"CURRENT_TIMESTAMP"}
    select_expr=[column if column in rep_plan_cols else defaults[column] for column in copy_columns]
    await db.execute("INSERT INTO representative_plans ("+",".join(copy_columns)+") SELECT "+",".join(select_expr)+" FROM representative_plans_legacy")
