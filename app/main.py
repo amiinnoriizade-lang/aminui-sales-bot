@@ -107,8 +107,8 @@ async def main():
  @dp.message(F.text.startswith('/linkaccount'))
  async def link_existing_account_command(m:Message):
   parts=(m.text or '').strip().split()
-  if len(parts)!=3 or not parts[1].isdigit() or not parts[2].isdigit():
-   return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
+  if len(parts)!=3 or not parts[1].isdigit():
+   return await m.answer('قالب دستور:\n/linkaccount ACCOUNT_ID TELEGRAM_ID_OR_USERNAME\nبرای یوزرنیم می‌توانید @ را هم وارد کنید؛ مشتری باید اتصال را در ربات تأیید کند.')
   actor=int(m.from_user.id)
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
   bot_rep_id=await asyncio.to_thread(representative_for_bot,cfg.database_path,m.bot.id)
@@ -122,10 +122,12 @@ async def main():
     return await m.answer('دسترسی اتصال حساب ندارید.')
    rep_id=int(rep['id'])
   try:
-   from .account_linking import link_existing_account
-   result=await asyncio.to_thread(
-    link_existing_account,cfg.database_path,int(parts[1]),int(parts[2]),rep_id
-   )
+   from .account_linking import link_existing_account, queue_pending_username_link
+   target=parts[2].strip()
+   if target.lstrip('@').isdigit():
+    result=await asyncio.to_thread(link_existing_account,cfg.database_path,int(parts[1]),int(target),rep_id)
+   else:
+    result=await asyncio.to_thread(queue_pending_username_link,cfg.database_path,int(parts[1]),target,rep_id,str(actor))
    await m.answer(result)
   except Exception as exc:
    await m.answer('اتصال حساب انجام نشد: '+escape(str(exc)[:250]))
