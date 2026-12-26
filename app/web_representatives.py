@@ -132,16 +132,16 @@ def representative_contract_plans_admin():
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>نام پلن</label><input class="field" name="name" maxlength="80" required></div>'
         '<div><label>توضیحات</label><input class="field" name="description" maxlength="500"></div>'
-        '<div><label>نوع پلن</label><select class="field" name="plan_type"><option value="monthly">ماهانه نامحدود</option><option value="per_account">بر اساس تعداد اکانت</option><option value="volume">حجمی (گیگابایت × ماه)</option></select></div>'
+        '<div><label>نوع پلن</label><select class="field" id="contract-plan-type" name="plan_type"><option value="monthly">ماهانه نامحدود</option><option value="per_account">بر اساس تعداد اکانت</option><option value="volume">حجمی (گیگابایت × ماه)</option></select></div>'
         '<div><label>مدت اعتبار (ماه)</label><input class="field" type="number" name="duration_months" min="1" max="120" value="1" required></div>'
         '<div><label>قیمت کل پنل ماهانه نامحدود (تومان)</label><input class="field" type="number" name="price" min="0" value="0"></div>'
         '<div><label>قیمت هر اکانت (تومان)</label><input class="field" type="number" name="price_per_account" min="0" value="0"></div>'
-        '<div><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
-        '<div><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
+        '<div data-contract-account-fields hidden><label>حداقل تعداد اکانت</label><input class="field" type="number" name="min_accounts" min="1" value="5"></div>'
+        '<div data-contract-account-fields hidden><label>حداکثر تعداد اکانت</label><input class="field" type="number" name="max_accounts" min="1" value="1000"></div>'
         '<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="0"></div>'
         '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="100"></div>'
         '<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="0"></div>'
-        '<div><button class="btn">ثبت پلن</button></div></form></section>'
+        '<div><button class="btn">ثبت پلن</button></div></form><script>(function(){const s=document.getElementById("contract-plan-type");if(!s)return;const f=document.querySelectorAll("[data-contract-account-fields]");function u(){const v=s.value==="per_account";f.forEach(e=>{e.hidden=!v;const i=e.querySelector("input");if(i)i.disabled=!v;});}s.addEventListener("change",u);u();})();</script></section>'
         '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده / حجم</th><th>وضعیت</th><th>عملیات</th></tr>'
     )
     for p in plans:
@@ -189,8 +189,8 @@ def representative_contract_plan_create():
         duration = int(request.form.get("duration_months", "1"))
         price = int(request.form.get("price", "0"))
         rate = int(request.form.get("price_per_account", "0"))
-        minimum = int(request.form.get("min_accounts", "1"))
-        maximum = int(request.form.get("max_accounts", "1"))
+        minimum = int(request.form.get("min_accounts", "1")) if plan_type == "per_account" else 1
+        maximum = int(request.form.get("max_accounts", "1")) if plan_type == "per_account" else 1
         gb_rate = int(request.form.get("price_per_gb_month", "0"))
         min_gb = int(request.form.get("min_gb", "1"))
         max_gb = int(request.form.get("max_gb", "0"))
@@ -236,16 +236,16 @@ def representative_contract_plan_edit_page(plan_id):
         f'<input type="hidden" name="_csrf" value="{token()}">'
         f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
         f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
-        f'<div><label>نوع</label><select class="field" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option><option value="volume" {"selected" if row["plan_type"]=="volume" else ""}>حجمی</option></select></div>'
+        f'<div><label>نوع</label><select class="field" id="contract-plan-type" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option><option value="volume" {"selected" if row["plan_type"]=="volume" else ""}>حجمی</option></select></div>'
         f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
         f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
         f'<div><label>قیمت هر اکانت</label><input class="field" type="number" name="price_per_account" min="0" value="{row["price_per_account"]}"></div>'
-        f'<div><label>حداقل تعداد</label><input class="field" type="number" name="min_accounts" min="1" value="{row["min_accounts"]}"></div>'
-        f'<div><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="1" value="{row["max_accounts"]}"></div>'
+        f'<div data-contract-account-fields hidden><label>حداقل تعداد</label><input class="field" type="number" name="min_accounts" min="1" value="{row["min_accounts"]}"></div>'
+        f'<div data-contract-account-fields hidden><label>حداکثر تعداد</label><input class="field" type="number" name="max_accounts" min="1" value="{row["max_accounts"]}"></div>'
         f'<div><label>نرخ هر گیگابایت در ماه (تومان)</label><input class="field" type="number" name="price_per_gb_month" min="0" value="{row["price_per_gb_month"]}"></div>'
         f'<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="{row["min_gb"]}"></div>'
         f'<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="{row["max_gb"]}"></div>'
-        '<div><button class="btn">ذخیره</button></div></form></section>'
+        '<div><button class="btn">ذخیره</button></div></form><script>(function(){const s=document.getElementById("contract-plan-type");if(!s)return;const f=document.querySelectorAll("[data-contract-account-fields]");function u(){const v=s.value==="per_account";f.forEach(e=>{e.hidden=!v;const i=e.querySelector("input");if(i)i.disabled=!v;});}s.addEventListener("change",u);u();})();</script></section>'
     )
     return page("ویرایش پلن نمایندگی", body)
 
@@ -261,8 +261,8 @@ def representative_contract_plan_edit(plan_id):
         duration = int(request.form.get("duration_months", "1"))
         price = int(request.form.get("price", "0"))
         rate = int(request.form.get("price_per_account", "0"))
-        minimum = int(request.form.get("min_accounts", "1"))
-        maximum = int(request.form.get("max_accounts", "1"))
+        minimum = int(request.form.get("min_accounts", "1")) if plan_type == "per_account" else 1
+        maximum = int(request.form.get("max_accounts", "1")) if plan_type == "per_account" else 1
         gb_rate = int(request.form.get("price_per_gb_month", "0"))
         min_gb = int(request.form.get("min_gb", "1"))
         max_gb = int(request.form.get("max_gb", "0"))
