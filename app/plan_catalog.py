@@ -8,6 +8,7 @@ def ensure_plan_catalog_schema(conn):
         ("orders", "representative_id", "INTEGER"),
         ("orders", "representative_plan_id", "INTEGER"),
         ("users", "representative_id", "INTEGER"),
+        ("accounts", "representative_id", "INTEGER"),
         ("plans", "catalog_owner_representative_id", "INTEGER"),
     )
     for table, column, definition in migrations:
@@ -23,7 +24,8 @@ def ensure_plan_catalog_schema(conn):
                WHERE ro.plan_code=p.code
                  AND (ro.representative_id IS NOT NULL
                       OR ro.representative_plan_id IS NOT NULL
-                      OR ru.representative_id IS NOT NULL)
+                      OR ru.representative_id IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL))
                ORDER BY ro.id DESC LIMIT 1
            )
            WHERE p.catalog_owner_representative_id IS NULL
@@ -33,7 +35,8 @@ def ensure_plan_catalog_schema(conn):
                WHERE ro.plan_code=p.code
                  AND (ro.representative_id IS NOT NULL
                       OR ro.representative_plan_id IS NOT NULL
-                      OR ru.representative_id IS NOT NULL)
+                      OR ru.representative_id IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL))
              )
              AND NOT EXISTS (
                SELECT 1 FROM orders mo
@@ -42,6 +45,7 @@ def ensure_plan_catalog_schema(conn):
                  AND mo.representative_id IS NULL
                  AND mo.representative_plan_id IS NULL
                  AND mu.representative_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL)
              )"""
     )
     conn.commit()
@@ -58,7 +62,8 @@ def manager_plan_catalog_filter(alias: str = "p") -> str:
             WHERE ro.plan_code={alias}.code
               AND (ro.representative_id IS NOT NULL
                    OR ro.representative_plan_id IS NOT NULL
-                   OR ru.representative_id IS NOT NULL)
+                   OR ru.representative_id IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL))
         )
         OR EXISTS (
             SELECT 1 FROM orders mo
@@ -67,5 +72,6 @@ def manager_plan_catalog_filter(alias: str = "p") -> str:
               AND mo.representative_id IS NULL
               AND mo.representative_plan_id IS NULL
               AND mu.representative_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL)
         )
     )"""
