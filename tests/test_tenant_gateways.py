@@ -112,7 +112,7 @@ class TenantGatewayTests(unittest.TestCase):
             )
         self.assertEqual(token, "v-1")
         self.assertEqual(url, "https://ipg.vandar.io/v3/v-1")
-        self.assertEqual(fake.calls[0][1]["data"]["amount"], 9000)
+        self.assertEqual(fake.calls[0][1]["json"]["amount"], 90000)
 
     def test_vandar_verify_requires_exact_rial_amount_and_factor(self):
         fake = FakeClient(FakeResponse({"status": 1, "amount": "90000", "realAmount": 85000, "factorNumber": "45", "transId": 555}))
