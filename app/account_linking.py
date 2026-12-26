@@ -128,14 +128,14 @@ async def import_existing_panel_account(database_path: str, panel, secret_box,
     username = email
     try:
         volume_bytes = max(0, int(client.get("totalGB") or 0))
-        volume_gb = volume_bytes // (1024 ** 3)
+        volume_gb = ((volume_bytes + (1024 ** 3) - 1) // (1024 ** 3)) if volume_bytes else 0
         expiry_ms = max(0, int(client.get("expiryTime") or 0))
     except (TypeError, ValueError):
         raise ValueError("حجم یا تاریخ انقضای کلاینت در VPN-UI معتبر نیست.")
     status = "active" if client.get("enable") in (True, 1, "1") else "disabled"
     transport = "udp"
     if protocol == "openvpn":
-        transport = "tcp" if settings.get("tcpEnable") else "udp"
+        transport = "tcp" if settings.get("tcpEnable") in (True, 1, "1", "true", "True") else "udp"
 
     with closing(sqlite3.connect(database_path, timeout=10)) as conn:
         conn.row_factory = sqlite3.Row
