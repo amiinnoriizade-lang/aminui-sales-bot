@@ -433,9 +433,24 @@ def representatives_admin():
             ).fetchall()
         }
     reseller_balances = {}
-    balance_cfg = load_config()
+    try:
+        # The representatives list must remain available even when optional
+        # VPN-UI credentials are not configured (for example in tests or
+        # during initial setup). In that case show an unavailable balance,
+        # rather than failing the entire admin page.
+        balance_cfg = load_config()
+    except Exception as exc:
+        balance_cfg = None
+        balance_config_error = str(exc)[:180]
+    else:
+        balance_config_error = ""
     for rep_row in rows:
         rep_id = int(rep_row["id"])
+        if balance_cfg is None:
+            reseller_balances[rep_id] = {
+                "error": balance_config_error or "پیکربندی VPN-UI در دسترس نیست"
+            }
+            continue
         try:
             reseller_balances[rep_id] = asyncio.run(
                 representative_reseller_balance(balance_cfg, rep_id)
