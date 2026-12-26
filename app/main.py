@@ -768,8 +768,12 @@ async def main():
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
    try:
-    from .multi_vpnui import panel_client
-    account_panel=panel_client(cfg,panel_id=a['panel_id'])
+    if a['representative_id'] is not None:
+     from .representative_panel import panel_for_representative
+     account_panel=panel_for_representative(cfg,int(a['representative_id']))
+    else:
+     from .multi_vpnui import panel_client
+     account_panel=panel_client(cfg,panel_id=a['panel_id'])
     try:
      tr=await account_panel.get_client_traffic(a['panel_identity'])
      up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
@@ -797,8 +801,12 @@ async def main():
   if not a: return await c.message.answer('حساب فعال پیدا نشد.')
   account_panel=None
   try:
-   from .multi_vpnui import panel_client
-   account_panel=panel_client(cfg,panel_id=a['panel_id'])
+   if a['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(a['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=a['panel_id'])
    inbound_obj=await account_panel.get_inbound(a['inbound_id'])
    conn,filename,content=await get_connection_details(
     account_panel,cfg,a['protocol'],inbound_obj,a['username'],box.dec(a['credential_enc']),
@@ -821,12 +829,21 @@ async def main():
   async with connect(cfg.database_path) as db:
    a=await (await db.execute("SELECT * FROM accounts WHERE id=? AND telegram_id=? AND protocol='openvpn' AND status='active'",(aid,c.from_user.id))).fetchone()
   if not a: return await c.message.answer('حساب OpenVPN فعال پیدا نشد.')
+  account_panel=None
   try:
-   profile=await panel.download_openvpn_profile(a['inbound_id'],a['transport'])
+   if a['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(a['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=a['panel_id'])
+   profile=await account_panel.download_openvpn_profile(a['inbound_id'],a['transport'])
    await bot.send_document(c.from_user.id,BufferedInputFile(profile,filename=f"{a['username']}-{a['transport']}.ovpn"),caption=f"OpenVPN {a['transport'].upper()}\nنام کاربری: <code>{escape(a['username'])}</code>\nرمز عبور: <code>{escape(box.dec(a['credential_enc']))}</code>")
   except Exception as e:
    logging.exception('OpenVPN profile resend failed for account %s',aid)
    await c.message.answer('دریافت فایل از پنل ناموفق بود: '+escape(str(e)[:250]))
+  finally:
+   if account_panel: await account_panel.close()
 
  @dp.callback_query(F.data.startswith('renew:'))
  async def renew_start(c:CallbackQuery):
