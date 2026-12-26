@@ -70,6 +70,25 @@ class TestExistingAccountLinking(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "قبلاً به Telegram ID دیگری"):
             link_existing_account(self.path, 3, 201, representative_id=7)
 
+    def test_link_by_known_telegram_username(self):
+        result = link_existing_account(self.path, 1, "@admin_customer")
+        self.assertIn("با موفقیت", result)
+        with sqlite3.connect(self.path) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT telegram_id FROM accounts WHERE id=1"
+            ).fetchone()[0], 101)
+
+    def test_unknown_username_requires_customer_to_start_bot(self):
+        with self.assertRaisesRegex(ValueError, "Start"):
+            link_existing_account(self.path, 1, "@not_known_user")
+
+    def test_representative_username_is_tenant_scoped(self):
+        with self.assertRaisesRegex(ValueError, "متعلق به نمایندگی"):
+            link_existing_account(self.path, 2, "@admin_customer", representative_id=7)
+        self.assertIn("با موفقیت", link_existing_account(
+            self.path, 2, "@rep_customer", representative_id=7
+        ))
+
     def test_unknown_customer_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "ثبت‌نام نکرده"):
             link_existing_account(self.path, 1, 404)
