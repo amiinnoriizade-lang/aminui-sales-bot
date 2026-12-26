@@ -63,28 +63,16 @@ def order_display_label(order):
     return " · ".join(parts)
 
 
+
 def volume_service_button_label(service):
-    """Build a concise customer-facing label for a selectable-volume service."""
+    """Show only the selectable volume range and base per-GB price in the catalog."""
     protocol = protocol_display_label(service.get("protocol"))
     minimum = int(service.get("min_gb") or 1)
     maximum = int(service.get("max_gb") or 0)
-    base_rate = int(service.get("rate") or 0)
-    discount_from = int(service.get("discount_from_gb") or 0)
-    discount_rate = int(service.get("discount_rate") or 0)
-
-    def money(value):
-        return persian_number(format(value, ","))
-
-    if discount_from > 0 and 0 < discount_rate < base_rate:
-        parts = []
-        base_end = discount_from - 1
-        if base_end >= minimum:
-            parts.append(f"{persian_number(minimum)}–{persian_number(base_end)}GB: {money(base_rate)}")
-        discounted_end = maximum if maximum > 0 else None
-        discounted_range = f"{persian_number(discount_from)}GB+" if discounted_end is None else f"{persian_number(discount_from)}–{persian_number(discounted_end)}GB"
-        parts.append(f"{discounted_range}: {money(discount_rate)}")
-        pricing = " | ".join(parts)
-        return f"{protocol} | {pricing} تومان/GB"
-
-    cap = f"{persian_number(minimum)}–{persian_number(maximum)}GB" if maximum > 0 else f"از {persian_number(minimum)}GB به بالا"
-    return f"{protocol} | {cap} | هر گیگ {money(base_rate)} تومان"
+    rate = int(service.get("rate") or 0)
+    price = persian_number(format(rate, ","))
+    if maximum > 0:
+        volume_range = f"از {persian_number(minimum)} تا {persian_number(maximum)} گیگ"
+    else:
+        volume_range = f"از {persian_number(minimum)} گیگ به بالا"
+    return f"{protocol} | {volume_range} | هر گیگ {price} تومان"
