@@ -349,8 +349,8 @@ async def main():
    rows=[]
    for p in representative_plans:
     if p['pricing_mode']=='per_gb':
-     max_label=(f"{persian_number(p['min_gb'])}–{persian_number(p['max_gb'])}GB" if int(p['max_gb'] or 0)>0 else f"{persian_number(p['min_gb'])}GB+")
-     label=f"{protocol_display_label(p['protocol'])} | {max_label} | {persian_number(format(int(p['price']), ','))}/GB | {persian_number(p['months'])}ماه"
+     max_label=(f"از {persian_number(p['min_gb'])} تا {persian_number(p['max_gb'])} گیگ" if int(p['max_gb'] or 0)>0 else f"از {persian_number(p['min_gb'])} گیگ به بالا")
+     label=f"{protocol_display_label(p['protocol'])} | {max_label} | هر گیگ {persian_number(format(int(p['price']), ','))} تومان"
     else:
      volume=('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}")
      label=f"{protocol_display_label(p['protocol'])} | {p['name']} | {volume} | {persian_number(p['months'])}ماه | {persian_number(format(int(p['price']), ','))}تومان"
