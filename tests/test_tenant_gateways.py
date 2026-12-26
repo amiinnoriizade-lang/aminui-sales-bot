@@ -10,6 +10,7 @@ from app.tenant_gateways import (
     ensure_tenant_gateway_tables, save_tenant_gateway_config,
     get_tenant_gateway_config, list_tenant_gateway_configs,
     create_tenant_gateway_payment, verify_tenant_gateway_payment,
+    create_tenant_checkout_link,
 )
 
 
@@ -60,6 +61,34 @@ class TenantGatewayTests(unittest.TestCase):
         rows = list_tenant_gateway_configs(self.conn, "representative", 17)
         self.assertEqual(rows, [{"provider": "idpay", "enabled": 1, "sandbox": 1, "updated_at": rows[0]["updated_at"]}])
         self.assertNotIn("secret", rows[0])
+
+    def test_checkout_link_is_bound_to_actual_order_owner(self):
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute("""CREATE TABLE orders(
+                id INTEGER PRIMARY KEY, amount INTEGER, status TEXT, representative_id INTEGER
+            )""")
+            conn.execute("INSERT INTO orders VALUES(1,12000,'awaiting_receipt',NULL)")
+            conn.execute("INSERT INTO orders VALUES(2,15000,'awaiting_receipt',17)")
+            save_tenant_gateway_config(conn, "manager", 0, "idpay", "manager-key", True, False)
+            save_tenant_gateway_config(conn, "representative", 17, "idpay", "rep-key", True, False)
+            conn.commit()
+        old_base = os.environ.get("WEB_PUBLIC_URL")
+        os.environ["WEB_PUBLIC_URL"] = "https://shop.example"
+        try:
+            manager_link = create_tenant_checkout_link(self.tmp.name, 1, "idpay", "manager", 0)
+            self.assertTrue(manager_link.startswith("https://shop.example/tenant-checkout/"))
+            with self.assertRaises(ValueError):
+                create_tenant_checkout_link(self.tmp.name, 2, "idpay", "manager", 0)
+            rep_link = create_tenant_checkout_link(self.tmp.name, 2, "idpay", "representative", 17)
+            self.assertTrue(rep_link.startswith("https://shop.example/tenant-checkout/"))
+            with sqlite3.connect(self.tmp.name) as conn:
+                rows = conn.execute("SELECT order_id,owner_type,owner_id FROM tenant_gateway_payments ORDER BY order_id").fetchall()
+            self.assertEqual(rows, [(1, "manager", 0), (2, "representative", 17)])
+        finally:
+            if old_base is None:
+                os.environ.pop("WEB_PUBLIC_URL", None)
+            else:
+                os.environ["WEB_PUBLIC_URL"] = old_base
 
     def test_invalid_owner_and_provider_are_rejected(self):
         with self.assertRaises(ValueError):
