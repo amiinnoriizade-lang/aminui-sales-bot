@@ -260,7 +260,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
  price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0),
  price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
  min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),
- max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+ max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts=0 OR max_accounts>=min_accounts),
  price_per_gb_month INTEGER NOT NULL DEFAULT 0 CHECK(price_per_gb_month>=0),
  min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),
  max_gb INTEGER NOT NULL DEFAULT 0 CHECK(max_gb=0 OR max_gb>=min_gb),
