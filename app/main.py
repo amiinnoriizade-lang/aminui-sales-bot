@@ -885,6 +885,18 @@ async def main():
   data=await state.get_data()
   try:
    aid=int(data.get('topup_account_id') or 0)
+   async with connect(cfg.database_path) as db:
+    pre=await (await db.execute("SELECT representative_id FROM accounts WHERE id=? AND telegram_id=? AND status='active'",(aid,int(m.from_user.id)))).fetchone()
+   if not pre: raise ValueError('اکانت فعال متعلق به شما پیدا نشد.')
+   if pre['representative_id'] is None:
+    card_check=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+    holder_check=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+    if len(''.join(x for x in str(card_check) if x.isdigit()))!=16 or not str(holder_check).strip(): raise ValueError('پرداخت آماده نیست؛ مدیر باید اطلاعات کارت را تنظیم کند.')
+   else:
+    pay_check=await representative_payment_method(cfg.database_path,m.from_user.id)
+    async with connect(cfg.database_path) as db:
+     crypto_check=await (await db.execute("SELECT COUNT(*) n FROM representative_crypto_methods WHERE representative_id=? AND active=1",(int(pre['representative_id']),))).fetchone()
+    if not pay_check and not int(crypto_check['n'] or 0): raise ValueError('نماینده هنوز روش پرداخت فعالی ثبت نکرده است.')
    oid,info=await create_topup_order(cfg.database_path,m.from_user.id,aid,raw)
    await state.clear()
    rep_id=info['representative_id']
