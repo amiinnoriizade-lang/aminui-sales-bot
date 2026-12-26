@@ -152,6 +152,19 @@ async def main():
    async with connect(cfg.database_path) as customer_db:
     await customer_db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(assigned_rep,m.from_user.id))
     await customer_db.commit()
+  try:
+   from .account_linking import pending_links_for_username
+   pending_links=await asyncio.to_thread(pending_links_for_username,cfg.database_path,m.from_user.username or '')
+   for pending_link in pending_links:
+    await m.answer(
+     '🔗 یک درخواست اتصال اکانت قدیمی برای شما ثبت شده است.\n'
+     f"اکانت: <b>{escape(str(pending_link['account_username']))}</b>\n"
+     'اگر این اکانت متعلق به شماست، اتصال را تأیید کنید.',
+     reply_markup=kb([[('✅ تأیید اتصال اکانت','acctclaim:'+str(pending_link['id']))],
+                      [('❌ این اکانت من نیست','acctclaim_no:'+str(pending_link['id']))]])
+    )
+  except Exception:
+   logging.exception('pending Telegram account-link lookup failed')
   welcome=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
   rep_brand=await get_user_representative(cfg.database_path,m.from_user.id)
   if rep_brand:
@@ -160,6 +173,34 @@ async def main():
    if brand_name: welcome='<b>'+escape(brand_name)+'</b>\n\n'+(escape(rep_welcome) if rep_welcome else escape(welcome))
   await m.answer(welcome if rep_brand else escape(welcome),reply_markup=persistent_menu_kb())
   await m.answer('📋 منوی اصلی خدمات:',reply_markup=kb(await main_menu_rows(m.from_user.id)))
+
+ @dp.callback_query(F.data.startswith('acctclaim:'))
+ async def confirm_pending_account_claim(c:CallbackQuery):
+  await c.answer()
+  try:
+   pending_id=int(c.data.split(':',1)[1])
+   from .account_linking import confirm_pending_username_link
+   result=await asyncio.to_thread(
+    confirm_pending_username_link,cfg.database_path,pending_id,c.from_user.id,c.from_user.username or ''
+   )
+   await c.message.edit_text('✅ '+escape(result))
+  except Exception as exc:
+   await c.message.answer('اتصال انجام نشد: '+escape(str(exc)[:240]))
+
+ @dp.callback_query(F.data.startswith('acctclaim_no:'))
+ async def reject_pending_account_claim(c:CallbackQuery):
+  await c.answer('درخواست رد شد.')
+  try:
+   pending_id=int(c.data.split(':',1)[1])
+   async with connect(cfg.database_path) as customer_db:
+    await customer_db.execute(
+     "UPDATE pending_account_links SET status='cancelled' WHERE id=? AND status='pending' AND username=? COLLATE NOCASE",
+     (pending_id,c.from_user.username or '')
+    )
+    await customer_db.commit()
+   await c.message.edit_text('درخواست اتصال رد شد. اگر اشتباه است با پشتیبانی تماس بگیرید.')
+  except Exception:
+   logging.exception('pending account-link rejection failed')
 
  @dp.callback_query(F.data=='repapp:request')
  async def representative_application_start(c:CallbackQuery,state):
@@ -614,7 +655,7 @@ async def main():
   await state.clear()
   if not ok: return await m.answer('سفارش در وضعیت مناسب نیست.')
   o=await get_order(cfg.database_path,oid)
-  caption=f"رسید سفارش #{oid}\\nکاربر: {m.from_user.id}\\nنام: {o['username']}\\nنوع سفارش: {order_display_label(o)}\\nمبلغ: {o['amount']:,} تومان"
+  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nنوع سفارش: {order_display_label(o)}\nمبلغ: {o['amount']:,} تومان"
   approval_label='✅ تأیید و افزایش حجم' if o['order_type']=='topup' else '✅ تأیید و ساخت حساب'
   markup=kb([[(approval_label,f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
   rep_tid=None
@@ -870,9 +911,9 @@ async def main():
    await state.update_data(topup_account_id=aid)
    await state.set_state(Flow.topup_gb)
    await c.message.answer(
-    f'افزایش حجم اکانت <b>{escape(account["username"])}</b>\\n'
-    f'قیمت هر گیگ: <b>{price:,} تومان</b>\\n'
-    'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\\nبرای لغو /cancel')
+    f'افزایش حجم اکانت <b>{escape(account["username"])}</b>\n'
+    f'قیمت هر گیگ: <b>{price:,} تومان</b>\n'
+    'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\nبرای لغو /cancel')
   except Exception as exc:
    await c.message.answer('امکان ثبت افزایش حجم نیست: '+escape(str(exc)[:220]))
 
@@ -912,10 +953,10 @@ async def main():
      choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
     if not choices: raise ValueError('نماینده هنوز روش پرداخت فعالی ثبت نکرده است.')
     await m.answer(
-     f'سفارش افزایش حجم #{oid} ثبت شد.\\n'
-     f'حجم اضافه: <b>{info["gigabytes"]} GB</b>\\n'
-     f'قیمت هر گیگ: {info["price_per_gb"]:,} تومان\\n'
-     f'مبلغ قابل پرداخت: <b>{info["amount"]:,} تومان</b>\\n'
+     f'سفارش افزایش حجم #{oid} ثبت شد.\n'
+     f'حجم اضافه: <b>{info["gigabytes"]} GB</b>\n'
+     f'قیمت هر گیگ: {info["price_per_gb"]:,} تومان\n'
+     f'مبلغ قابل پرداخت: <b>{info["amount"]:,} تومان</b>\n'
      'روش پرداخت را انتخاب کنید:',reply_markup=kb(choices))
    else:
     card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
@@ -926,11 +967,11 @@ async def main():
     await state.update_data(order_id=oid)
     await state.set_state(Flow.receipt)
     await m.answer(
-     f'سفارش افزایش حجم #{oid}\\nحجم اضافه: <b>{info["gigabytes"]} GB</b>\\n'
-     f'قیمت هر گیگ: {info["price_per_gb"]:,} تومان\\n'
-     f'مبلغ قابل پرداخت: <b>{info["amount"]:,} تومان</b>\\n'
-     f'شماره کارت: <code>{escape(str(card))}</code>\\nبه نام: <b>{escape(str(holder))}</b>\\n'
-     f'{escape(str(instructions))}\\nپس از واریز تصویر رسید را ارسال کنید.')
+     f'سفارش افزایش حجم #{oid}\nحجم اضافه: <b>{info["gigabytes"]} GB</b>\n'
+     f'قیمت هر گیگ: {info["price_per_gb"]:,} تومان\n'
+     f'مبلغ قابل پرداخت: <b>{info["amount"]:,} تومان</b>\n'
+     f'شماره کارت: <code>{escape(str(card))}</code>\nبه نام: <b>{escape(str(holder))}</b>\n'
+     f'{escape(str(instructions))}\nپس از واریز تصویر رسید را ارسال کنید.')
   except Exception as exc:
    await state.clear()
    await m.answer('ثبت سفارش افزایش حجم ناموفق بود: '+escape(str(exc)[:250]))
@@ -1190,13 +1231,13 @@ async def main():
     buttons.append([(f"{status} | {p['name']} | {kind} | {price}"[:64],f"admin:repcontractedit:{p['id']}")])
     buttons.append([('🔁 فعال/غیرفعال',f"admin:repcontracttoggle:{p['id']}")])
    buttons.extend([[('➕ ساخت پلن جدید','admin:repcontractadd')],[('⬅️ بازگشت','admin:home')]])
-   return await c.message.answer('📑 مدیریت پلن‌های قرارداد نمایندگی\\n\\nهر پلن فعال در فرم درخواست نمایندگی کاربران نمایش داده می‌شود.',reply_markup=kb(buttons))
+   return await c.message.answer('📑 مدیریت پلن‌های قرارداد نمایندگی\n\nهر پلن فعال در فرم درخواست نمایندگی کاربران نمایش داده می‌شود.',reply_markup=kb(buttons))
   if action=='repcontractadd':
    await state.clear()
    await state.update_data(rep_contract_plan_edit_id=0)
    await state.set_state(Flow.rep_contract_plan_form)
    await state.update_data(rep_contract_step='name')
-   return await c.message.answer('➕ ساخت پلن قرارداد نمایندگی\\n\\nمرحله ۱ از ۴: نام پلن را وارد کنید.\\nمثال: طلایی\\nلغو: /cancel')
+   return await c.message.answer('➕ ساخت پلن قرارداد نمایندگی\n\nمرحله ۱ از ۴: نام پلن را وارد کنید.\nمثال: طلایی\nلغو: /cancel')
   if action.startswith('repcontractedit:'):
    try: pid=int(action.split(':',1)[1])
    except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
@@ -1207,7 +1248,7 @@ async def main():
    await state.update_data(rep_contract_plan_edit_id=pid)
    await state.set_state(Flow.rep_contract_plan_form)
    await state.update_data(rep_contract_step='name')
-   return await c.message.answer(f"ویرایش پلن «{escape(p['name'])}»\\n\\nمرحله ۱ از ۴: نام جدید پلن را وارد کنید.\\nلغو: /cancel")
+   return await c.message.answer(f"ویرایش پلن «{escape(p['name'])}»\n\nمرحله ۱ از ۴: نام جدید پلن را وارد کنید.\nلغو: /cancel")
   if action.startswith('repcontracttoggle:'):
    try: pid=int(action.split(':',1)[1])
    except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
