@@ -6,6 +6,7 @@ Credentials are encrypted at rest and are never returned by list operations.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import secrets
 import sqlite3
@@ -195,15 +196,26 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             return (paid and actual == amount * 10,
                     str(data.get("track_id") or returned_id) if paid and actual == amount * 10 else "verification_failed")
         if provider == "payping":
-            ref_id = callback_data.get("refid") or callback_data.get("paymentRefId")
-            payment_code = callback_data.get("paymentCode") or callback_data.get("paymentcode") or gateway_token
+            returned = dict(callback_data)
+            nested = returned.get("data")
+            if isinstance(nested, str):
+                try:
+                    nested = json.loads(nested)
+                except (TypeError, ValueError):
+                    nested = {}
+            if isinstance(nested, dict):
+                returned.update(nested)
+            if returned.get("status") not in (None, "", "1", 1):
+                return False, "payment_not_successful"
+            ref_id = returned.get("refid") or returned.get("paymentRefId") or returned.get("paymentRefID")
+            payment_code = returned.get("paymentCode") or returned.get("paymentcode") or gateway_token
             if not ref_id or not payment_code:
                 return False, "missing_callback_reference"
             data = _json(client.post("https://api.payping.ir/v3/pay/verify",
-                headers={"Authorization": secret, "Content-Type": "application/json"},
+                headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
                 json={"paymentRefId": int(ref_id), "paymentCode": str(payment_code), "amount": amount}))
             actual = int(data.get("amount") or 0)
-            same_order = not data.get("clientRefId") or str(data.get("clientRefId")) == str(order_id)
+            same_order = str(data.get("clientRefId") or "") == str(order_id)
             ok = actual == amount and same_order
             return ok, str(data.get("paymentRefId") or ref_id) if ok else "verification_failed"
         if provider == "nextpay":
