@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 
 from app.db import SCHEMA
 from app.resellers import ensure_schema
-from app.representative_panel import linked_vpnui_credentials, panel_for_representative, list_representative_inbounds
+from app.representative_panel import linked_vpnui_credentials, panel_for_representative, list_representative_inbounds, normalize_reseller_balance, representative_reseller_balance
 from app.protocols import normalize_protocol
 from app.security import SecretBox
 
@@ -118,6 +118,46 @@ class TestRepresentativeVpnUiLink(unittest.TestCase):
         finally:
             import asyncio
             asyncio.run(panel.close())
+
+
+    def test_normalize_live_reseller_balance_uses_vpnui_byte_fields(self):
+        value = normalize_reseller_balance({
+            "isReseller": True,
+            "unlimited": False,
+            "allowanceBytes": 1024 ** 3 * 100,
+            "spentBytes": 1024 ** 3 * 10,
+            "availableBytes": 1024 ** 3 * 90,
+        })
+        self.assertEqual(value["allowance_gb"], 100)
+        self.assertEqual(value["spent_gb"], 10)
+        self.assertEqual(value["available_gb"], 90)
+        self.assertFalse(value["unlimited"])
+
+    def test_normalize_rejects_non_reseller_or_missing_balance_fields(self):
+        with self.assertRaises(ValueError):
+            normalize_reseller_balance({"isReseller": False})
+        with self.assertRaises(ValueError):
+            normalize_reseller_balance({"isReseller": True, "allowanceBytes": 100})
+
+    def test_live_balance_reads_and_closes_the_representative_panel(self):
+        class FakePanel:
+            closed = False
+            async def reseller_balance(self):
+                return {
+                    "isReseller": True, "unlimited": False,
+                    "allowanceBytes": 50 * 1024 ** 3,
+                    "spentBytes": 5 * 1024 ** 3,
+                    "availableBytes": 45 * 1024 ** 3,
+                }
+            async def close(self):
+                self.closed = True
+        fake = FakePanel()
+        with mock.patch("app.representative_panel.panel_for_representative", return_value=fake) as factory:
+            import asyncio
+            result = asyncio.run(representative_reseller_balance(SimpleNamespace(), 1))
+        factory.assert_called_once()
+        self.assertEqual(result["available_gb"], 45)
+        self.assertTrue(fake.closed)
 
 
 if __name__ == "__main__":
