@@ -5,7 +5,7 @@ from html import escape
 from .order_labels import protocol_display_label, volume_display_label
 from io import BytesIO
 from functools import wraps
-from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file
+from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file, jsonify
 ROOT=Path(__file__).resolve().parent.parent
 def dbpath():
  p=Path(os.getenv("DATABASE_PATH","./data/bot.sqlite3"))
@@ -550,7 +550,8 @@ def accounts():
   '<form method="post" action="/accounts/import" class="form-grid">'
   f'<input type="hidden" name="_csrf" value="{token()}">'
   '<div><label>سرویس / Inbound</label><select class="field" name="inbound_id" required><option value="">انتخاب سرویس از پنل</option>'+''.join(inbound_options)+'</select></div>'
-  '<div><label>Email کلاینت در VPN-UI</label><input class="field" name="email" maxlength="254" placeholder="ایمیل دقیق اکانت قدیمی" required></div>'
+  '<div class="wide"><label>جستجوی کاربر <span aria-hidden="true">🔎</span></label><input class="field" id="legacy-client-search" type="search" placeholder="نام یا ایمیل کاربر را جستجو کنید..." disabled></div>'
+   '<div class="wide"><label>انتخاب کاربر از فهرست VPN-UI</label><select class="field" id="legacy-client-email" name="email" required disabled><option value="">ابتدا سرویس را انتخاب کنید</option></select><small id="legacy-client-status" class="muted">پس از انتخاب سرویس، فهرست کاربران همان سرویس نمایش داده می‌شود.</small></div>'
   '<div><label>Telegram ID مشتری</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
   '<div><button class="btn" '+("disabled" if not inbound_options else "")+'>بررسی و واردکردن حساب</button></div></form>'
   +('<p class="flash">'+escape(inbound_error)+'</p>' if inbound_error else ('<p class="muted">سرویس‌های فعال از پنل به‌صورت خودکار بارگذاری شدند.</p>' if inbound_options else '<p class="flash">سرویس فعالی برای انتخاب از پنل دریافت نشد.</p>'))+'</section>')
@@ -566,6 +567,42 @@ def accounts():
   link_form=(f'<form method="post" action="/accounts/{aid}/link" style="display:flex;gap:4px;min-width:190px"><input type="hidden" name="_csrf" value="{token()}"><input class="field" name="telegram_id" type="number" min="1" placeholder="Telegram ID" required><button class="btn">اتصال</button></form>')
   html+=f'<tr><td>{aid}</td><td>{r["telegram_id"]}</td><td>{escape(str(r["username"]))}</td><td>{escape(protocol_display_label(r["protocol"]))}</td><td>{r["inbound_id"]}</td><td>{escape(volume_display_label(r["volume_gb"]))}</td><td>{status}</td><td>{expiry}</td><td>{actions}<br>{link_form}</td></tr>'
  return page("اشتراک‌های VPN",html+'</table></section>')
+@app.get("/accounts/import/clients/<int:inbound_id>")
+@auth
+def account_import_clients(inbound_id):
+ client=None
+ try:
+  from .config import load_config
+  from .multi_vpnui import list_all_inbounds, panel_client
+  cfg=load_config()
+  live=asyncio.run(list_all_inbounds(cfg))
+  selected=next((x for x in live if int(x.get("id") or 0)==inbound_id),None)
+  if not selected or not selected.get("enable"):
+   return jsonify(success=False,error="سرویس معتبر یا فعال نیست."),404
+  panel_id=selected.get("_panel_id")
+  client=panel_client(cfg,panel_id=int(panel_id)) if panel_id is not None else panel_client(cfg)
+  inbound=asyncio.run(client.get_inbound(inbound_id))
+  settings=inbound.get("settings",{})
+  if isinstance(settings,str):
+   try: settings=json.loads(settings)
+   except (TypeError,ValueError): settings={}
+  items=settings.get("clients",[]) if isinstance(settings,dict) else []
+  result=[]
+  for item in items if isinstance(items,list) else []:
+   if not isinstance(item,dict): continue
+   email=str(item.get("email") or "").strip()
+   if not email or len(email)>254: continue
+   comment=str(item.get("comment") or "").strip()
+   result.append({"email":email,"label":email+((" · "+comment) if comment and comment.casefold()!=email.casefold() else "")})
+  return jsonify(success=True,clients=result)
+ except Exception as exc:
+  app.logger.exception("VPN-UI client list for account import failed")
+  return jsonify(success=False,error=str(exc)[:240]),502
+ finally:
+  if client:
+   try: asyncio.run(client.close())
+   except Exception: pass
+
 @app.post("/accounts/import")
 @auth
 def account_import_existing():
