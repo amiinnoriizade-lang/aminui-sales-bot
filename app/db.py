@@ -674,7 +674,7 @@ async def add_representative_plan_order(path, uid, plan_id, username, promotion_
    try: volume=int(volume_gb if volume_gb is not None else plan['volume_gb'])
    except (TypeError,ValueError): raise ValueError('حجم انتخابی معتبر نیست.')
    minimum=int(plan['min_gb'] or 1); maximum=int(plan['max_gb'] or 0)
-   if volume<minimum or (maximum and volume>maximum): raise ValueError(f'حجم باید حداقل {minimum} گیگابایت باشد'+(f' و حداکثر {maximum} گیگابایت' if maximum else '؛ سقف ندارد.'))
+   if volume<minimum or volume>10**9 or (maximum and volume>maximum): raise ValueError(f'حجم باید حداقل {minimum} گیگابایت باشد'+(f' و حداکثر {maximum} گیگابایت' if maximum else '؛ سقف ندارد (حداکثر ورودی یک میلیارد GB).'))
    base_amount=volume*int(plan['price'])*months
   else:
    base_amount=int(plan['price'])
