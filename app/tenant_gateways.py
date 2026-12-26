@@ -219,9 +219,12 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                 return False, "gateway_token_mismatch"
             if not ref_id or not payment_code:
                 return False, "missing_callback_reference"
-            data = _json(client.post("https://api.payping.ir/v3/pay/verify",
+            response = client.post("https://api.payping.ir/v3/pay/verify",
                 headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
-                json={"paymentRefId": int(ref_id), "paymentCode": str(payment_code), "amount": amount}))
+                json={"paymentRefId": int(ref_id), "paymentCode": str(payment_code), "amount": amount})
+            if getattr(response, "status_code", 200) in (202, 502):
+                return False, "verification_pending"
+            data = _json(response)
             actual = int(data.get("amount") or 0)
             same_order = str(data.get("clientRefId") or "") == str(order_id)
             ok = actual == amount and same_order
