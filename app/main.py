@@ -614,8 +614,9 @@ async def main():
   await state.clear()
   if not ok: return await m.answer('سفارش در وضعیت مناسب نیست.')
   o=await get_order(cfg.database_path,oid)
-  caption=f"رسید سفارش #{oid}\nکاربر: {m.from_user.id}\nنام: {o['username']}\nپروتکل: {protocol_display_label(o['protocol'])}{(' '+o['transport'].upper()) if o['protocol']=='openvpn' else ''}\nمبلغ: {o['amount']:,} تومان"
-  markup=kb([[('✅ تأیید و ساخت حساب',f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
+  caption=f"رسید سفارش #{oid}\\nکاربر: {m.from_user.id}\\nنام: {o['username']}\\nنوع سفارش: {order_display_label(o)}\\nمبلغ: {o['amount']:,} تومان"
+  approval_label='✅ تأیید و افزایش حجم' if o['order_type']=='topup' else '✅ تأیید و ساخت حساب'
+  markup=kb([[(approval_label,f'approve:{oid}'),('❌ رد رسید',f'reject:{oid}')]])
   rep_tid=None
   if o['representative_id']:
    async with connect(cfg.database_path) as db:
