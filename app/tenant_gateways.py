@@ -183,6 +183,8 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
     with httpx.Client(timeout=TIMEOUT) as client:
         if provider == "idpay":
             returned_id = str(callback_data.get("id") or callback_data.get("idpay_id") or gateway_token)
+            if returned_id != str(gateway_token):
+                return False, "gateway_token_mismatch"
             returned_order = str(callback_data.get("order_id") or "")
             if returned_order and order_id is not None and returned_order != str(order_id):
                 return False, "order_mismatch"
@@ -210,6 +212,8 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
                 return False, "payment_not_successful"
             ref_id = returned.get("refid") or returned.get("paymentRefId") or returned.get("paymentRefID")
             payment_code = returned.get("paymentCode") or returned.get("paymentcode") or gateway_token
+            if str(payment_code) != str(gateway_token):
+                return False, "gateway_token_mismatch"
             if not ref_id or not payment_code:
                 return False, "missing_callback_reference"
             data = _json(client.post("https://api.payping.ir/v3/pay/verify",
@@ -221,6 +225,8 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             return ok, str(data.get("paymentRefId") or ref_id) if ok else "verification_failed"
         if provider == "nextpay":
             trans_id = str(callback_data.get("trans_id") or gateway_token)
+            if trans_id != str(gateway_token):
+                return False, "gateway_token_mismatch"
             returned_order = str(callback_data.get("order_id") or "")
             if returned_order and order_id is not None and returned_order != str(order_id):
                 return False, "order_mismatch"
@@ -232,6 +238,8 @@ def verify_tenant_gateway_payment(provider, secret, sandbox, amount_toman,
             return ok, str(data.get("Shaparak_Ref_Id") or trans_id) if ok else "verification_failed"
         if provider == "vandar":
             token = str(callback_data.get("token") or gateway_token)
+            if token != str(gateway_token):
+                return False, "gateway_token_mismatch"
             if callback_data.get("payment_status") != "OK":
                 return False, "payment_not_successful"
             data = _json(client.post("https://ipg.vandar.io/api/v3/verify",
