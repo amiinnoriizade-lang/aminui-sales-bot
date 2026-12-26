@@ -90,28 +90,32 @@ Run the repository's `update.sh` from the installed application directory as roo
 - Run only one polling instance per Telegram bot token to avoid polling conflicts.
 
 
-## Project support wallets
+## Project donation wallets
 
-**TRON (TRX / TRC20)**
-`TUqbpFe8XmL2qcEdQ77SybMU8YW5vf2qGn`
+If you find this project useful, you can support its development using any of the wallets below.
 
-**Bitcoin (BTC)**
-`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+**TRON (TRX)**
+`TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
-**Polygon**
-`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
-
-**USDT (TRC20)**
+**USDT (TRC20 network)**
 `TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
 **BNB**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-**Ethereum (ETH)**
+**Ethereum (ETH / ERC20 network)**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-Always select the exact currency and network. Transfers on the wrong network may result in permanent loss.
+**Polygon (Polygon network)**
+`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
+**Bitcoin Cash (BCH)**
+`qqds5h3ayxy5uhg2nxysu07ulkf2hpgvysmuezxad7`
+
+**Bitcoin (BTC)**
+`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+
+Always verify both the currency and network before sending. Sending funds to the wrong address or network may result in permanent loss.
 ## Full installation and setup
 
 Run on the server:
