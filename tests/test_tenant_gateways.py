@@ -86,11 +86,12 @@ class TenantGatewayTests(unittest.TestCase):
         fake = FakeClient(FakeResponse({"paymentCode": "pc-1", "url": "https://api.payping.ir/v3/pay/start/pc-1"}))
         with patch("app.tenant_gateways.httpx.Client", return_value=fake):
             token, url, _ = create_tenant_gateway_payment(
-                "payping", "rep-key", False, 12000, "https://shop.example/cb", 43
+                "payping", "rep-key", False, 12000, "https://shop.example/cb", 43, customer={"payer_identity":"09120000000","payer_name":"Test Buyer"}
             )
         self.assertEqual(token, "pc-1")
         self.assertIn("rep-key", fake.calls[0][1]["headers"]["Authorization"])
         self.assertEqual(fake.calls[0][1]["json"]["amount"], 12000)
+        self.assertEqual(fake.calls[0][1]["json"]["payerIdentity"], "09120000000")
 
     def test_nextpay_create_uses_toman_currency(self):
         fake = FakeClient(FakeResponse({"code": 0, "trans_id": "tx-1"}))
