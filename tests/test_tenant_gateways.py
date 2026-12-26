@@ -78,6 +78,8 @@ class TenantGatewayTests(unittest.TestCase):
             manager_link = create_tenant_checkout_link(self.tmp.name, 1, "idpay", "manager", 0)
             self.assertTrue(manager_link.startswith("https://shop.example/tenant-checkout/"))
             with self.assertRaises(ValueError):
+                create_tenant_checkout_link(self.tmp.name, 1, "idpay", "manager", 0)
+            with self.assertRaises(ValueError):
                 create_tenant_checkout_link(self.tmp.name, 2, "idpay", "manager", 0)
             rep_link = create_tenant_checkout_link(self.tmp.name, 2, "idpay", "representative", 17)
             self.assertTrue(rep_link.startswith("https://shop.example/tenant-checkout/"))
