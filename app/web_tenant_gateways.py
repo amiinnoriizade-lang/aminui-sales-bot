@@ -242,11 +242,11 @@ def tenant_checkout(raw_token):
                 f'<p>سفارش: #{int(row["order_id"])}</p><p>نام کاربری: {escape(str(row["username"]))}</p>'
                 f'<p><strong>مبلغ: {int(row["amount_toman"]):,} تومان</strong></p>'
                 f'<p>درگاه: {LABELS[row["provider"]][0]}</p>'
-                '<p>پس از انتقال به درگاه، تأیید نهایی فقط از API رسمی درگاه انجام می‌شود.</p>'
+                '<p>پس از انتقال به درگاه، تأیید نهایی فقط از API رسمی درگاه انجام می‌شود.</p><form method="post">'
                 + ('<div><label>نام پرداخت‌کننده</label><input class="field" name="payer_name" maxlength="100" required></div>'
                    '<div><label>شماره موبایل یا ایمیل پرداخت‌کننده</label><input class="field" name="payer_identity" maxlength="150" required></div>'
                    if row["provider"] == "payping" else '')
-                + '<form method="post"><button class="btn">انتقال به درگاه بانکی</button></form></section>')
+                + '<button class="btn">انتقال به درگاه بانکی</button></form></section>')
             return page("پرداخت سفارش", body)
         config = get_tenant_gateway_config(conn, row["owner_type"], row["owner_id"], row["provider"])
         if not config or not config["enabled"]:
