@@ -235,7 +235,7 @@ def representative_contract_plan_edit_page(plan_id):
         '<section class="glass panel"><form method="post" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         f'<div><label>نام پلن</label><input class="field" name="name" maxlength="80" value="{escape(row["name"], quote=True)}" required></div>'
-        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"><label style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="show_description" value="1" {"checked" if int(row["show_description"] or 0) else ""}> نمایش توضیحات به مشتری</label></div>'
+        f'<div><label>توضیحات</label><input class="field" name="description" maxlength="500" value="{escape(row["description"], quote=True)}"></div>'
         f'<div><label>نوع</label><select class="field" id="contract-plan-type" name="plan_type"><option value="monthly" {"selected" if row["plan_type"]=="monthly" else ""}>ماهانه نامحدود</option><option value="per_account" {"selected" if row["plan_type"]=="per_account" else ""}>تعداد اکانت</option><option value="volume" {"selected" if row["plan_type"]=="volume" else ""}>حجمی</option></select></div>'
         f'<div><label>مدت ماه</label><input class="field" type="number" name="duration_months" min="1" max="120" value="{row["duration_months"]}"></div>'
         f'<div><label>قیمت کل</label><input class="field" type="number" name="price" min="0" value="{row["price"]}"></div>'
