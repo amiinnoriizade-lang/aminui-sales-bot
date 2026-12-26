@@ -2060,7 +2060,7 @@ async def main():
    else:
     msg += "\n⚠️ همگام‌سازی اعتبار VPN-UI ناموفق است؛ مانده فعلی قابل تأیید نیست."
    msg += "\nاین عدد حجم تخصیص‌یافته از اعتبار است، نه مصرف ترافیک کاربران."
-   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
+   return await c.message.answer(msg,reply_markup=kb([[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('💳 خرید اعتبار VPN-UI','repbot:quota')],[('🎨 برند فروشگاه من','repbot:branding')],[('🔗 لینک اختصاصی','repbot:link')]]))
   if action=='orders':
    if not permission_enabled(rep,'orders.view'): return await c.message.answer('دسترسی سفارش‌ها فعال نیست.')
    items=await asyncio.to_thread(representative_orders,cfg.database_path,rid,20)
