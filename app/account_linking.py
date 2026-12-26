@@ -220,3 +220,131 @@ async def import_existing_panel_account(database_path: str, panel, secret_box,
         )
         conn.commit()
     return f"حساب قدیمی {username} با موفقیت وارد و به مشتری متصل شد (شناسه #{account_id})."
+
+
+def queue_pending_username_link(database_path: str, account_id: int, username: str,
+                                representative_id: int | None = None,
+                                actor_id: str = "admin") -> str:
+    """Queue an account link until the matching Telegram username starts the bot.
+
+    The Telegram user must explicitly confirm in the bot. Username matching is
+    not cryptographic proof of historical ownership; admins should only queue
+    usernames they have independently verified with the customer.
+    """
+    raw = str(username or "").strip()
+    if raw.startswith("@"):
+        raw = raw[1:]
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", raw):
+        raise ValueError("یوزرنیم تلگرام معتبر نیست.")
+    with closing(sqlite3.connect(database_path, timeout=10)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        account = conn.execute(
+            "SELECT id,telegram_id,representative_id,username,status FROM accounts WHERE id=?",
+            (int(account_id),),
+        ).fetchone()
+        if not account or account["status"] == "deleted":
+            raise ValueError("اکانت قابل اتصال پیدا نشد.")
+        if int(account["telegram_id"] or 0) != 0:
+            raise ValueError("این اکانت قبلاً به یک شناسه تلگرام متصل شده است.")
+        owner_rep = account["representative_id"]
+        if representative_id is not None and (
+            owner_rep is None or int(owner_rep) != int(representative_id)
+        ):
+            raise ValueError("این اکانت متعلق به نمایندگی شما نیست.")
+        conn.execute("""CREATE TABLE IF NOT EXISTS pending_account_links(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL UNIQUE,
+            username TEXT NOT NULL COLLATE NOCASE,
+            representative_id INTEGER,
+            actor_id TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending'
+              CHECK(status IN ('pending','claimed','cancelled')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            claimed_telegram_id INTEGER,
+            claimed_at TEXT
+        )""")
+        other = conn.execute(
+            "SELECT id FROM pending_account_links WHERE username=? COLLATE NOCASE AND status='pending' AND account_id<>?",
+            (raw, int(account_id)),
+        ).fetchone()
+        if other:
+            raise ValueError("برای این یوزرنیم درخواست اتصال معلق دیگری وجود دارد.")
+        conn.execute("""INSERT INTO pending_account_links
+            (account_id,username,representative_id,actor_id,status)
+            VALUES(?,?,?,?, 'pending')
+            ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,
+            representative_id=excluded.representative_id,actor_id=excluded.actor_id,
+            status='pending',claimed_telegram_id=NULL,claimed_at=NULL""",
+            (int(account_id), raw, owner_rep, str(actor_id)[:120]))
+        conn.commit()
+    return f"درخواست اتصال اکانت {account['username']} برای @{raw} ثبت شد. پس از Start کردن ربات، مشتری باید اتصال را تأیید کند."
+
+
+def pending_links_for_username(database_path: str, username: str):
+    raw = str(username or "").strip().lstrip("@")
+    if not raw:
+        return []
+    with closing(sqlite3.connect(database_path, timeout=10)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("""CREATE TABLE IF NOT EXISTS pending_account_links(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL UNIQUE,
+            username TEXT NOT NULL COLLATE NOCASE, representative_id INTEGER,
+            actor_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            claimed_telegram_id INTEGER, claimed_at TEXT)""")
+        return [dict(x) for x in conn.execute("""SELECT p.id,p.account_id,a.username AS account_username
+            FROM pending_account_links p JOIN accounts a ON a.id=p.account_id
+            WHERE p.username=? COLLATE NOCASE AND p.status='pending'
+              AND a.telegram_id=0 AND a.status<>'deleted' ORDER BY p.id""", (raw,)).fetchall()]
+
+
+def confirm_pending_username_link(database_path: str, pending_id: int,
+                                  telegram_id: int, current_username: str) -> str:
+    raw = str(current_username or "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", raw):
+        raise ValueError("یوزرنیم فعلی تلگرام در دسترس نیست؛ برای اتصال با مدیر تماس بگیرید.")
+    with closing(sqlite3.connect(database_path, timeout=10)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT p.*,a.username AS account_username,a.telegram_id AS account_owner,
+            a.status AS account_status,a.representative_id AS account_rep
+            FROM pending_account_links p JOIN accounts a ON a.id=p.account_id
+            WHERE p.id=? AND p.status='pending'""", (int(pending_id),)).fetchone()
+        if not row or row["username"].casefold() != raw.casefold():
+            raise ValueError("درخواست اتصال پیدا نشد یا یوزرنیم تلگرام با درخواست مطابقت ندارد.")
+        if int(row["account_owner"] or 0) != 0 or row["account_status"] == "deleted":
+            raise ValueError("این اکانت دیگر برای اتصال آزاد نیست.")
+        user = conn.execute("SELECT representative_id FROM users WHERE telegram_id=?",
+                            (int(telegram_id),)).fetchone()
+        if not user:
+            raise ValueError("ابتدا ربات را Start کنید.")
+        if row["representative_id"] is not None and (
+            user["representative_id"] is None or int(user["representative_id"]) != int(row["representative_id"])
+        ):
+            raise ValueError("این اکانت متعلق به مشتریان همین نمایندگی نیست.")
+        if row["representative_id"] is None and user["representative_id"] is not None:
+            raise ValueError("این اکانت متعلق به فروش مدیر اصلی نیست.")
+        busy = conn.execute("""SELECT 1 FROM orders WHERE renewal_account_id=?
+            AND status IN ('awaiting_receipt','review','processing','provisioning_unknown') LIMIT 1""",
+            (int(row["account_id"]),)).fetchone()
+        if busy:
+            raise ValueError("برای این اکانت سفارش تمدید در جریان است؛ اتصال انجام نشد.")
+        cur = conn.execute("UPDATE accounts SET telegram_id=? WHERE id=? AND telegram_id=0",
+                           (int(telegram_id), int(row["account_id"])))
+        if cur.rowcount != 1:
+            raise ValueError("اتصال هم‌زمان تغییر کرده است؛ صفحه را تازه‌سازی کنید.")
+        conn.execute("UPDATE pending_account_links SET status='claimed',claimed_telegram_id=?,claimed_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (int(telegram_id), int(pending_id)))
+        conn.execute("""CREATE TABLE IF NOT EXISTS account_link_audit(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,account_id INTEGER NOT NULL,telegram_id INTEGER NOT NULL,
+          representative_id INTEGER,actor_type TEXT NOT NULL,actor_id TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("""INSERT INTO account_link_audit
+          (account_id,telegram_id,representative_id,actor_type,actor_id)
+          VALUES(?,?,?,'customer_confirmation',?)""",
+          (int(row["account_id"]),int(telegram_id),row["representative_id"],str(telegram_id)))
+        conn.commit()
+    return f"اکانت {row['account_username']} با موفقیت به حساب تلگرام شما متصل شد."
