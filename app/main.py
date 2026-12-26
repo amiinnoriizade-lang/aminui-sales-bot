@@ -3092,6 +3092,85 @@ async def main():
    return await m.answer('متن یادآوری ذخیره شد.',reply_markup=kb([[('اتوماسیون فروش','tgops:automation')]]))
   except Exception as e: return await m.answer('متن نامعتبر است: '+escape(str(e)[:200]))
 
+ @dp.message(Command('gateways'))
+ async def telegram_gateway_list(m:Message):
+  if getattr(m.chat,'type','private')!='private':
+   return await m.answer('برای امنیت کلیدها، مدیریت درگاه فقط در گفتگوی خصوصی ربات انجام می‌شود.')
+  owner_type='manager'; owner_id=0
+  if not admin(m.from_user.id):
+   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+   if not rep: return await m.answer('فقط مدیر یا نماینده فعال می‌تواند تنظیمات درگاه را مدیریت کند.')
+   owner_type='representative'; owner_id=int(rep['id'])
+  def read_rows():
+   import sqlite3
+   conn=sqlite3.connect(cfg.database_path); conn.row_factory=sqlite3.Row
+   try: return list_tenant_gateway_configs(conn,owner_type,owner_id)
+   finally: conn.close()
+  rows=await asyncio.to_thread(read_rows)
+  labels={'idpay':'آیدی‌پی','payping':'پی‌پینگ','nextpay':'نکست‌پی','vandar':'وند‌ار'}
+  states={x['provider']:x for x in rows}
+  lines=['🏦 <b>درگاه‌های بانکی شما</b>']
+  for provider in ('idpay','payping','nextpay','vandar'):
+   row=states.get(provider)
+   status='🟢 فعال' if row and row['enabled'] else ('⚪ ثبت‌شده و غیرفعال' if row else '🔴 تنظیم‌نشده')
+   mode='آزمایشی' if row and row['sandbox'] else 'واقعی'
+   lines.append(f'{labels[provider]}: {status}'+(f' · {mode}' if row else ''))
+  lines.append('\nثبت یا تغییر کلید: /gateway PROVIDER API_KEY sandbox')
+  lines.append('فعال‌سازی واقعی: /gateway PROVIDER API_KEY live')
+  lines.append('غیرفعال‌سازی: /gateway PROVIDER off')
+  return await m.answer('\n'.join(lines))
+
+ @dp.message(Command('gateway'))
+ async def telegram_gateway_configure(m:Message):
+  if getattr(m.chat,'type','private')!='private':
+   return await m.answer('برای امنیت کلید پذیرنده، این دستور را فقط در گفتگوی خصوصی ربات اجرا کنید.')
+  parts=(m.text or '').split()
+  if len(parts) not in (3,4):
+   return await m.answer('قالب:\n/gateway idpay API_KEY sandbox\n/gateway payping API_KEY live\n/gateway nextpay API_KEY sandbox\n/gateway vandar off')
+  provider=parts[1].strip().lower()
+  if provider not in ('idpay','payping','nextpay','vandar'):
+   return await m.answer('درگاه باید یکی از idpay، payping، nextpay یا vandar باشد.')
+  owner_type='manager'; owner_id=0
+  if not admin(m.from_user.id):
+   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+   if not rep: return await m.answer('فقط مدیر یا نماینده فعال می‌تواند درگاه ثبت کند.')
+   owner_type='representative'; owner_id=int(rep['id'])
+  raw_secret=parts[2].strip()
+  sandbox=True
+  if len(parts)==4:
+   mode=parts[3].strip().lower()
+   if mode not in ('sandbox','live'):
+    return await m.answer('حالت باید sandbox یا live باشد.')
+   sandbox=(mode=='sandbox')
+  try:
+   if raw_secret.lower()=='off':
+    def disable():
+     import sqlite3
+     conn=sqlite3.connect(cfg.database_path); conn.row_factory=sqlite3.Row
+     try:
+      old=get_tenant_gateway_config(conn,owner_type,owner_id,provider)
+      if not old: raise ValueError('برای این درگاه کلیدی ثبت نشده است.')
+      save_tenant_gateway_config(conn,owner_type,owner_id,provider,old['secret'],False,old['sandbox'])
+      conn.commit()
+     finally: conn.close()
+    await asyncio.to_thread(disable)
+    return await m.answer('درگاه غیرفعال شد؛ کلید ذخیره‌شده حذف نشد.')
+   if len(raw_secret)<8 or len(raw_secret)>2000:
+    return await m.answer('کلید پذیرنده از نظر طول معتبر نیست.')
+   try: await m.delete()
+   except Exception: logging.warning('could not delete Telegram message containing gateway credential')
+   def save():
+    import sqlite3
+    conn=sqlite3.connect(cfg.database_path)
+    try:
+     save_tenant_gateway_config(conn,owner_type,owner_id,provider,raw_secret,True,sandbox)
+     conn.commit()
+    finally: conn.close()
+   await asyncio.to_thread(save)
+   return await m.answer('کلید درگاه به‌صورت رمز‌شده ذخیره و درگاه فعال شد. ابتدا پرداخت آزمایشی را بررسی کنید.')
+  except Exception as exc:
+   return await m.answer('ذخیره تنظیمات ناموفق بود: '+escape(str(exc)[:180]))
+
  # Admin tools
  @dp.message(Command('orders'))
  async def admin_orders(m:Message):
