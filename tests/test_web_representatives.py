@@ -575,6 +575,30 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("Custom 20G", 120000, 20, 3, 0))
 
+    def test_representative_per_gb_plan_accepts_zero_maximum_volume(self):
+        from unittest.mock import patch
+        inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed", "enable": True}]
+        with patch("app.web_representatives.load_config", return_value=None), patch(
+            "app.web_representatives.list_representative_inbounds",
+            new_callable=AsyncMock, return_value=inbound_rows
+        ):
+            page = self.client.get("/rep/plans")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("صفر = بدون سقف".encode(), page.data)
+            created = self.client.post("/rep/plans", data={
+                "_csrf": "test-csrf", "name": "Unlimited Volume",
+                "description": "بدون حداکثر حجم", "protocol": "vless",
+                "inbound_id": "4", "volume_gb": "0", "min_gb": "5",
+                "max_gb": "0", "months": "2", "pricing_mode": "per_gb",
+                "price": "15000",
+            })
+        self.assertEqual(created.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT min_gb,max_gb,volume_gb FROM representative_plans WHERE name='Unlimited Volume'"
+            ).fetchone()
+        self.assertEqual(row, (5, 0, 0))
+
     def test_rep_can_delete_own_plan_without_deleting_historical_orders(self):
         with sqlite3.connect(self.path) as conn:
             cur = conn.execute("""
