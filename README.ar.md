@@ -65,28 +65,32 @@ sudo journalctl -u aminui-sales-bot -f
 - شغّل نسخة polling واحدة فقط لكل رمز بوت تيليجرام لتجنب تعارضات polling.
 
 
-## محافظ دعم المشروع
+## محافظ التبرع لدعم المشروع
 
-**TRON (TRX / شبكة TRC20)**
-`TUqbpFe8XmL2qcEdQ77SybMU8YW5vf2qGn`
+إذا كان هذا المشروع مفيداً لك، يمكنك دعم تطويره باستخدام أي من المحافظ التالية.
 
-**Bitcoin (BTC)**
-`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+**TRON (TRX)**
+`TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
-**Polygon**
-`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
-
-**USDT (TRC20)**
+**USDT (شبكة TRC20)**
 `TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
 **BNB**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-**Ethereum (ETH)**
+**Ethereum (ETH / شبكة ERC20)**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-يرجى اختيار العملة والشبكة الصحيحتين تماماً؛ التحويل عبر شبكة خاطئة قد يؤدي إلى فقدان الأموال.
+**Polygon (شبكة Polygon)**
+`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
+**Bitcoin Cash (BCH)**
+`qqds5h3ayxy5uhg2nxysu07ulkf2hpgvysmuezxad7`
+
+**Bitcoin (BTC)**
+`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+
+يرجى التأكد من العملة والشبكة قبل الإرسال. قد يؤدي الإرسال إلى عنوان أو شبكة خاطئة إلى فقدان الأموال نهائياً.
 ## التثبيت الكامل
 
 نفّذ الأوامر التالية على الخادم:
