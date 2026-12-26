@@ -632,6 +632,11 @@ async def main():
      f'شماره کارت: <code>{escape(str(method["card_number"]))}</code>\n'
      f'به نام: <b>{escape(str(method["cardholder"]))}</b>\n{escape(str(method["instructions"]))}\n\n'
      'پس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+   if parts[1]=='gateway' and len(parts)==4:
+    provider=parts[3]
+    link=await asyncio.to_thread(create_tenant_checkout_link,cfg.database_path,oid,provider,'representative',int(rep['id']))
+    await c.answer()
+    return await c.message.answer(f'برای پرداخت سفارش #{oid} از لینک امن زیر استفاده کنید:\n{escape(link)}')
    if parts[1]=='crypto' and len(parts)==4:
     method_id=int(parts[3])
     async with connect(cfg.database_path) as db:
