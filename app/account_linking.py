@@ -2,10 +2,45 @@
 from __future__ import annotations
 
 import sqlite3
+import re
 from contextlib import closing
 
 
-def link_existing_account(database_path: str, account_id: int, telegram_id: int,
+def resolve_telegram_identity(database_path: str, identity: str | int,
+                              representative_id: int | None = None) -> int:
+    """Resolve a numeric Telegram ID or an already-known Telegram username."""
+    raw = str(identity or "").strip()
+    if raw.startswith("@"):
+        raw = raw[1:].strip()
+    if raw.isdigit():
+        telegram_id = int(raw)
+        if telegram_id > 0:
+            return telegram_id
+        raise ValueError("Telegram ID باید بزرگ‌تر از صفر باشد.")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", raw):
+        raise ValueError("آیدی تلگرام معتبر نیست؛ شناسه عددی یا @username وارد کنید.")
+    with closing(sqlite3.connect(database_path, timeout=10)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT telegram_id,representative_id FROM users WHERE username=? COLLATE NOCASE",
+            (raw,),
+        ).fetchall()
+    if not rows:
+        raise ValueError(
+            "این username هنوز در ربات شناخته نشده است. مشتری باید یک‌بار ربات را Start کند و سپس دوباره تلاش کنید."
+        )
+    if len(rows) != 1:
+        raise ValueError("این username به‌صورت یکتا در کاربران ثبت نشده است؛ از شناسه عددی استفاده کنید.")
+    user = rows[0]
+    if representative_id is not None and (
+        user["representative_id"] is None
+        or int(user["representative_id"]) != int(representative_id)
+    ):
+        raise ValueError("این مشتری به نمایندگی شما تعلق ندارد.")
+    return int(user["telegram_id"])
+
+
+def link_existing_account(database_path: str, account_id: int, telegram_id: str | int,
                           representative_id: int | None = None) -> str:
     """Attach an unassigned account to an existing Telegram customer.
 
@@ -13,7 +48,7 @@ def link_existing_account(database_path: str, account_id: int, telegram_id: int,
     different Telegram ID is never silently reassigned.
     """
     account_id = int(account_id)
-    telegram_id = int(telegram_id)
+    telegram_id = resolve_telegram_identity(database_path, telegram_id, representative_id)
     if account_id <= 0 or telegram_id <= 0:
         raise ValueError("شناسه حساب یا تلگرام معتبر نیست.")
 
@@ -81,7 +116,7 @@ def link_existing_account(database_path: str, account_id: int, telegram_id: int,
 
 async def import_existing_panel_account(database_path: str, panel, secret_box,
                                         inbound_id: int, email: str,
-                                        telegram_id: int,
+                                        telegram_id: str | int,
                                         representative_id: int | None = None,
                                         panel_id: int | None = None) -> str:
     """Import one exact existing VPN-UI client without changing it in the panel."""
@@ -89,7 +124,7 @@ async def import_existing_panel_account(database_path: str, panel, secret_box,
     from .protocols import IDENTITY_FIELD, normalize_protocol, SUPPORTED_PROTOCOLS
 
     inbound_id = int(inbound_id)
-    telegram_id = int(telegram_id)
+    telegram_id = resolve_telegram_identity(database_path, telegram_id, representative_id)
     email = str(email or "").strip()
     if inbound_id <= 0 or telegram_id <= 0 or not email or len(email) > 254:
         raise ValueError("Inbound، ایمیل یا Telegram ID معتبر نیست.")

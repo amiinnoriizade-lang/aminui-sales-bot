@@ -1533,7 +1533,7 @@ def representative_accounts():
         '<input type="hidden" name="inbound_id" id="rep-legacy-client-inbound">'
         '<div class="wide"><label>جستجوی کاربر <span aria-hidden="true">🔎</span></label><input class="field" id="rep-legacy-client-search" type="search" placeholder="نام یا ایمیل کاربر را جستجو کنید..." disabled></div>'
         '<div class="wide"><label>انتخاب کاربر از فهرست VPN-UI</label><select class="field" id="rep-legacy-client-email" name="email" required disabled><option value="">در حال بارگذاری فهرست اکانت‌ها...</option></select><small id="rep-legacy-client-status" class="muted">فهرست همه کاربران پس از بارگذاری پنل نمایش داده می‌شود.</small></div>'
-        '<div><label>Telegram ID مشتری شما</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
+        '<div><label>Telegram ID مشتری شما</label><input class="field" name="telegram_id" type="text" placeholder="123456789 یا @username" required></div>'
         '<div><button class="btn">بررسی و واردکردن حساب</button></div></form>'
         '<p class="muted">برای پیدا کردن سریع‌تر، بخشی از ایمیل یا نام کاربر را جستجو کنید.</p>'
         '</section>'
@@ -1552,7 +1552,7 @@ def representative_accounts():
         link_form = (
             f'<form method="post" action="/rep/accounts/{row["id"]}/link" style="display:flex;gap:4px;min-width:190px">'
             f'<input type="hidden" name="_csrf" value="{token()}">'
-            '<input class="field" name="telegram_id" type="number" min="1" placeholder="Telegram ID" required>'
+            '<input class="field" name="telegram_id" type="text" placeholder="ID یا @username" required>'
             '<button class="btn">اتصال</button></form>'
         )
         body += (
@@ -1619,7 +1619,7 @@ def representative_account_import():
         from .security import SecretBox
         cfg = load_config()
         inbound_id = int(request.form.get("inbound_id", "0"))
-        telegram_id = int(request.form.get("telegram_id", "0"))
+        telegram_id = request.form.get("telegram_id", "").strip()
         email = request.form.get("email", "").strip()
         from .representative_panel import panel_for_representative, list_representative_inbounds
         available = asyncio.run(list_representative_inbounds(cfg, _rep_id()))
@@ -1655,7 +1655,7 @@ def representative_account_link(account_id):
         abort(403)
     try:
         from .account_linking import link_existing_account
-        telegram_id = int(request.form.get("telegram_id", "0"))
+        telegram_id = request.form.get("telegram_id", "").strip()
         message = link_existing_account(
             str(dbpath()), account_id, telegram_id, representative_id=_rep_id()
         )
