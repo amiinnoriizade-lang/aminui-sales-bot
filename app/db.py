@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS representative_plans(
  protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL,
  volume_gb INTEGER NOT NULL CHECK(volume_gb>=0),
  months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
- min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1), max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb>=min_gb),
+ min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1), max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb=0 OR max_gb>=min_gb),
  pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),
  price INTEGER NOT NULL CHECK(price>0),
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
@@ -188,6 +188,35 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  rep_plan_sql_row=await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_plans'")).fetchone()
+  rep_plan_sql="".join(str(rep_plan_sql_row[0] if rep_plan_sql_row else "").split()).lower()
+  rep_plan_cols={r['name'] for r in await (await db.execute("PRAGMA table_info(representative_plans)")).fetchall()}
+  if "description" not in rep_plan_cols:
+   await db.execute("ALTER TABLE representative_plans ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+  if "min_gb" not in rep_plan_cols:
+   await db.execute("ALTER TABLE representative_plans ADD COLUMN min_gb INTEGER NOT NULL DEFAULT 1")
+  if "max_gb" not in rep_plan_cols:
+   await db.execute("ALTER TABLE representative_plans ADD COLUMN max_gb INTEGER NOT NULL DEFAULT 10000")
+  if rep_plan_sql and "max_gb=0or" not in rep_plan_sql:
+   rep_plan_cols={r['name'] for r in await (await db.execute("PRAGMA table_info(representative_plans)")).fetchall()}
+   await db.execute("ALTER TABLE representative_plans RENAME TO representative_plans_legacy")
+   await db.execute("""CREATE TABLE representative_plans(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,representative_id INTEGER NOT NULL,
+    name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',protocol TEXT NOT NULL,inbound_id INTEGER NOT NULL,
+    volume_gb INTEGER NOT NULL CHECK(volume_gb>=0),months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
+    min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb=0 OR max_gb>=min_gb),
+    pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),price INTEGER NOT NULL CHECK(price>0),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(representative_id,name COLLATE NOCASE))""")
+   copy_columns=("id","representative_id","name","description","protocol","inbound_id","volume_gb","months",
+                 "min_gb","max_gb","pricing_mode","price","enabled","created_at","updated_at")
+   defaults={"description":"''","min_gb":"1","max_gb":"10000","enabled":"1",
+             "created_at":"CURRENT_TIMESTAMP","updated_at":"CURRENT_TIMESTAMP"}
+   select_expr=[column if column in rep_plan_cols else defaults[column] for column in copy_columns]
+   await db.execute("INSERT INTO representative_plans ("+",".join(copy_columns)+") SELECT "+",".join(select_expr)+" FROM representative_plans_legacy")
+   await db.execute("DROP TABLE representative_plans_legacy")
+   await db.execute("CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog ON representative_plans(representative_id,enabled,id)")
   # Expand legacy representative contract plans to include volume contracts.
   contract_sql_row = await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_contract_plans'")).fetchone()
   contract_sql = "".join(str(contract_sql_row[0] if contract_sql_row else "").split()).lower()
