@@ -411,7 +411,7 @@ def submit_representative_application(path: str, telegram_id: int, full_name: st
                 conn.rollback()
                 raise ValueError("پلن نمایندگی انتخاب‌شده دیگر فعال نیست؛ دوباره درخواست دهید.")
             if selected_plan["plan_type"] == "per_account":
-                if not int(selected_plan["min_accounts"]) <= int(requested_quantity) <= int(selected_plan["max_accounts"]):
+                if int(requested_quantity) < int(selected_plan["min_accounts"]) or (int(selected_plan["max_accounts"] or 0) > 0 and int(requested_quantity) > int(selected_plan["max_accounts"])):
                     conn.rollback()
                     raise ValueError("تعداد اکانت در محدوده پلن نمایندگی نیست.")
             elif selected_plan["plan_type"] == "volume":
@@ -505,7 +505,7 @@ def review_representative_application(path: str, application_id: int, approve: b
                 if plan["plan_type"] == "monthly":
                     quantity, amount = 1, int(plan["price"])
                 elif plan["plan_type"] == "per_account":
-                    if not int(plan["min_accounts"]) <= quantity <= int(plan["max_accounts"]):
+                    if quantity < int(plan["min_accounts"]) or (int(plan["max_accounts"] or 0) > 0 and quantity > int(plan["max_accounts"])):
                         conn.rollback()
                         raise ValueError("تعداد درخواستی با محدوده فعلی پلن نمایندگی سازگار نیست.")
                     amount = int(plan["price_per_account"]) * quantity
