@@ -730,6 +730,36 @@ async def finish_order(path,oid,identity,account_values):
    base_amount=excluded.base_amount,sale_amount=excluded.sale_amount,profit=excluded.profit,status='paid'""",(oid,))
   await db.execute("UPDATE representative_crypto_payments SET status='paid',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='verified'",(oid,))
   await db.commit()
+async def finish_topup(path, order_id, account_id, gigabytes):
+ async with connect(path) as db:
+  await db.execute('BEGIN IMMEDIATE')
+  order=await (await db.execute(
+   "SELECT * FROM orders WHERE id=? AND status='processing' AND order_type='topup' AND renewal_account_id=?",
+   (int(order_id),int(account_id))
+  )).fetchone()
+  account=await (await db.execute(
+   "SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",
+   (int(account_id),int(order['telegram_id']) if order else 0)
+  )).fetchone()
+  if not order or not account or int(order['topup_gb'] or 0)!=int(gigabytes):
+   raise ValueError('وضعیت سفارش افزایش حجم یا حساب مقصد تغییر کرده است.')
+  new_volume=int(account['volume_gb'] or 0)+int(gigabytes)
+  await db.execute("UPDATE accounts SET volume_gb=? WHERE id=?",(new_volume,int(account_id)))
+  await db.execute("UPDATE orders SET status='paid',panel_client_id='topped_up',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(int(order_id),))
+  await _cancel_payment_reminders(db,int(order_id))
+  await db.execute("""INSERT OR IGNORE INTO payment_reconciliations
+   (order_id,telegram_id,amount,method,receipt_file_id,status,reconciled_by)
+   SELECT id,telegram_id,amount,'manual_receipt',receipt_file_id,
+    CASE WHEN receipt_file_id IS NULL THEN 'needs_review' ELSE 'matched' END,
+    'topup_success' FROM orders WHERE id=?""",(int(order_id),))
+  await db.execute("""INSERT INTO representative_ledger(representative_id,order_id,base_amount,sale_amount,profit,status)
+   SELECT representative_id,id,amount,amount,0,'paid' FROM orders
+   WHERE id=? AND representative_id IS NOT NULL
+   ON CONFLICT(order_id) DO UPDATE SET sale_amount=excluded.sale_amount,status='paid'""",(int(order_id),))
+  await db.execute("UPDATE representative_crypto_payments SET status='paid',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='verified'",(int(order_id),))
+  await db.commit()
+
+
 async def release_order_for_retry(path,oid,err):
  async with connect(path) as db:
   cur=await db.execute("UPDATE orders SET status='review',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'",(err[:500],oid))
