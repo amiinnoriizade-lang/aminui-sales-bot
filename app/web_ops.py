@@ -109,8 +109,14 @@ async def _approve_order_async(order_id):
                     validate_openvpn_transport(inbound, existing["transport"])
                     profile = await panel.download_openvpn_profile(
                         existing["inbound_id"], existing["transport"])
-                write_started = True
                 if order["order_type"] == "topup":
+                    # Resolve delivery details before the remote quota write so a
+                    # formatting/download error cannot happen after the order is paid.
+                    connection, filename, file_content = await get_connection_details(
+                        panel, cfg, existing["protocol"], inbound, existing["username"],
+                        box.dec(existing["credential_enc"]), existing["panel_identity"],
+                        existing["transport"])
+                    write_started = True
                     new_volume = await topup_panel_account(
                         panel, existing, order["topup_gb"])
                     await finish_topup(
@@ -118,15 +124,16 @@ async def _approve_order_async(order_id):
                     expiry = int(existing["expiry_ms"] or 0)
                     delivery_note = f"\nحجم جدید: {new_volume} GB"
                 else:
+                    write_started = True
                     expiry = await renew_panel_account(
                         panel, existing, order["months"], order["volume_gb"])
+                    connection, filename, file_content = await get_connection_details(
+                        panel, cfg, existing["protocol"], inbound, existing["username"],
+                        box.dec(existing["credential_enc"]), existing["panel_identity"],
+                        existing["transport"])
                     await finish_renewal(cfg.database_path, order_id, existing["id"],
                                          expiry, order["volume_gb"])
                     delivery_note = ""
-                connection, filename, file_content = await get_connection_details(
-                    panel, cfg, existing["protocol"], inbound, existing["username"],
-                    box.dec(existing["credential_enc"]), existing["panel_identity"],
-                    existing["transport"])
                 credential = box.dec(existing["credential_enc"])
                 transport = existing["transport"]
                 username = existing["username"]
