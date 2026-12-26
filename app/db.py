@@ -5,7 +5,7 @@ import aiosqlite, json
 SCHEMA='''
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
-CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', catalog_owner_representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER, paid_at TEXT, representative_plan_id INTEGER);
 CREATE TABLE IF NOT EXISTS sales_automation_jobs(
  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, telegram_id INTEGER NOT NULL,
@@ -337,6 +337,20 @@ async def init_db(path,plans,inbounds=None):
   cols={r['name'] for r in await (await db.execute('PRAGMA table_info(orders)')).fetchall()}
   if 'renewal_account_id' not in cols:
    await db.execute('ALTER TABLE orders ADD COLUMN renewal_account_id INTEGER')
+  if 'representative_plan_id' not in cols:
+   await db.execute('ALTER TABLE orders ADD COLUMN representative_plan_id INTEGER')
+  plan_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(plans)')).fetchall()}
+  if 'catalog_owner_representative_id' not in plan_cols:
+   await db.execute('ALTER TABLE plans ADD COLUMN catalog_owner_representative_id INTEGER')
+  await db.execute("""UPDATE plans AS p SET catalog_owner_representative_id=(
+    SELECT COALESCE(ro.representative_id,ru.representative_id) FROM orders ro
+    LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id WHERE ro.plan_code=p.code
+    AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL))
+    ORDER BY ro.id DESC LIMIT 1) WHERE p.catalog_owner_representative_id IS NULL
+    AND EXISTS(SELECT 1 FROM orders ro LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id
+      WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
+    AND NOT EXISTS(SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
+      WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))""")
   cur=await db.execute('SELECT COUNT(*) n FROM plans'); n=(await cur.fetchone())['n']
   if not n:
    for p in plans:
@@ -382,9 +396,12 @@ async def customer_referral_stats(path,uid):
   return {"total":int(row['total'] or 0),"rewarded":int(row['rewarded'] or 0),"balance":int(wallet['balance'] if wallet else 0),"earned":int(earned['total'] or 0)}
 async def plans(path):
  async with connect(path) as db:
-  return await (await db.execute("""SELECT p.* FROM plans p WHERE p.enabled=1 AND (
-   NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
-   OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
+  return await (await db.execute("""SELECT p.* FROM plans p WHERE p.enabled=1
+   AND p.catalog_owner_representative_id IS NULL AND (
+   NOT EXISTS (SELECT 1 FROM orders ro LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id
+    WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
+   OR EXISTS (SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
+    WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))
   ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
 async def _representative_price(db,uid,base_amount,plan_code=None,protocol=None,inbound_id=None):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
@@ -798,9 +815,12 @@ async def recent_orders(path,uid):
 async def all_plans(path):
  async with connect(path) as db:
   return await (await db.execute("""SELECT p.* FROM plans p WHERE
-   NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
-   OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
-   ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
+   p.catalog_owner_representative_id IS NULL AND (
+   NOT EXISTS (SELECT 1 FROM orders ro LEFT JOIN users ru ON ru.telegram_id=ro.telegram_id
+    WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
+   OR EXISTS (SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
+    WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))
+   ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
 async def set_plan_enabled(path,code,enabled):
  async with connect(path) as db:
   cur=await db.execute('UPDATE plans SET enabled=? WHERE code=?',(1 if enabled else 0,code)); await db.commit(); return cur.rowcount
@@ -844,7 +864,7 @@ async def update_dynamic_service(path,code,field,value):
 async def delete_dynamic_service(path,code):
  # Keep the service row so historical orders and audit context are never lost.
  return await update_dynamic_service(path,code,'enabled',0)
-async def add_custom_order(path,uid,service_code,volume,username,inbound,promotion_code=None):
+async def add_custom_order(path,uid,service_code,volume,username,inbound,promotion_code=None,representative_id=None):
  import re
  if type(uid) is not int or uid <= 0: raise ValueError('شناسه کاربر معتبر نیست')
  if type(inbound) is not int or inbound <= 0: raise ValueError('شناسه ورودی پنل معتبر نیست')
@@ -855,6 +875,10 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   await db.execute('BEGIN IMMEDIATE')
   row=await (await db.execute('SELECT * FROM dynamic_services WHERE code=? AND enabled=1',(service_code,))).fetchone()
   if not row: raise ValueError('سرویس در دسترس نیست')
+  if representative_id is not None:
+   rep=await (await db.execute('SELECT id FROM representatives WHERE id=? AND active=1',(int(representative_id),))).fetchone()
+   if not rep: raise ValueError('نمایندگی ربات فروش فعال نیست')
+   await db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(int(representative_id),uid))
   if row['inbound_id'] and int(row['inbound_id']) != inbound: raise ValueError('Inbound این سرویس تغییر کرده؛ دوباره خرید را شروع کنید')
   if row['protocol'] not in SUPPORTED_PROTOCOLS: raise ValueError('پروتکل در آداپتورهای فروش پشتیبانی نمی‌شود')
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
@@ -869,11 +893,14 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   if await (await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))).fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است')
   if await (await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))).fetchone(): raise ValueError('این نام کاربری در سفارش دیگری رزرو شده است')
   owner=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
-  # Dynamic orders from representatives are snapshots on the order itself; never
-  # publish their generated plan codes into the main administrator catalog.
-  if not owner or owner['representative_id'] is None:
-   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES(?,?,?,?,?,?,1,?,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport,description=excluded.description',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport'],row['description']))
-  cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],uid))
+  # The actual Telegram bot is authoritative for sales made through a
+  # representative's dedicated storefront; otherwise use saved referral ownership.
+  owner_id=int(representative_id) if representative_id is not None else (
+   int(owner['representative_id']) if owner and owner['representative_id'] is not None else None)
+  # Representative dynamic plans are order snapshots, not manager catalog entries.
+  if owner_id is None:
+   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description,catalog_owner_representative_id) VALUES(?,?,?,?,?,?,1,?,?,NULL) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport,description=excluded.description,catalog_owner_representative_id=NULL',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport'],row['description']))
+  cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],owner_id))
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
   await _enqueue_payment_reminders(db,cur.lastrowid,uid)
   await db.commit()

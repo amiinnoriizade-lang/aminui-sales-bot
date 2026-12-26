@@ -122,6 +122,50 @@ class TestDB(unittest.TestCase):
    os.unlink(f)
   asyncio.run(go())
 
+
+ def test_dedicated_representative_bot_sale_is_attributed_without_prior_user_assignment(self):
+  async def go():
+   from app.db import connect,add_custom_order,all_plans
+   f=tempfile.mktemp(); await init_db(f,[])
+   await add_dynamic_service(f,'rep-storefront','vless',1,100,1,20,7)
+   async with connect(f) as db:
+    await db.execute("""INSERT INTO representatives
+     (username,password_hash,display_name,referral_code,allowed_protocols_json,allowed_inbounds_json)
+     VALUES('bot-rep','hash','Bot Rep','bot-rep-code','[]','[]')""")
+    await db.execute("INSERT INTO users(telegram_id,username) VALUES(8100,'new-bot-customer')")
+    await db.commit()
+   oid,_=await add_custom_order(f,8100,'rep-storefront',2,'repbotuser',7,representative_id=1)
+   async with connect(f) as db:
+    order=await (await db.execute("SELECT representative_id FROM orders WHERE id=?",(oid,))).fetchone()
+    user=await (await db.execute("SELECT representative_id FROM users WHERE telegram_id=8100")).fetchone()
+    self.assertEqual(order['representative_id'],1)
+    self.assertEqual(user['representative_id'],1)
+   self.assertEqual(len(await all_plans(f)),0)
+   os.unlink(f)
+  asyncio.run(go())
+
+ def test_legacy_representative_order_is_hidden_using_customer_assignment(self):
+  async def go():
+   from app.db import connect,all_plans,plans
+   f=tempfile.mktemp(); await init_db(f,[])
+   async with connect(f) as db:
+    await db.execute("""INSERT INTO representatives
+     (username,password_hash,display_name,referral_code)
+     VALUES('legacy-rep','hash','Legacy Rep','legacy-rep-code')""")
+    await db.execute("INSERT INTO users(telegram_id,username,representative_id) VALUES(8200,'legacy-customer',1)")
+    await db.execute("""INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price)
+     VALUES('dyn-legacy-rep','vless',7,2,1,200)""")
+    # Old releases could leave representative_id NULL on an order even when
+    # the customer was already assigned to a representative.
+    await db.execute("""INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,
+     volume_gb,months,amount,base_amount,status,representative_id)
+     VALUES(8200,'dyn-legacy-rep','legacy-user','vless',7,2,1,200,200,'paid',NULL)""")
+    await db.commit()
+   self.assertEqual(len(await all_plans(f)),0)
+   self.assertEqual(len(await plans(f)),0)
+   os.unlink(f)
+  asyncio.run(go())
+
  def test_legacy_dynamic_services_migrate_without_losing_rows(self):
   async def go():
    f=tempfile.mktemp()

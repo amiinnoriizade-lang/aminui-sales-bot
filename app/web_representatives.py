@@ -10,7 +10,7 @@ from html import escape
 
 from flask import abort, flash, redirect, request, session, jsonify
 
-from .web import app, auth, check, db, dbpath, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds
+from .web import app, auth, check, db, dbpath, page, token, _revoke_current_security_session, run_receipt_download, fetch_live_inbounds, ensure_plan_catalog_schema, manager_plan_catalog_filter
 from .web_ops import run_approve_order, run_reject_order
 from .representative_finance import (
     ensure_finance_schema, wallet_balance, available_balance, adjust_wallet,
@@ -2224,6 +2224,7 @@ def representative_finance_request():
 def representative_price_book(rep_id):
     with closing(db()) as conn:
         ensure_schema(conn)
+        ensure_plan_catalog_schema(conn)
         rep = conn.execute(
             "SELECT id,display_name FROM representatives WHERE id=?", (rep_id,)
         ).fetchone()
@@ -2234,15 +2235,8 @@ def representative_price_book(rep_id):
             (rep_id,),
         ).fetchall()
         plans = conn.execute(
-            """SELECT p.code,p.protocol,p.volume_gb,p.months FROM plans p
-            WHERE NOT EXISTS (
-                SELECT 1 FROM orders ro
-                WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL
-            ) OR EXISTS (
-                SELECT 1 FROM orders mo
-                WHERE mo.plan_code=p.code AND mo.representative_id IS NULL
-            )
-            ORDER BY p.code LIMIT 500"""
+            "SELECT p.code,p.protocol,p.volume_gb,p.months FROM plans p WHERE "
+            + manager_plan_catalog_filter("p") + " ORDER BY p.code LIMIT 500"
         ).fetchall()
     plan_codes = ", ".join(row["code"] for row in plans)
     plan_options = "".join(
@@ -2294,14 +2288,12 @@ def representative_price_book_save(rep_id):
             raise ValueError("محدوده یا مبلغ قیمت اختصاصی نامعتبر است.")
         with closing(db()) as conn:
             ensure_schema(conn)
+            ensure_plan_catalog_schema(conn)
             if not conn.execute("SELECT 1 FROM representatives WHERE id=?", (rep_id,)).fetchone():
                 abort(404)
             if scope_type == "plan":
                 if not conn.execute(
-                    """SELECT 1 FROM plans p WHERE p.code=? AND (
-                        NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
-                        OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
-                    )""",
+                    "SELECT 1 FROM plans p WHERE p.code=? AND " + manager_plan_catalog_filter("p"),
                     (scope_key,),
                 ).fetchone():
                     raise ValueError("کد پلن در کاتالوگ مدیر پیدا نشد.")

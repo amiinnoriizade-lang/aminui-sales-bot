@@ -3,6 +3,7 @@ from pathlib import Path
 from contextlib import closing
 from html import escape
 from .order_labels import protocol_display_label, volume_display_label
+from .plan_catalog import ensure_plan_catalog_schema, manager_plan_catalog_filter
 from io import BytesIO
 from functools import wraps
 from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file, jsonify
@@ -643,11 +644,11 @@ def account_link_customer(account_id):
 @auth
 def plans():
  with closing(db()) as c:
-  order_columns={row["name"] for row in c.execute("PRAGMA table_info(orders)").fetchall()}
-  if "representative_id" in order_columns:
-   rows=c.execute("""select p.* from plans p where not exists (select 1 from orders ro where ro.plan_code=p.code and ro.representative_id is not null) or exists (select 1 from orders mo where mo.plan_code=p.code and mo.representative_id is null) order by p.protocol,p.months,p.volume_gb""").fetchall()
-  else:
-   rows=c.execute("select * from plans order by protocol,months,volume_gb").fetchall()
+  ensure_plan_catalog_schema(c)
+  rows=c.execute(
+   "SELECT p.* FROM plans p WHERE " + manager_plan_catalog_filter("p") +
+   " ORDER BY p.protocol,p.months,p.volume_gb"
+  ).fetchall()
  inbound_error=None
  try:
   all_inbounds=live_plan_inbounds()

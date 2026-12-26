@@ -71,6 +71,16 @@ class RepresentativeTelegramBotTests(unittest.TestCase):
         self.assertEqual(selected, "rep_shop")
         self.assertEqual(referral_link(selected, "REF123"), "https://t.me/rep_shop?start=ref_REF123")
 
+    def test_referral_link_prefers_registered_dedicated_bot_even_from_main_menu(self):
+        import asyncio
+        from app.representative_bots import representative_referral_link
+        dedicated = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(username="dedicated_shop_bot")))
+        main = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(username="main_sales_bot")))
+        link = asyncio.run(representative_referral_link({7: dedicated}, 7, main, "REP-CODE-9"))
+        self.assertEqual(link, "https://t.me/dedicated_shop_bot?start=ref_REP-CODE-9")
+        fallback = asyncio.run(representative_referral_link({}, 7, main, "REP-CODE-9"))
+        self.assertEqual(fallback, "https://t.me/main_sales_bot?start=ref_REP-CODE-9")
+
     def test_unlink_removes_only_bot_connection(self):
         with sqlite3.connect(self.path) as conn:
             conn.execute("INSERT INTO representative_telegram_bots(representative_id,bot_id,bot_username,token_enc) VALUES(1,123,'rep','encrypted')")
