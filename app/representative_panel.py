@@ -38,6 +38,47 @@ def panel_for_representative(cfg, representative_id: int) -> VPNUIClient:
     )
 
 
+def normalize_reseller_balance(obj: dict) -> dict:
+    """Normalize VPN-UI's authoritative reseller balance (all byte values)."""
+    if not isinstance(obj, dict) or obj.get("isReseller") is not True:
+        raise ValueError("حساب VPN-UI نماینده فروش فعال نیست.")
+    unlimited = obj.get("unlimited") is True
+    fields = ("allowanceBytes", "spentBytes", "availableBytes")
+    values = {}
+    for key in fields:
+        value = obj.get(key)
+        if isinstance(value, bool):
+            raise ValueError("ساختار اعتبار حجمی VPN-UI نامعتبر است.")
+        try:
+            number = int(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("ساختار اعتبار حجمی VPN-UI نامعتبر است.")
+        if number < 0:
+            raise ValueError("مقدار اعتبار حجمی VPN-UI منفی است.")
+        values[key] = number
+    unit = 1024 ** 3
+    return {
+        "is_reseller": True,
+        "unlimited": unlimited,
+        "allowance_bytes": values["allowanceBytes"],
+        "spent_bytes": values["spentBytes"],
+        "available_bytes": values["availableBytes"],
+        "allowance_gb": values["allowanceBytes"] / unit,
+        "spent_gb": values["spentBytes"] / unit,
+        "available_gb": values["availableBytes"] / unit,
+    }
+
+
+async def representative_reseller_balance(cfg, representative_id: int) -> dict:
+    """Read the live, shared allocation balance from the representative's VPN-UI login."""
+    client = panel_for_representative(cfg, int(representative_id))
+    try:
+        payload = await client.reseller_balance()
+        return normalize_reseller_balance(payload)
+    finally:
+        await client.close()
+
+
 async def list_representative_inbounds(cfg, representative_id: int):
     """Return live Inbounds visible to this representative's own VPN-UI reseller login."""
     from .protocols import normalize_protocol
