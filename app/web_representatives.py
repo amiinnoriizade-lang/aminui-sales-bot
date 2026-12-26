@@ -1514,7 +1514,17 @@ def representative_accounts():
             "SELECT * FROM accounts WHERE representative_id=? ORDER BY id DESC LIMIT 300",
             (_rep_id(),),
         ).fetchall()
-    body = '<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
+    body = (
+        '<section class="glass panel"><h3>واردکردن حساب قدیمی از VPN-UI نمایندگی</h3>'
+        '<p class="muted">Email دقیق کلاینت، Inbound و Telegram ID مشتری خودتان را وارد کنید. ابتدا مشتری باید ربات اختصاصی را Start کرده باشد.</p>'
+        '<form method="post" action="/rep/accounts/import" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        '<div><label>Inbound ID</label><input class="field" name="inbound_id" type="number" min="1" required></div>'
+        '<div><label>Email کلاینت در VPN-UI</label><input class="field" name="email" maxlength="254" required></div>'
+        '<div><label>Telegram ID مشتری</label><input class="field" name="telegram_id" type="number" min="1" required></div>'
+        '<div><button class="btn">بررسی و واردکردن حساب</button></div></form></section>'
+        '<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
+    )
     for row in rows:
         expiry = "بدون انقضا" if not row["expiry_ms"] else __import__("datetime").datetime.fromtimestamp(row["expiry_ms"]/1000).strftime("%Y-%m-%d %H:%M")
         actions = "—"
@@ -1538,6 +1548,43 @@ def representative_accounts():
             f'<td>{escape(str(row["status"]))}</td><td>{expiry}</td><td>{actions}<br>{link_form}</td></tr>'
         )
     return _rep_page("اشتراک‌های نمایندگی", body + "</table></section>")
+
+
+@app.post("/rep/accounts/import")
+@rep_auth
+def representative_account_import():
+    check()
+    if not _can("accounts.manage"):
+        abort(403)
+    client = None
+    try:
+        from .account_linking import import_existing_panel_account
+        from .security import SecretBox
+        cfg = load_config()
+        inbound_id = int(request.form.get("inbound_id", "0"))
+        telegram_id = int(request.form.get("telegram_id", "0"))
+        email = request.form.get("email", "").strip()
+        client = __import__(
+            "app.representative_panel", fromlist=["panel_for_representative"]
+        ).panel_for_representative(cfg, _rep_id())
+        import asyncio
+        message = asyncio.run(import_existing_panel_account(
+            cfg.database_path, client, SecretBox(cfg.encryption_key),
+            inbound_id, email, telegram_id, representative_id=_rep_id(),
+            panel_id=None,
+        ))
+        flash(message)
+    except Exception as exc:
+        app.logger.exception("representative legacy VPN-UI account import failed")
+        flash(str(exc)[:300])
+    finally:
+        if client:
+            try:
+                import asyncio
+                asyncio.run(client.close())
+            except Exception:
+                pass
+    return redirect("/rep/accounts")
 
 
 @app.post("/rep/accounts/<int:account_id>/link")
