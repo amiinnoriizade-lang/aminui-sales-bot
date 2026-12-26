@@ -242,7 +242,8 @@ async def main():
   if plan['plan_type'] in ('per_account','volume'):
    await state.set_state(Flow.rep_application_quantity)
    if plan['plan_type']=='per_account':
-    prompt=f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\nحداکثر: {plan['max_accounts']}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه."
+    cap=f"حداکثر: {plan['max_accounts']}" if int(plan['max_accounts'] or 0) else "حداکثر: بدون سقف"
+    prompt=f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\n{cap}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه."
    else:
     cap=f"حداکثر: {plan['max_gb']} GB" if int(plan['max_gb'] or 0) else "حداکثر: بدون سقف"
     prompt=f"حجم موردنیاز را به GB وارد کنید.\nحداقل: {plan['min_gb']} GB\n{cap}\nنرخ هر GB در ماه: {int(plan['price_per_gb_month']):,} تومان\nمدت: {plan['duration_months']} ماه."
@@ -257,8 +258,8 @@ async def main():
   if not raw.isdigit(): return await m.answer('تعداد را فقط به‌صورت عدد وارد کنید.')
   data=await state.get_data()
   quantity=int(raw)
-  if data.get('rep_contract_plan_type')=='per_account' and (quantity<int(data.get('rep_contract_min',1)) or quantity>int(data.get('rep_contract_max',1))):
-   return await m.answer(f"تعداد باید بین {data.get('rep_contract_min')} تا {data.get('rep_contract_max')} باشد.")
+  if data.get('rep_contract_plan_type')=='per_account' and (quantity<int(data.get('rep_contract_min',1)) or (int(data.get('rep_contract_max',0) or 0)>0 and quantity>int(data.get('rep_contract_max',0)))):
+   return await m.answer(f"تعداد باید حداقل {data.get('rep_contract_min')} باشد"+(f" و حداکثر {data.get('rep_contract_max')}." if int(data.get('rep_contract_max',0) or 0)>0 else "؛ سقف ندارد."))
   if data.get('rep_contract_plan_type')=='volume':
    maximum=int(data.get('rep_contract_max_gb',0) or 0)
    if quantity<int(data.get('rep_contract_min_gb',1)) or (maximum and quantity>maximum):
@@ -432,7 +433,7 @@ async def main():
   volume=int(raw); data=await state.get_data(); svcs=await dynamic_services(cfg.database_path)
   svc=next((x for x in svcs if x['code']==data.get('service_code')),None)
   if not svc: await state.clear(); return await m.answer('سرویس دیگر فعال نیست؛ دوباره خرید را شروع کنید.')
-  if volume<svc['min_gb'] or volume>svc['max_gb']: return await m.answer(f"حجم باید بین {svc['min_gb']} تا {svc['max_gb']} گیگ باشد.")
+  if volume<svc['min_gb'] or (int(svc['max_gb'] or 0)>0 and volume>int(svc['max_gb'])) or volume>10**9: return await m.answer(f"حجم باید حداقل {svc['min_gb']} گیگ باشد"+(f" و حداکثر {svc['max_gb']} گیگ." if int(svc['max_gb'] or 0)>0 else "؛ سقف ندارد (حداکثر ورودی یک میلیارد GB)."))
   amount=volume*svc['rate']*svc['months']
   await state.update_data(volume_gb=volume,estimated_amount=amount)
   await state.set_state(Flow.username)
@@ -476,7 +477,7 @@ async def main():
      quota_row=await (await db.execute("SELECT max_actual_usage_gb FROM representatives WHERE id=?",(int(rep_context['id']),))).fetchone()
      quota_accounts=await (await db.execute("SELECT panel_id,panel_identity FROM accounts WHERE representative_id=? AND status='active'",(int(rep_context['id']),))).fetchall()
     actual_limit=quota_row['max_actual_usage_gb'] if quota_row else None
-    if actual_limit is not None:
+    if actual_limit is not None and int(actual_limit or 0)>0:
      from .multi_vpnui import panel_client
      semaphore=asyncio.Semaphore(5)
      async def read_rep_usage(account):
@@ -1489,7 +1490,7 @@ async def main():
   if action.startswith('svc:'):
    code=action.split(':',1)[1]; rows=await dynamic_services(cfg.database_path,False); x=next((z for z in rows if z['code']==code),None)
    if not x: return await c.message.answer('سرویس پیدا نشد.')
-   return await c.message.answer(f"{protocol_display_label(x['protocol'])} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگابایت\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
+   return await c.message.answer(f"{protocol_display_label(x['protocol'])} {x['transport'].upper() if x['protocol']=='openvpn' else ''} | Inbound #{x['inbound_id']} | {x['months']} ماه\nقیمت هر گیگ در ماه: {x['rate']:,}\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb']) if int(x['max_gb'] or 0)>0 else 'بدون سقف'} گیگابایت\nوضعیت: {'فعال' if x['enabled'] else 'غیرفعال'}\nتوضیحات: {escape(str(x['description'] or 'ثبت نشده'))}",reply_markup=kb([[('📝 ویرایش توضیحات','admin:svcedit:description:'+code)],[('🌐 تغییر Inbound','admin:svcedit:inbound:'+code),('📅 تغییر مدت','admin:svcedit:months:'+code)],[('🔀 تغییر TCP/UDP','admin:svcedit:transport:'+code)],[('💵 تغییر قیمت هر گیگ','admin:svcedit:rate:'+code)],[('⬇️ حداقل حجم','admin:svcedit:min_gb:'+code),('⬆️ حداکثر حجم','admin:svcedit:max_gb:'+code)],[(('🔴 غیرفعال' if x['enabled'] else '🟢 فعال'),'admin:svctoggle:'+code)],[('🗑 حذف سرویس','admin:svcdel:'+code)],[('⬅️ بازگشت','admin:services')]]))
   if action.startswith('svcrate:'):
    code=action.split(':',1)[1]; await state.update_data(edit_service=code); await state.set_state(Flow.svc_rate); return await c.message.answer('قیمت جدید هر گیگابایت برای هر ماه را به تومان وارد کنید:')
   if action.startswith('svcedit:'):
@@ -1517,7 +1518,7 @@ async def main():
    await state.clear()
    await state.update_data(edit_service=code,edit_field=field)
    await state.set_state(states[field])
-   prompts={'months':'مدت جدید را بین ۱ تا ۳۶ ماه وارد کنید:','rate':'قیمت جدید هر گیگ در هر ماه را به تومان وارد کنید:','min_gb':'حداقل حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:','max_gb':'حداکثر حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:','description':'توضیحات جدید را تا ۱۰۰۰ نویسه ارسال کنید. برای پاک‌کردن توضیحات /clear را بفرستید:'}
+   prompts={'months':'مدت جدید را بین ۱ تا ۳۶ ماه وارد کنید:','rate':'قیمت جدید هر گیگ در هر ماه را به تومان وارد کنید:','min_gb':'حداقل حجم جدید را بین ۱ تا ۱۰۰۰ گیگ وارد کنید:','max_gb':'حداکثر حجم جدید را بین ۰ تا ۱۰۰۰ گیگ وارد کنید؛ صفر یعنی بدون سقف:','description':'توضیحات جدید را تا ۱۰۰۰ نویسه ارسال کنید. برای پاک‌کردن توضیحات /clear را بفرستید:'}
    return await c.message.answer(prompts[field])
   if action.startswith('svcsetinbound:'):
    parts=action.split(':')
@@ -1831,9 +1832,9 @@ async def main():
   if not admin(m.from_user.id):
    await state.clear(); return await m.answer('دسترسی ندارید.')
   t=(m.text or '').strip()
-  if not t.isdigit() or not 1 <= int(t) <= 1000: return await m.answer('حداکثر حجم باید بین ۱ تا ۱۰۰۰ گیگ باشد.')
+  if not t.isdigit() or not 0 <= int(t) <= 1000: return await m.answer('حداکثر حجم باید بین ۰ تا ۱۰۰۰ گیگ باشد؛ صفر یعنی بدون سقف.')
   d=await state.get_data(); x=d['newsvc']; x['max_gb']=int(t)
-  if x['max_gb']<x['min_gb']: return await m.answer('حداکثر حجم نباید کمتر از حداقل باشد.')
+  if x['max_gb'] and x['max_gb']<x['min_gb']: return await m.answer('حداکثر حجم باید صفر یا برابر/بزرگ‌تر از حداقل باشد.')
   await state.update_data(newsvc=x); await state.set_state(Flow.svc_description)
   return await m.answer('توضیحات سرویس را ارسال کنید (حداکثر ۱۰۰۰ نویسه). برای بدون توضیح بودن، فقط - را بفرستید:')
  @dp.message(Flow.svc_description)
@@ -1848,7 +1849,7 @@ async def main():
   import secrets
   code='svc'+secrets.token_hex(4)
   await add_dynamic_service(cfg.database_path,code,x['protocol'],x['months'],x['rate'],x['min_gb'],x['max_gb'],x.get('inbound_id',0),x.get('transport','udp'),description); await state.clear()
-  await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb'])} گیگابایت",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
+  await m.answer(f"سرویس ساخته شد.\nInbound: #{x.get('inbound_id',0)}\nپروتکل: {protocol_display_label(x['protocol'])}{(' '+x.get('transport','udp').upper()) if x['protocol']=='openvpn' else ''}\nمدت: {x['months']} ماه\nهر گیگ در ماه: {x['rate']:,} تومان\nمحدوده حجم: {persian_number(x['min_gb'])} تا {persian_number(x['max_gb']) if int(x['max_gb'] or 0)>0 else 'بدون سقف'} گیگابایت",reply_markup=kb([[('📦 مدیریت سرویس‌ها','admin:services')],[('⚙️ منوی مدیریت','admin:home')]]))
 
  @dp.message(Flow.svc_edit_description)
  async def save_service_description(m:Message,state):
@@ -1870,7 +1871,7 @@ async def main():
   if not raw.isdigit():
    return await m.answer('لطفاً فقط عدد ارسال کنید.')
   value=int(raw)
-  limits={'months':(1,36),'rate':(1,10000000),'min_gb':(1,1000),'max_gb':(1,1000)}
+  limits={'months':(1,36),'rate':(1,10000000),'min_gb':(1,1000),'max_gb':(0,1000)}
   low,high=limits[field]
   if not low <= value <= high:
    return await m.answer(f'مقدار باید بین {low} و {high} باشد.')
@@ -1881,9 +1882,9 @@ async def main():
   if not x:
    await state.clear()
    return await m.answer('سرویس پیدا نشد.')
-  if field=='min_gb' and value>x['max_gb']:
+  if field=='min_gb' and int(x['max_gb'] or 0)>0 and value>int(x['max_gb']):
    return await m.answer('حداقل حجم نمی‌تواند از حداکثر حجم بیشتر باشد.')
-  if field=='max_gb' and value<x['min_gb']:
+  if field=='max_gb' and value!=0 and value<x['min_gb']:
    return await m.answer('حداکثر حجم نمی‌تواند از حداقل حجم کمتر باشد.')
   n=await update_dynamic_service(cfg.database_path,code,field,value)
   await state.clear()
@@ -2377,14 +2378,14 @@ async def main():
   if not 1<=value<=10000: return await m.answer('حداقل حجم باید بین 1 تا 10000 باشد.')
   await state.update_data(rep_plan_min_gb=value)
   await state.set_state(Flow.rep_plan_max)
-  return await m.answer('حداکثر حجم قابل انتخاب مشتری را به GB وارد کنید.')
+  return await m.answer('حداکثر حجم قابل انتخاب مشتری را به GB وارد کنید؛ برای بدون سقف عدد ۰ را بفرستید.')
 
  @dp.message(Flow.rep_plan_max)
  async def representative_plan_max_input(m:Message,state):
   try: value=int((m.text or '').strip())
   except ValueError: return await m.answer('حداکثر حجم را به عدد GB وارد کنید.')
   data=await state.get_data(); minimum=int(data.get('rep_plan_min_gb',1))
-  if not minimum<=value<=10000: return await m.answer(f'حداکثر حجم باید بین {minimum} تا 10000 باشد.')
+  if value<0 or value>10000 or (value and value<minimum): return await m.answer(f'حداکثر حجم باید صفر یا بین {minimum} تا 10000 باشد.')
   await state.update_data(rep_plan_max_gb=value,rep_plan_volume=value)
   await state.set_state(Flow.rep_plan_months)
   return await m.answer('مدت اعتبار پلن را به ماه وارد کنید. مثال: 1')
@@ -2593,12 +2594,12 @@ async def main():
     minimum=int(raw)
     if not 1<=minimum<=100000: raise ValueError('حداقل تعداد باید بین ۱ تا ۱۰۰۰۰۰ باشد.')
     await state.update_data(rep_contract_min=minimum,rep_contract_step='maximum')
-    return await m.answer('حداکثر تعداد اکانت در قرارداد را وارد کنید.\nمثال: ۵۰')
+    return await m.answer('حداکثر تعداد اکانت در قرارداد را وارد کنید؛ برای بدون سقف عدد ۰ را بفرستید.\nمثال: ۵۰')
    elif step=='maximum':
     maximum=int(raw)
     latest=await state.get_data()
     minimum=int(latest.get('rep_contract_min',0))
-    if not minimum<=maximum<=100000: raise ValueError('حداکثر باید برابر یا بیشتر از حداقل و حداکثر ۱۰۰۰۰۰ باشد.')
+    if maximum<0 or maximum>100000 or (maximum and maximum<minimum): raise ValueError('حداکثر باید صفر یا برابر/بزرگ‌تر از حداقل و حداکثر ۱۰۰۰۰۰ باشد.')
     await state.update_data(rep_contract_max=maximum,rep_contract_price=0,rep_contract_step='confirm')
    elif step!='confirm':
     raise ValueError('مرحله ورود اطلاعات نامعتبر است؛ عملیات را لغو و دوباره شروع کنید.')
