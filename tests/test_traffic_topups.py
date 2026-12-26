@@ -123,7 +123,7 @@ class TestTopupPanelMutation(unittest.IsolatedAsyncioTestCase):
         panel = FakePanel()
         account = {
             "inbound_id": 3, "protocol": "vless",
-            "panel_identity": "uuid-1", "volume_gb": 10,
+            "panel_identity": "uuid-1", "volume_gb": 10, "expiry_ms": 1900000000000,
         }
         new_volume = await topup_panel_account(panel, account, 5)
         updated = panel.updated[2]
@@ -142,7 +142,7 @@ class TestTopupPanelMutation(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError("zero-quota/unlimited account must never be modified")
         panel = FakePanel()
         account = {"inbound_id": 3, "protocol": "vless", "panel_identity": "uuid-1", "volume_gb": 0, "expiry_ms": 1900000000000}
-        with self.assertRaisesRegex(Exception, "سقف حجم اکانت حجمی"):
+        with self.assertRaisesRegex(Exception, "فقط برای اکانت‌های حجمی"):
             await topup_panel_account(panel, account, 5)
 
     async def test_unlimited_or_missing_client_is_not_modified(self):
@@ -153,7 +153,7 @@ class TestTopupPanelMutation(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError("must not write unlimited account")
 
         account = {"inbound_id": 3, "protocol": "vless", "panel_identity": "uuid-1", "volume_gb": 0, "expiry_ms": 0}
-        with self.assertRaisesRegex(Exception, "نامحدود"):
+        with self.assertRaisesRegex(Exception, "فقط برای اکانت‌های حجمی"):
             await topup_panel_account(FakePanel(), account, 1)
 
 
