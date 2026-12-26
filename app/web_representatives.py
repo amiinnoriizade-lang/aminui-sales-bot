@@ -100,7 +100,8 @@ def _rep_page(title, body):
         '<a href="/rep">◈ داشبورد</a>'
         '<a href="/rep/orders">▤ سفارش‌های من</a>'
         '<a href="/rep/customers">♙ مشتریان من</a>'
-        '<a href="/rep/accounts">⌁ اشتراک‌های من</a>'
+        '<a href="/rep/accounts">⌁ اشتراک‌های من</a>
+        '<a href="/rep/traffic-topups">➕ قیمت افزایش حجم</a>''
         '<a href="/rep/plans">▦ پلن‌های من</a>'
         '<a href="/rep/payments">💳 روش پرداخت</a>'
         '<a href="/rep/finance">💰 کیف پول و تسویه</a>'
@@ -2530,3 +2531,58 @@ def representative_bot_self_unlink():
     remove_representative_bot(dbpath(), _rep_id())
     flash("اتصال ربات اختصاصی قطع شد. برای اعمال تغییر، سرویس ربات را restart کنید.")
     return redirect("/rep/telegram-bot")
+
+
+@app.get("/rep/traffic-topups")
+@rep_auth
+def representative_traffic_topups():
+    if not _can("accounts.manage"):
+        abort(403)
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT price_rules_json FROM representatives WHERE id=?",
+            (_rep_id(),),
+        ).fetchone()
+    try:
+        rules = json.loads(row["price_rules_json"] or "{}") if row else {}
+    except (TypeError, ValueError):
+        rules = {}
+    price = int(rules.get("topup_price_per_gb") or 0)
+    body = (
+        '<section class="glass panel"><h2>قیمت افزایش حجم اکانت</h2>'
+        '<p>این قیمت فقط برای مشتریان و اکانت‌های همین نمایندگی استفاده می‌شود و مستقل از قیمت مدیر اصلی است.</p>'
+        '<form method="post" class="form-grid">'
+        f'<input type="hidden" name="_csrf" value="{token()}">'
+        f'<div><label>قیمت هر گیگابایت (تومان)</label><input class="field" type="number" name="price_per_gb" min="1" max="1000000000000" step="1" value="{price or ""}" required></div>'
+        '<div><button class="btn">ذخیره قیمت هر گیگ</button></div></form></section>'
+    )
+    return _rep_page("قیمت افزایش حجم", body)
+
+
+@app.post("/rep/traffic-topups")
+@rep_auth
+def representative_traffic_topups_save():
+    check()
+    if not _can("accounts.manage"):
+        abort(403)
+    try:
+        price = int(request.form.get("price_per_gb", "0"))
+        if not 1 <= price <= 10**12:
+            raise ValueError("قیمت هر گیگ باید عددی مثبت و معتبر باشد.")
+        with closing(db()) as conn:
+            row = conn.execute(
+                "SELECT price_rules_json FROM representatives WHERE id=?",
+                (_rep_id(),),
+            ).fetchone()
+            rules = json.loads(row["price_rules_json"] or "{}") if row else {}
+            rules["topup_price_per_gb"] = price
+            conn.execute(
+                "UPDATE representatives SET price_rules_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (json.dumps(rules, ensure_ascii=False), _rep_id()),
+            )
+            conn.commit()
+        flash("قیمت هر گیگ افزایش حجم ذخیره شد.")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        flash(str(exc)[:250])
+    return redirect("/rep/traffic-topups")
+
