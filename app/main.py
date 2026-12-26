@@ -378,7 +378,7 @@ async def main():
    if description:
     guide.append(f"• <b>{escape(protocol_display_label(svc['protocol']))}{(' '+escape(svc['transport'].upper())) if svc['protocol']=='openvpn' else ''} · سرویس حجمی · {persian_number(svc['months'])} ماه</b>\n{escape(description)}")
   for p in ps:
-   if int(p.get('show_description',0) or 0)!=1: continue
+   if int(p['show_description'] or 0)!=1: continue
    description=str(p['description'] or '').strip()
    if not description: continue
    volume='نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}"
