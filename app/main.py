@@ -10,6 +10,7 @@ from html import escape
 from .config import load_config
 from .db import *
 from .traffic_topups import create_topup_order, topup_price_per_gb
+from .representative_quota import options as rep_quota_options, create_order as create_rep_quota_order, attach_receipt as attach_rep_quota_receipt, approve_order as approve_rep_quota_order, reject_order as reject_rep_quota_order
 from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
 from .service import create_panel_account,render_connection,add_months_ms,gb_bytes,renew_panel_account,validate_openvpn_transport,get_connection_details
@@ -32,7 +33,7 @@ from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 from .representative_bots import load_bots, representative_for_bot, representative_referral_link, BotProxy, BotContextMiddleware
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
-class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State()
+class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State(); rep_quota_amount=State(); rep_quota_receipt=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
@@ -1437,6 +1438,28 @@ async def main():
   if action.startswith('svcdelconfirm:'):
    code=action.split(':',1)[1]; n=await delete_dynamic_service(cfg.database_path,code)
    return await c.message.answer('سرویس غیرفعال شد؛ سوابق آن حفظ شدند.' if n else 'سرویس پیدا نشد.',reply_markup=kb([[('مدیریت سرویس‌ها','admin:services')]]))
+  if action=='quota':
+   try:
+    opt=await asyncio.to_thread(rep_quota_options,cfg.database_path)
+    rows=[]
+    if opt['custom_enabled']: rows.append([('خرید حجم دلخواه','repbot:quota_custom')])
+    for p in opt['packages']: rows.append([(f"{p['name']} · {p['volume_gb']} GB · {int(p['price_toman']):,} تومان",f"repbot:quota_pkg:{p['id']}")])
+    rows.append([('بازگشت','repbot:home')])
+    if not opt['custom_enabled'] and not opt['packages']: return await c.message.answer('مدیر هنوز قیمت یا بسته خرید اعتبار تعریف نکرده است.')
+    return await c.message.answer(f"خرید اعتبار Reseller VPN-UI\nقیمت هر GB: {opt['price_per_gb']:,} تومان\nمحدوده خرید دلخواه: {opt['min_gb']} تا {opt['max_gb']} GB\nاین اعتبار به سهمیه فروش خود شما اضافه می‌شود، نه به اکانت مشتری.",reply_markup=kb(rows))
+   except Exception as exc: return await c.message.answer('دریافت شرایط خرید ناموفق بود: '+escape(str(exc)[:200]))
+  if action=='quota_custom':
+   opt=await asyncio.to_thread(rep_quota_options,cfg.database_path)
+   if not opt['custom_enabled']: return await c.message.answer('خرید حجم دلخواه فعال نیست.')
+   await state.set_state(Flow.rep_quota_amount)
+   return await c.message.answer(f"حجم موردنظر را به GB و عدد صحیح وارد کنید (حداقل {opt['min_gb']}، حداکثر {opt['max_gb']}). لغو: /cancel")
+  if action.startswith('quota_pkg:'):
+   try: package_id=int(action.split(':',1)[1])
+   except ValueError: return await c.message.answer('شناسه بسته نامعتبر است.')
+   try:
+    oid,info=await asyncio.to_thread(create_rep_quota_order,cfg.database_path,rid,None,package_id)
+    return await send_rep_quota_payment(c.message,oid,info,state)
+   except Exception as exc: return await c.message.answer('ثبت سفارش اعتبار ناموفق بود: '+escape(str(exc)[:220]))
   if action=='plans':
    rows=await all_plans(cfg.database_path); buttons=[]
    for p in rows:
@@ -1996,7 +2019,7 @@ async def main():
  async def representative_command(m:Message):
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
   if not rep: return await m.answer('حساب نمایندگی فعالی به تلگرام شما متصل نیست. با مدیر فروشگاه تماس بگیرید.')
-  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('🔗 لینک اختصاصی','repbot:link')]]))
+  await m.answer('🏢 پنل نماینده',reply_markup=kb([[('📊 داشبورد','repbot:home')],[('🎨 برند فروشگاه من','repbot:branding')],[('📦 سفارش‌ها','repbot:orders'),('👥 مشتریان','repbot:customers')],[('🧾 اشتراک‌ها','repbot:accounts'),('💳 کیف پول','repbot:finance')],[('📈 عملکرد','repbot:performance'),('🏷 قیمت‌نامه','repbot:prices')],[('🧩 پلن‌های من','repbot:plans')],[('💳 خرید اعتبار VPN-UI','repbot:quota')],[('🔗 لینک اختصاصی','repbot:link')]]))
 
  @dp.callback_query(F.data.startswith('repbot:'))
  async def representative_bot_menu(c:CallbackQuery,state):
@@ -2100,6 +2123,73 @@ async def main():
   if action=='link':
    link=await representative_referral_link(rep_bot_map,rid,c.bot,rep['referral_code'])
    return await c.message.answer(f"🔗 لینک اختصاصی شما:\n<code>{link}</code>",reply_markup=kb([[('بازگشت','repbot:home')]]))
+
+ async def send_rep_quota_payment(message,oid,info,state):
+  card=await get_setting(cfg.database_path,'card_number',cfg.card_number)
+  holder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
+  instructions=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
+  digits=''.join(x for x in str(card) if x.isdigit())
+  if len(digits)!=16 or not str(holder).strip(): raise ValueError('مدیر هنوز شماره کارت و نام صاحب کارت را تنظیم نکرده است.')
+  await state.update_data(rep_quota_order_id=int(oid)); await state.set_state(Flow.rep_quota_receipt)
+  return await message.answer(f"سفارش خرید اعتبار #{oid}\nحجم: <b>{info['volume_gb']} GB</b>\nمبلغ: <b>{info['amount']:,} تومان</b>\nشماره کارت مدیر: <code>{escape(str(card))}</code>\nبه نام: <b>{escape(str(holder))}</b>\n{escape(str(instructions))}\nپس از پرداخت، تصویر رسید را همین‌جا ارسال کنید. لغو: /cancel")
+
+ @dp.message(Flow.rep_quota_amount)
+ async def representative_quota_amount(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
+   await state.clear(); return await m.answer('خرید اعتبار لغو شد.')
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep: await state.clear(); return await m.answer('حساب نمایندگی فعال پیدا نشد.')
+  try:
+   oid,info=await asyncio.to_thread(create_rep_quota_order,cfg.database_path,int(rep['id']),raw,None)
+   return await send_rep_quota_payment(m,oid,info,state)
+  except Exception as exc: return await m.answer('ثبت سفارش ناموفق بود: '+escape(str(exc)[:220]))
+
+ @dp.message(Flow.rep_quota_receipt,F.photo)
+ async def representative_quota_receipt(m:Message,state):
+  data=await state.get_data(); oid=int(data.get('rep_quota_order_id') or 0)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+  if not rep: await state.clear(); return await m.answer('حساب نمایندگی فعال پیدا نشد.')
+  try:
+   await asyncio.to_thread(attach_rep_quota_receipt,cfg.database_path,oid,int(rep['id']),m.photo[-1].file_id,m.caption or '')
+   await state.clear()
+   caption=f"درخواست خرید اعتبار #{oid}\nنماینده: {escape(rep['display_name'])}\nرسید پیوست است. با تأیید، حجم به Reseller در VPN-UI شارژ می‌شود."
+   for admin_id in cfg.admin_ids:
+    try: await bot.send_photo(admin_id,m.photo[-1].file_id,caption=caption,reply_markup=kb([[('✅ تأیید و شارژ VPN-UI',f'repquota:approve:{oid}')],[('❌ رد درخواست',f'repquota:reject:{oid}')]]))
+    except Exception: logging.exception('Could not notify manager about reseller quota order %s',oid)
+   return await m.answer('رسید ثبت شد و برای مدیر ارسال شد. پس از تأیید، اعتبار VPN-UI شما افزایش می‌یابد.')
+  except Exception as exc: return await m.answer('ثبت رسید ناموفق بود: '+escape(str(exc)[:220]))
+
+ @dp.message(Flow.rep_quota_receipt)
+ async def representative_quota_receipt_other(m:Message,state):
+  if (m.text or '').strip()=='/cancel':
+   await state.clear(); return await m.answer('فرایند ارسال رسید لغو شد؛ سفارش در انتظار رسید باقی می‌ماند.')
+  return await m.answer('لطفاً تصویر رسید پرداخت را به‌صورت عکس ارسال کنید یا /cancel بزنید.')
+
+ @dp.callback_query(F.data.startswith('repquota:'))
+ async def manager_review_rep_quota(c:CallbackQuery):
+  await c.answer()
+  if not admin(c.from_user.id): return await c.message.answer('فقط مدیر اصلی اجازه بررسی این سفارش را دارد.')
+  parts=c.data.split(':')
+  if len(parts)!=3 or not parts[2].isdigit(): return await c.message.answer('شناسه سفارش نامعتبر است.')
+  oid=int(parts[2])
+  try:
+   if parts[1]=='approve':
+    result=await approve_rep_quota_order(cfg.database_path,oid,str(c.from_user.id))
+    msg=f"پرداخت تأیید شد و {result['volume_gb']} GB به اعتبار Reseller در VPN-UI اضافه شد."
+   elif parts[1]=='reject':
+    await asyncio.to_thread(reject_rep_quota_order,cfg.database_path,oid,str(c.from_user.id),'رد توسط مدیر')
+    msg='درخواست خرید اعتبار رد شد.'
+   else: return await c.message.answer('عملیات نامعتبر است.')
+   try: await c.message.edit_caption((c.message.caption or '')+'\n\n'+msg,reply_markup=None)
+   except Exception: pass
+   async with connect(cfg.database_path) as db:
+    q=await (await db.execute("SELECT r.telegram_id FROM representative_quota_orders q JOIN representatives r ON r.id=q.representative_id WHERE q.id=?",(oid,))).fetchone()
+   if q and q['telegram_id']: await bot.send_message(int(q['telegram_id']),msg)
+   return await c.message.answer(msg)
+  except Exception as exc:
+   logging.exception('Representative reseller quota review failed for order %s',oid)
+   return await c.message.answer('بررسی/شارژ انجام نشد: '+escape(str(exc)[:250]))
 
  @dp.callback_query(F.data.startswith('repplan:'))
  async def representative_plan_actions(c:CallbackQuery,state):
