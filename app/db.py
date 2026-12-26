@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_finance_adjustments_type ON finance_adjustments(e
 
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
-CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)));
+CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), discount_from_gb INTEGER NOT NULL DEFAULT 0, discount_rate INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS support_messages(
  id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL,
  created_at TEXT DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL DEFAULT 'open',
@@ -253,6 +253,11 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN transport TEXT NOT NULL DEFAULT 'udp'")
   if 'description' not in service_cols:
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+  if 'discount_from_gb' not in service_cols:
+   await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_from_gb INTEGER NOT NULL DEFAULT 0")
+  if 'discount_rate' not in service_cols:
+   await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_rate INTEGER NOT NULL DEFAULT 0")
+  await db.execute("UPDATE dynamic_services SET discount_from_gb=50,discount_rate=7500 WHERE rate=10000 AND discount_from_gb=0 AND discount_rate=0")
   dynamic_sql_row=await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='dynamic_services'")).fetchone()
   dynamic_sql="".join(str(dynamic_sql_row[0] if dynamic_sql_row else "").split()).lower()
   if dynamic_sql and "max_gb=0or" not in dynamic_sql:
@@ -963,13 +968,14 @@ async def dynamic_services(path, enabled_only=True):
  async with connect(path) as db:
   q='SELECT * FROM dynamic_services'+(' WHERE enabled=1' if enabled_only else '')+' ORDER BY protocol,months'
   return await (await db.execute(q)).fetchall()
-async def add_dynamic_service(path,code,protocol,months,rate,min_gb,max_gb,inbound_id=0,transport='udp',description=''):
- description=str(description or '').strip()
+async def add_dynamic_service(path,code,protocol,months,rate,min_gb,max_gb,inbound_id=0,transport='udp',description='',discount_from_gb=0,discount_rate=0):
+ description=str(description or '').strip(); discount_from_gb=int(discount_from_gb or 0); discount_rate=int(discount_rate or 0)
  if len(description)>1000: raise ValueError('توضیحات سرویس حداکثر ۱۰۰۰ نویسه است')
+ if discount_from_gb<0 or discount_rate<0 or (discount_from_gb==0 and discount_rate!=0) or (discount_from_gb>0 and not 1<=discount_rate<rate): raise ValueError('آستانه تخفیف و نرخ تخفیفی معتبر نیستند')
  async with connect(path) as db:
-  await db.execute('INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,transport,description) VALUES(?,?,?,?,?,?,?,?,?)',(code,protocol,inbound_id,months,rate,min_gb,max_gb,transport,description)); await db.commit()
+  await db.execute('INSERT INTO dynamic_services(code,protocol,inbound_id,months,rate,min_gb,max_gb,transport,description,discount_from_gb,discount_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(code,protocol,inbound_id,months,rate,min_gb,max_gb,transport,description,discount_from_gb,discount_rate)); await db.commit()
 async def update_dynamic_service(path,code,field,value):
- if field not in ('protocol','inbound_id','months','rate','min_gb','max_gb','enabled','transport','description'): raise ValueError('invalid field')
+ if field not in ('protocol','inbound_id','months','rate','min_gb','max_gb','enabled','transport','description','discount_from_gb','discount_rate'): raise ValueError('invalid field')
  if field=='description':
   value=str(value or '').strip()
   if len(value)>1000: raise ValueError('توضیحات سرویس حداکثر ۱۰۰۰ نویسه است')
@@ -998,7 +1004,9 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
   if type(row['rate']) is not int or not 1 <= row['rate'] <= 10000000: raise ValueError('قیمت سرویس نامعتبر است')
   if volume < row['min_gb'] or (int(row['max_gb'] or 0)>0 and volume > int(row['max_gb'])): raise ValueError('حجم خارج از محدوده مجاز است')
-  base_amount=volume*row['rate']*row['months']
+  discount_from=int(row['discount_from_gb'] or 0); discount_rate=int(row['discount_rate'] or 0)
+  effective_rate=discount_rate if discount_from>0 and discount_rate>0 and volume>=discount_from else int(row['rate'])
+  base_amount=volume*effective_rate*row['months']
   plan_code=f"dyn-{row['id']}-{volume}-{row['months']}"
   price=await _representative_price(db,uid,base_amount,plan_code=plan_code,protocol=row['protocol'],inbound_id=inbound)
   price,promo=await _promotion_price(db,uid,price,promotion_code)
@@ -1018,7 +1026,7 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
   await _enqueue_payment_reminders(db,cur.lastrowid,uid)
   await db.commit()
-  return cur.lastrowid,{'discount_amount':promo[1] if promo else 0,'protocol':row['protocol'],'volume_gb':volume,'months':row['months'],'price':price,'base_price':base_amount,'rate':row['rate'],'transport':row['transport']}
+  return cur.lastrowid,{'discount_amount':promo[1] if promo else 0,'protocol':row['protocol'],'volume_gb':volume,'months':row['months'],'price':price,'base_price':base_amount,'rate':effective_rate,'base_rate':row['rate'],'discount_from_gb':discount_from,'discount_rate':discount_rate,'transport':row['transport']}
 
 
 async def add_renewal_order(path,uid,account_id,plan_code):
