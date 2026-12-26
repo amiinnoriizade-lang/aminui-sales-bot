@@ -875,10 +875,10 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   await db.execute('BEGIN IMMEDIATE')
   row=await (await db.execute('SELECT * FROM dynamic_services WHERE code=? AND enabled=1',(service_code,))).fetchone()
   if not row: raise ValueError('سرویس در دسترس نیست')
-   if representative_id is not None:
-    rep=await (await db.execute('SELECT id FROM representatives WHERE id=? AND active=1',(int(representative_id),))).fetchone()
-    if not rep: raise ValueError('نمایندگی ربات فروش فعال نیست')
-    await db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(int(representative_id),uid))
+  if representative_id is not None:
+   rep=await (await db.execute('SELECT id FROM representatives WHERE id=? AND active=1',(int(representative_id),))).fetchone()
+   if not rep: raise ValueError('نمایندگی ربات فروش فعال نیست')
+   await db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(int(representative_id),uid))
   if row['inbound_id'] and int(row['inbound_id']) != inbound: raise ValueError('Inbound این سرویس تغییر کرده؛ دوباره خرید را شروع کنید')
   if row['protocol'] not in SUPPORTED_PROTOCOLS: raise ValueError('پروتکل در آداپتورهای فروش پشتیبانی نمی‌شود')
   if type(row['months']) is not int or not 1 <= row['months'] <= 36: raise ValueError('مدت سرویس نامعتبر است')
@@ -897,10 +897,6 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   # representative's dedicated storefront; otherwise use saved referral ownership.
   owner_id=int(representative_id) if representative_id is not None else (
    int(owner['representative_id']) if owner and owner['representative_id'] is not None else None)
-  if representative_id is not None:
-   rep=await (await db.execute('SELECT id FROM representatives WHERE id=? AND active=1',(owner_id,))).fetchone()
-   if not rep: raise ValueError('نمایندگی ربات فروش فعال نیست')
-   await db.execute('UPDATE users SET representative_id=? WHERE telegram_id=?',(owner_id,uid))
   # Representative dynamic plans are order snapshots, not manager catalog entries.
   if owner_id is None:
    await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description,catalog_owner_representative_id) VALUES(?,?,?,?,?,?,1,?,?,NULL) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport,description=excluded.description,catalog_owner_representative_id=NULL',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport'],row['description']))
