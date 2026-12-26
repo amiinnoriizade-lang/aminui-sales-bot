@@ -249,6 +249,84 @@ class TestTelegramRepresentativePortal(unittest.TestCase):
         self.assertEqual(contract, (10, 1500000, "active"))
         conn.close()
 
+    def test_per_account_contract_zero_maximum_is_unlimited(self):
+        from app.telegram_representatives import (
+            submit_representative_application, review_representative_application,
+        )
+        conn = sqlite3.connect(self.path)
+        conn.execute("""INSERT INTO representative_contract_plans
+            (name,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
+            VALUES('No Account Ceiling','per_account',1,0,10000,5,0)""")
+        plan_id = conn.execute(
+            "SELECT id FROM representative_contract_plans WHERE name='No Account Ceiling'"
+        ).fetchone()[0]
+        conn.commit()
+        conn.close()
+        application_id = submit_representative_application(
+            self.path, 8129, "No Ceiling Applicant", "", "", plan_id, 500
+        )
+        result = review_representative_application(
+            self.path, application_id, True, "admin-1"
+        )
+        conn = sqlite3.connect(self.path)
+        contract = conn.execute(
+            "SELECT quantity,amount,status FROM representative_contracts WHERE representative_id=?",
+            (result["representative_id"],),
+        ).fetchone()
+        self.assertEqual(contract, (500, 5000000, "active"))
+        conn.close()
+
+    def test_legacy_representative_limit_schemas_migrate_without_data_loss(self):
+        conn = sqlite3.connect(self.path)
+        conn.execute("DROP TABLE representative_contract_plans")
+        conn.execute("""CREATE TABLE representative_contract_plans(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            description TEXT NOT NULL DEFAULT '',
+            plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account')),
+            duration_months INTEGER NOT NULL DEFAULT 1 CHECK(duration_months BETWEEN 1 AND 120),
+            price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0),
+            price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
+            min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),
+            max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("""INSERT INTO representative_contract_plans
+            (name,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
+            VALUES('Legacy Contract','per_account',1,0,1000,1,10)""")
+        conn.execute("DROP TABLE representative_plans")
+        conn.execute("""CREATE TABLE representative_plans(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,representative_id INTEGER NOT NULL,name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',protocol TEXT NOT NULL,inbound_id INTEGER NOT NULL,
+            volume_gb INTEGER NOT NULL CHECK(volume_gb>=0),months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
+            min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1),
+            max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb>=min_gb),
+            pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),
+            price INTEGER NOT NULL CHECK(price>0),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(representative_id,name COLLATE NOCASE))""")
+        conn.execute("""INSERT INTO representative_plans
+            (representative_id,name,protocol,inbound_id,volume_gb,months,min_gb,max_gb,pricing_mode,price)
+            VALUES(1,'Legacy Rep Plan','vless',5,50,1,1,50,'per_gb',1000)""")
+        conn.commit()
+        ensure_schema(conn)
+        conn.execute("""INSERT INTO representative_contract_plans
+            (name,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts)
+            VALUES('Unlimited Contract','per_account',1,0,1000,1,0)""")
+        conn.execute("""INSERT INTO representative_plans
+            (representative_id,name,protocol,inbound_id,volume_gb,months,min_gb,max_gb,pricing_mode,price)
+            VALUES(1,'Unlimited Rep Plan','vless',5,0,1,1,0,'per_gb',1000)""")
+        conn.commit()
+        contract_rows = conn.execute(
+            "SELECT name,max_accounts FROM representative_contract_plans ORDER BY id"
+        ).fetchall()
+        rep_rows = conn.execute(
+            "SELECT name,max_gb FROM representative_plans ORDER BY id"
+        ).fetchall()
+        self.assertEqual(contract_rows, [("Legacy Contract", 10), ("Unlimited Contract", 0)])
+        self.assertEqual(rep_rows, [("Legacy Rep Plan", 50), ("Unlimited Rep Plan", 0)])
+        conn.close()
+
     def test_application_rejection_does_not_create_representative(self):
         from app.telegram_representatives import (
             submit_representative_application, review_representative_application,
