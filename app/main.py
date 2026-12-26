@@ -395,9 +395,10 @@ async def main():
   if not plan: return await c.message.answer('این پلن دیگر در دسترس نیست.')
   await state.update_data(representative_plan_id=plan_id)
   if plan['pricing_mode']=='per_gb':
-   await state.update_data(rep_volume_min=int(plan['min_gb']),rep_volume_max=int(plan['max_gb']))
+   await state.update_data(rep_volume_min=int(plan['min_gb']),rep_volume_max=int(plan['max_gb'] or 0))
    await state.set_state(Flow.rep_volume)
-   return await c.message.answer(f"حجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\nحداکثر: {plan['max_gb']} گیگ\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {persian_number(plan['months'])} ماه")
+   cap=f"حداکثر: {plan['max_gb']} GB" if int(plan['max_gb'] or 0)>0 else "حداکثر: بدون سقف"
+   return await c.message.answer(f"حجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\n{cap}\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {persian_number(plan['months'])} ماه")
   await state.set_state(Flow.username)
   await c.message.answer('نام کاربری دلخواه خود را برای این پلن وارد کنید:')
 
@@ -407,8 +408,9 @@ async def main():
   if not raw.isdigit(): return await m.answer('حجم را فقط به‌صورت عدد صحیح وارد کنید.')
   data=await state.get_data()
   volume=int(raw)
-  if volume<int(data.get('rep_volume_min',1)) or volume>int(data.get('rep_volume_max',10000)):
-   return await m.answer(f"حجم باید بین {data.get('rep_volume_min')} تا {data.get('rep_volume_max')} گیگ باشد.")
+  maximum=int(data.get('rep_volume_max',0) or 0)
+  if volume<int(data.get('rep_volume_min',1)) or (maximum and volume>maximum) or volume>10**9:
+   return await m.answer(f"حجم باید حداقل {data.get('rep_volume_min')} گیگ باشد"+(f" و حداکثر {maximum} گیگ." if maximum else "؛ سقف ندارد (حداکثر ورودی یک میلیارد GB)."))
   catalog=await representative_catalog(cfg.database_path,m.from_user.id)
   plan=next((x for x in (catalog or []) if int(x['id'])==int(data.get('representative_plan_id',0))),None)
   if not plan: await state.clear(); return await m.answer('پلن نماینده دیگر در دسترس نیست؛ دوباره خرید را شروع کنید.')
@@ -425,7 +427,8 @@ async def main():
   if not svc: return await c.message.answer('این سرویس در دسترس نیست.')
   await state.update_data(service_code=code)
   await state.set_state(Flow.volume)
-  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} و حداکثر: {svc['max_gb']} گیگابایت\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {persian_number(svc['months'])} ماه"+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
+  cap=f"حداکثر: {svc['max_gb']} GB" if int(svc['max_gb'] or 0)>0 else "حداکثر: بدون سقف"
+  await c.message.answer(f"چند گیگابایت می‌خواهید؟\nحداقل: {svc['min_gb']} گیگ\n{cap}\nقیمت هر گیگ در ماه: {svc['rate']:,} تومان\nمدت: {persian_number(svc['months'])} ماه"+(f"\n📝 توضیحات: {escape(str(svc['description'] or ''))}" if str(svc['description'] or '').strip() else ''))
  @dp.message(Flow.volume)
  async def choose_volume(m:Message,state):
   raw=(m.text or '').strip()
