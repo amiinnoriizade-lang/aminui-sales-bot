@@ -31,7 +31,7 @@ from .representative_panel import list_representative_inbounds, representative_r
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
 from .vpnui import VPNUIClient
-from .representative_quota import options as rep_quota_options, pending_orders as rep_quota_pending, approve_order as approve_rep_quota_order, reject_order as reject_rep_quota_order
+from .representative_quota import options as rep_quota_options, create_order as create_rep_quota_order, pending_orders as rep_quota_pending, approve_order as approve_rep_quota_order, reject_order as reject_rep_quota_order
 
 
 def rep_auth(fn):
