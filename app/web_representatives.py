@@ -1514,15 +1514,39 @@ def representative_accounts():
             "SELECT * FROM accounts WHERE representative_id=? ORDER BY id DESC LIMIT 300",
             (_rep_id(),),
         ).fetchall()
+    inbound_error = None
+    try:
+        from .representative_panel import list_representative_inbounds
+        live_inbounds = asyncio.run(list_representative_inbounds(load_config(), _rep_id()))
+    except Exception:
+        app.logger.exception("could not load representative Inbounds for account import")
+        live_inbounds = []
+        inbound_error = "دریافت سرویس‌های پنل نمایندگی ناموفق بود؛ اتصال VPN-UI نماینده را بررسی کنید."
+    inbound_options = []
+    from .protocols import normalize_protocol
+    from .order_labels import protocol_display_label
+    for item in live_inbounds:
+        try:
+            inbound_id = int(item.get("id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if inbound_id <= 0:
+            continue
+        label = (f'{protocol_display_label(normalize_protocol(item.get("protocol") or "unknown"))}'
+                 f' · پورت {int(item.get("port") or 0)} · {escape(str(item.get("remark") or "بدون نام")[:80])}')
+        disabled = "" if item.get("enable") else " disabled"
+        inbound_options.append(f'<option value="{inbound_id}"{disabled}>{label}</option>')
     body = (
         '<section class="glass panel"><h3>واردکردن حساب قدیمی از VPN-UI نمایندگی</h3>'
-        '<p class="muted">Email دقیق کلاینت، Inbound و Telegram ID مشتری خودتان را وارد کنید. ابتدا مشتری باید ربات اختصاصی را Start کرده باشد.</p>'
+        '<p class="muted">سرویس را از فهرست نام‌گذاری‌شده انتخاب کنید؛ نیازی به دانستن Inbound ID نیست. فقط سرویس‌های حساب نمایندگی خودتان نمایش داده می‌شوند.</p>'
         '<form method="post" action="/rep/accounts/import" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
-        '<div><label>Inbound ID</label><input class="field" name="inbound_id" type="number" min="1" required></div>'
-        '<div><label>Email کلاینت در VPN-UI</label><input class="field" name="email" maxlength="254" required></div>'
-        '<div><label>Telegram ID مشتری</label><input class="field" name="telegram_id" type="number" min="1" required></div>'
-        '<div><button class="btn">بررسی و واردکردن حساب</button></div></form></section>'
+        '<div><label>سرویس / Inbound</label><select class="field" name="inbound_id" required><option value="">انتخاب سرویس</option>' + "".join(inbound_options) + '</select></div>'
+        '<div><label>Email دقیق اکانت قدیمی</label><input class="field" name="email" maxlength="254" placeholder="ایمیل اکانت در VPN-UI" required></div>'
+        '<div><label>Telegram ID مشتری شما</label><input class="field" name="telegram_id" type="number" min="1" placeholder="شناسه عددی مشتری" required></div>'
+        '<div><button class="btn" ' + ("disabled" if not inbound_options else "") + '>بررسی و واردکردن حساب</button></div></form>'
+        + (f'<p class="flash">{escape(inbound_error)}</p>' if inbound_error else ('<p class="muted">فهرست سرویس‌ها به‌صورت خودکار از پنل نمایندگی دریافت شد.</p>' if inbound_options else '<p class="flash">سرویس فعالی در پنل نمایندگی پیدا نشد.</p>'))
+        + '</section>'
         '<section class="glass panel"><table><tr><th>#</th><th>مشتری</th><th>نام کاربری</th><th>پروتکل</th><th>Inbound</th><th>حجم</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th></tr>'
     )
     for row in rows:
@@ -1564,9 +1588,12 @@ def representative_account_import():
         inbound_id = int(request.form.get("inbound_id", "0"))
         telegram_id = int(request.form.get("telegram_id", "0"))
         email = request.form.get("email", "").strip()
-        client = __import__(
-            "app.representative_panel", fromlist=["panel_for_representative"]
-        ).panel_for_representative(cfg, _rep_id())
+        from .representative_panel import panel_for_representative, list_representative_inbounds
+        available = asyncio.run(list_representative_inbounds(cfg, _rep_id()))
+        selected = next((x for x in available if int(x.get("id") or 0) == inbound_id), None)
+        if not selected or not selected.get("enable"):
+            raise ValueError("سرویس انتخاب‌شده در پنل نمایندگی پیدا نشد یا غیرفعال است؛ فهرست را تازه‌سازی کنید.")
+        client = panel_for_representative(cfg, _rep_id())
         import asyncio
         message = asyncio.run(import_existing_panel_account(
             cfg.database_path, client, SecretBox(cfg.encryption_key),
