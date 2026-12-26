@@ -911,6 +911,23 @@ async def main():
    if not account: return await c.message.answer('اکانت فعال متعلق به شما پیدا نشد.')
    if int(account['volume_gb'] or 0)<=0:
     return await c.message.answer('افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.')
+   if int(account['expiry_ms'] or 0)<=int(__import__('time').time()*1000):
+    return await c.message.answer('مهلت زمانی این اکانت به پایان رسیده است؛ برای استفاده مجدد باید تمدید انجام دهید.')
+   if account['representative_id'] is not None:
+    from .representative_panel import panel_for_representative
+    account_panel=panel_for_representative(cfg,int(account['representative_id']))
+   else:
+    from .multi_vpnui import panel_client
+    account_panel=panel_client(cfg,panel_id=account['panel_id'])
+   try:
+    traffic=await account_panel.get_client_traffic(account['panel_identity'])
+    used=int(traffic.get('up') or 0)+int(traffic.get('down') or 0)
+   finally:
+    await account_panel.close()
+   quota=int(account['volume_gb'])*1024**3
+   if used<quota:
+    remaining=(quota-used)/1024**3
+    return await c.message.answer(f'حجم این اکانت هنوز تمام نشده است؛ حدود {remaining:.2f} گیگابایت باقی مانده. افزایش حجم فقط پس از اتمام حجم و در زمان باقی‌مانده اعتبار ممکن است.')
    price=await topup_price_per_gb(cfg.database_path,account['representative_id'])
    await state.update_data(topup_account_id=aid)
    await state.set_state(Flow.topup_gb)
