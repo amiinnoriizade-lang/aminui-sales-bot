@@ -328,7 +328,75 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 @media(max-width:380px){
   nav{grid-template-columns:minmax(0,1fr)}
   nav a{font-size:13px;padding:12px}
-}"""
+}
+
+/* Complete mobile usability: manager and representative share this layout. */
+@media(max-width:760px){
+  html,body{width:100%;max-width:100%;overflow-x:clip}
+  body{min-width:0}
+  .layout{display:flex;flex-direction:column;width:100%;min-width:0;max-width:100%}
+  .side{position:relative;inset:auto;width:100%;height:auto;min-width:0;max-height:none;overflow:visible;padding:12px 14px;border-left:0;border-bottom:1px solid #37e8ef44}
+  .logo{margin:4px 8px 12px;font-size:20px;gap:8px;min-width:0;overflow-wrap:anywhere}
+  .logo img{flex:none}
+  nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;width:100%;min-width:0;overflow:visible;padding:0}
+  nav a{display:flex;align-items:center;min-width:0;min-height:44px;margin:0;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-height:1.55;font-size:12px;gap:8px}
+  nav a:before{width:7px;height:7px;flex:0 0 7px}
+  nav a:hover{transform:none}
+  .layout main{display:block;width:100%;min-width:0;max-width:100%;margin:0;padding:22px 14px 32px;overflow-x:clip}
+  .layout main>*{min-width:0;max-width:100%}
+  .glass,.panel,.grid,.form-grid,.host-monitor,.host-grid,.host-card{min-width:0;max-width:100%}
+  .panel{padding:15px;margin-top:16px;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+  .panel>table{width:max-content;min-width:650px;max-width:none}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .stat{min-width:0;padding:15px 12px;min-height:104px}
+  .stat small{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+  .stat strong{font-size:clamp(18px,5vw,24px);overflow-wrap:anywhere}
+  .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .form-grid>*{min-width:0;max-width:100%}
+  .form-grid .wide{grid-column:1/-1}
+  .form-grid input,.form-grid select,.form-grid textarea,.field,.login input{width:100%;min-width:0;max-width:100%;font-size:16px}
+  input,select,textarea,button{max-width:100%}
+  textarea{overflow-wrap:anywhere}
+  form{min-width:0;max-width:100%}
+  form[style*="display:flex"]{flex-wrap:wrap;align-items:stretch}
+  form[style*="display:flex"] .field{flex:1 1 150px}
+  form[style*="display:flex"] .btn{flex:0 0 auto}
+  .btn,button,.pill{min-height:40px;max-width:100%;white-space:normal;line-height:1.5}
+  td,th{padding:11px 9px;font-size:12px}
+  .host-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .host-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .host-meta-item{min-width:0;padding:10px}
+  .login-page{min-height:100svh;padding:16px 10px}
+  .login-wrap{width:100%;max-width:460px;padding:6px}
+  .login-brand{padding:20px 14px 16px}
+  .login{padding:22px 18px 24px}
+  .theme-toggle{top:9px;left:9px;max-width:calc(100vw - 18px)}
+  pre,code,.plan-description{max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
+}
+@media(max-width:480px){
+  .layout main{padding:18px 10px 26px}
+  .side{padding:10px}
+  nav{gap:6px}
+  nav a{padding:8px 8px;font-size:11px;min-height:44px}
+  .grid,.host-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .form-grid{grid-template-columns:minmax(0,1fr)}
+  .form-grid .wide{grid-column:auto}
+  .panel{padding:12px;border-radius:15px}
+  .host-monitor{padding:13px}
+  .host-meta{grid-template-columns:1fr 1fr}
+  .login-brand .logo{font-size:24px}
+  .login{padding:20px 15px}
+}
+@media(max-width:340px){
+  nav{grid-template-columns:minmax(0,1fr)}
+  nav a{font-size:12px}
+  .grid,.host-grid{grid-template-columns:minmax(0,1fr)}
+  .stat{min-height:88px}
+}
+@media(hover:none){
+  nav a:hover,.btn:hover{transform:none}
+}
+""" 
 def _brand_settings():
  with closing(db()) as c:
   c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
