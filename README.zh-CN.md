@@ -65,28 +65,32 @@ sudo journalctl -u aminui-sales-bot -f
 - 每个 Telegram Bot Token 只运行一个 polling 实例，以避免轮询冲突。
 
 
-## 项目支持钱包
+## 项目捐赠地址
 
-**TRON（TRX / TRC20 网络）**
-`TUqbpFe8XmL2qcEdQ77SybMU8YW5vf2qGn`
+如果您觉得这个项目对您有帮助，欢迎通过以下任意钱包地址支持项目持续开发。
 
-**Bitcoin（BTC）**
-`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+**TRON（TRX）**
+`TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
-**Polygon**
-`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
-
-**USDT（TRC20）**
+**USDT（TRC20 网络）**
 `TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
 **BNB**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-**Ethereum（ETH）**
+**Ethereum（ETH / ERC20 网络）**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-请务必选择正确的币种和网络。使用错误网络转账可能导致资产永久丢失。
+**Polygon（Polygon 网络）**
+`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
+**Bitcoin Cash（BCH）**
+`qqds5h3ayxy5uhg2nxysu07ulkf2hpgvysmuezxad7`
+
+**Bitcoin（BTC）**
+`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+
+转账前请务必核对币种和网络。向错误地址转账或使用错误网络可能导致资产永久丢失。
 ## 完整安装
 
 在服务器上执行：

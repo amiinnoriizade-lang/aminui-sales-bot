@@ -65,28 +65,32 @@ sudo journalctl -u aminui-sales-bot -f
 - Для одного токена Telegram-бота запускайте только один экземпляр polling, чтобы избежать конфликтов.
 
 
-## Кошельки для поддержки проекта
+## Кошельки для пожертвований проекту
 
-**TRON (TRX / сеть TRC20)**
-`TUqbpFe8XmL2qcEdQ77SybMU8YW5vf2qGn`
+Если проект оказался вам полезен, вы можете поддержать его развитие, отправив пожертвование на любой из указанных ниже кошельков.
 
-**Bitcoin (BTC)**
-`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+**TRON (TRX)**
+`TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
-**Polygon**
-`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
-
-**USDT (TRC20)**
+**USDT (сеть TRC20)**
 `TFUvPCaon7eBk1Xaoce3geZPjnks3kEaqW`
 
 **BNB**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-**Ethereum (ETH)**
+**Ethereum (ETH / сеть ERC20)**
 `0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
-Всегда выбирайте точную валюту и сеть. Перевод через неправильную сеть может привести к безвозвратной потере средств.
+**Polygon (сеть Polygon)**
+`0x88B8841E9f47B57f7fd1bBb6375FcA6CB786EE28`
 
+**Bitcoin Cash (BCH)**
+`qqds5h3ayxy5uhg2nxysu07ulkf2hpgvysmuezxad7`
+
+**Bitcoin (BTC)**
+`17F1gSMENRr5tAmTnPEoduvtSGGY3KMVzB`
+
+Перед отправкой обязательно проверьте валюту и сеть. Перевод на неверный адрес или через неправильную сеть может привести к безвозвратной потере средств.
 ## Полная установка
 
 Выполните на сервере:
