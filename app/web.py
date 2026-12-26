@@ -313,7 +313,22 @@ input,select{accent-color:#37e8ef}option{background:#101729;color:#fff}
 @media(max-width:560px){.host-monitor{padding:16px}.host-grid{gap:9px}.host-card{padding:13px}.host-value{font-size:21px}.host-meta{grid-template-columns:1fr 1fr}.host-meta-item:first-child{grid-column:span 2}}
 @media(prefers-reduced-motion:reduce){.host-orb,.host-live i,.host-scan{animation:none!important}.host-card,.host-meter span{transition:none!important}}
 
-@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}"""
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+/* Mobile navigation and viewport overflow correction */
+@media(max-width:760px){
+  html,body{width:100%;max-width:100%;overflow-x:hidden}
+  .layout{width:100%;min-width:0;grid-template-columns:minmax(0,1fr)}
+  .side{width:100%;min-width:0;position:relative;overflow:visible}
+  nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;overflow:visible;padding:0}
+  nav a{min-width:0;white-space:normal;overflow-wrap:anywhere;justify-content:flex-start;padding:11px 10px;margin:0;font-size:12px}
+  .layout main{width:100%;min-width:0;max-width:100%;overflow-x:hidden}
+  .glass,.panel,.form-grid,.grid{min-width:0;max-width:100%}
+  .panel{overflow-x:auto}
+}
+@media(max-width:380px){
+  nav{grid-template-columns:minmax(0,1fr)}
+  nav a{font-size:13px;padding:12px}
+}"""
 def _brand_settings():
  with closing(db()) as c:
   c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
