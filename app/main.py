@@ -452,7 +452,7 @@ async def main():
     if not svc: raise ValueError('سرویس پیدا نشد')
     iid=int(svc['inbound_id'] or inbound(svc['protocol'])); remote=await panel.existing_usernames([iid])
     if name.casefold() in remote: return await m.answer('این نام در پنل استفاده شده؛ نام دیگری انتخاب کنید.')
-    oid,plan=await add_custom_order(cfg.database_path,m.from_user.id,data['service_code'],int(data['volume_gb']),name,iid,code or None)
+    oid,plan=await add_custom_order(cfg.database_path,m.from_user.id,data['service_code'],int(data['volume_gb']),name,iid,code or None,representative_id=representative_for_bot(cfg.database_path,m.bot.id))
    else:
     ps=await plans(cfg.database_path); p=next((x for x in ps if x['code']==data.get('plan')),None)
     if not p: await state.clear(); return await m.answer('پلن منقضی شده؛ دوباره از فروشگاه انتخاب کنید.')
@@ -1961,7 +1961,7 @@ async def main():
    await state.set_state(Flow.rep_price_rule)
    return await c.message.answer('قیمت اختصاصی را در یک خط بفرستید:\nplan | کدپلن | قیمت\nیا protocol | vless | قیمت\nیا inbound | شناسه | قیمت\nمثال: protocol | l2tp | 250000\nقیمت به تومان و فقط عدد انگلیسی باشد. لغو: /cancel')
   if action=='link':
-   me=await bot.get_me(); link=f"https://t.me/{me.username}?start=ref_{rep['referral_code']}"
+   me=await c.bot.get_me(); link=f"https://t.me/{me.username}?start=ref_{rep['referral_code']}"
    return await c.message.answer(f"🔗 لینک اختصاصی شما:\n<code>{link}</code>",reply_markup=kb([[('بازگشت','repbot:home')]]))
 
  @dp.callback_query(F.data.startswith('repplan:'))
