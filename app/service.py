@@ -344,13 +344,8 @@ async def topup_panel_account(panel, account, gigabytes):
         raise VPNUIError("حساب مقصد در Inbound پنل پیدا نشد؛ افزایش حجم متوقف شد.")
     current_total = int(match.get("totalGB") or 0)
     if current_total <= 0:
-        # Only convert a time-limited zero-quota account to a metered account.
-        # An actually unlimited account must never be silently changed.
-        if int(account["volume_gb"] or 0) != 0 or int(account["expiry_ms"] or 0) <= 0:
-            raise VPNUIError("حساب نامحدود است یا سقف حجم آن در VPN-UI قابل تشخیص نیست.")
-        new_total = gb_bytes(gigabytes)
-    else:
-        new_total = current_total + gb_bytes(gigabytes)
+        raise VPNUIError("سقف حجم اکانت حجمی در VPN-UI معتبر نیست؛ افزایش حجم متوقف شد.")
+    new_total = current_total + gb_bytes(gigabytes)
     if new_total <= current_total:
         raise VPNUIError("محاسبه حجم جدید معتبر نیست.")
     # Do not touch expiryTime, up/down counters, reset, or enable state.
