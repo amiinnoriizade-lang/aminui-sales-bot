@@ -180,7 +180,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             volume_gb INTEGER NOT NULL CHECK(volume_gb >= 0),
             months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
             min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb >= 1),
-            max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb >= min_gb),
+            max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb = 0 OR max_gb >= min_gb),
             pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),
             price INTEGER NOT NULL CHECK(price > 0),
             enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
@@ -198,6 +198,30 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE representative_plans ADD COLUMN max_gb INTEGER NOT NULL DEFAULT 10000")
     conn.execute("UPDATE representative_plans SET min_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 1 END WHERE min_gb=1")
     conn.execute("UPDATE representative_plans SET max_gb=CASE WHEN pricing_mode='fixed' THEN MAX(1,volume_gb) ELSE 10000 END WHERE max_gb=10000")
+    plan_sql_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_plans'").fetchone()
+    plan_sql = "".join(str(plan_sql_row[0] if plan_sql_row else "").split()).lower()
+    if plan_sql and "max_gb=0or" not in plan_sql:
+        conn.execute("ALTER TABLE representative_plans RENAME TO representative_plans_legacy")
+        conn.execute("""CREATE TABLE representative_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, representative_id INTEGER NOT NULL,
+            name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL,
+            inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL CHECK(volume_gb >= 0),
+            months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 120),
+            min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb >= 1),
+            max_gb INTEGER NOT NULL DEFAULT 10000 CHECK(max_gb = 0 OR max_gb >= min_gb),
+            pricing_mode TEXT NOT NULL CHECK(pricing_mode IN ('fixed','per_gb')),
+            price INTEGER NOT NULL CHECK(price > 0),
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(representative_id,name COLLATE NOCASE))""")
+        conn.execute("""INSERT INTO representative_plans
+            (id,representative_id,name,description,protocol,inbound_id,volume_gb,months,
+             min_gb,max_gb,pricing_mode,price,enabled,created_at,updated_at)
+            SELECT id,representative_id,name,description,protocol,inbound_id,volume_gb,months,
+             min_gb,max_gb,pricing_mode,price,enabled,created_at,updated_at
+            FROM representative_plans_legacy""")
+        conn.execute("DROP TABLE representative_plans_legacy")
     conn.execute("""
         CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog
         ON representative_plans(representative_id,enabled,id)
@@ -255,22 +279,28 @@ CREATE INDEX IF NOT EXISTS idx_rep_contracts_rep_status
 """)
     # Migrate the legacy CHECK constraint while preserving existing plan IDs and contracts.
     contract_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_contract_plans'").fetchone()
-    if contract_sql and "'volume'" not in str(contract_sql[0]):
+    contract_schema = "".join(str(contract_sql[0] if contract_sql else "").split()).lower()
+    if contract_schema and ("'volume'" not in contract_schema or "max_accounts=0ormax_accounts>=min_accounts" not in contract_schema):
+        legacy_columns = {row[1] for row in conn.execute("PRAGMA table_info(representative_contract_plans)").fetchall()}
         conn.execute("ALTER TABLE representative_contract_plans RENAME TO representative_contract_plans_legacy")
         conn.execute("""CREATE TABLE representative_contract_plans(
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
             description TEXT NOT NULL DEFAULT '', plan_type TEXT NOT NULL CHECK(plan_type IN ('monthly','per_account','volume')),
             duration_months INTEGER NOT NULL DEFAULT 1 CHECK(duration_months BETWEEN 1 AND 120),
             price INTEGER NOT NULL DEFAULT 0 CHECK(price>=0), price_per_account INTEGER NOT NULL DEFAULT 0 CHECK(price_per_account>=0),
-            min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1), max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts>=min_accounts),
+            min_accounts INTEGER NOT NULL DEFAULT 1 CHECK(min_accounts>=1),
+            max_accounts INTEGER NOT NULL DEFAULT 1 CHECK(max_accounts=0 OR max_accounts>=min_accounts),
             price_per_gb_month INTEGER NOT NULL DEFAULT 0 CHECK(price_per_gb_month>=0),
             min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb>=1), max_gb INTEGER NOT NULL DEFAULT 0 CHECK(max_gb=0 OR max_gb>=min_gb),
             enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        conn.execute("""INSERT INTO representative_contract_plans
-            (id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,enabled,created_at,updated_at)
-            SELECT id,name,description,plan_type,duration_months,price,price_per_account,min_accounts,max_accounts,enabled,created_at,updated_at
-            FROM representative_contract_plans_legacy""")
+        copy_columns = ("id","name","description","plan_type","duration_months","price","price_per_account",
+                        "min_accounts","max_accounts","price_per_gb_month","min_gb","max_gb","enabled","created_at","updated_at")
+        defaults = {"description":"''","duration_months":"1","price":"0","price_per_account":"0",
+                    "min_accounts":"1","max_accounts":"1","price_per_gb_month":"0","min_gb":"1",
+                    "max_gb":"0","enabled":"1","created_at":"CURRENT_TIMESTAMP","updated_at":"CURRENT_TIMESTAMP"}
+        select_expr = [column if column in legacy_columns else defaults[column] for column in copy_columns]
+        conn.execute("INSERT INTO representative_contract_plans ("+",".join(copy_columns)+") SELECT "+",".join(select_expr)+" FROM representative_contract_plans_legacy")
         conn.execute("DROP TABLE representative_contract_plans_legacy")
     plan_columns = {row[1] for row in conn.execute("PRAGMA table_info(representative_contract_plans)").fetchall()}
     for column, definition in (("price_per_gb_month", "INTEGER NOT NULL DEFAULT 0"),
