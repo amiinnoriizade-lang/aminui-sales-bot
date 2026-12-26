@@ -84,7 +84,7 @@ def _settings_body(owner_type, owner_id, is_rep=False):
     body += (
         '<section class="glass panel"><h3>ساخت لینک پرداخت سفارش</h3>'
         '<p>لینک فقط برای سفارش متعلق به همین حساب ساخته می‌شود. سفارش نماینده از کلید خودش استفاده می‌کند.</p>'
-        '<form method="post" action="/{"rep/" if is_rep else ""}gateways/order-link" class="form-grid">'
+        f'<form method="post" action="/{"rep/" if is_rep else ""}gateways/order-link" class="form-grid">'
         f'<input type="hidden" name="_csrf" value="{token()}">'
         '<div><label>شماره سفارش</label><input class="field" type="number" name="order_id" min="1" required></div>'
         '<div><label>درگاه</label><select class="field" name="provider">'
