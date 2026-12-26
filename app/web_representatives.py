@@ -2234,7 +2234,15 @@ def representative_price_book(rep_id):
             (rep_id,),
         ).fetchall()
         plans = conn.execute(
-            "SELECT code,protocol,volume_gb,months FROM plans ORDER BY code LIMIT 500"
+            """SELECT p.code,p.protocol,p.volume_gb,p.months FROM plans p
+            WHERE NOT EXISTS (
+                SELECT 1 FROM orders ro
+                WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL
+            ) OR EXISTS (
+                SELECT 1 FROM orders mo
+                WHERE mo.plan_code=p.code AND mo.representative_id IS NULL
+            )
+            ORDER BY p.code LIMIT 500"""
         ).fetchall()
     plan_codes = ", ".join(row["code"] for row in plans)
     plan_options = "".join(
@@ -2289,8 +2297,14 @@ def representative_price_book_save(rep_id):
             if not conn.execute("SELECT 1 FROM representatives WHERE id=?", (rep_id,)).fetchone():
                 abort(404)
             if scope_type == "plan":
-                if not conn.execute("SELECT 1 FROM plans WHERE code=?", (scope_key,)).fetchone():
-                    raise ValueError("کد پلن در کاتالوگ پیدا نشد.")
+                if not conn.execute(
+                    """SELECT 1 FROM plans p WHERE p.code=? AND (
+                        NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
+                        OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
+                    )""",
+                    (scope_key,),
+                ).fetchone():
+                    raise ValueError("کد پلن در کاتالوگ مدیر پیدا نشد.")
             elif scope_type == "protocol":
                 from .protocols import SUPPORTED_PROTOCOLS
                 scope_key = scope_key.lower()

@@ -574,9 +574,15 @@ def set_representative_price_rule(path: str, telegram_id: int, scope_type: str, 
             conn.rollback()
             raise ValueError("نمایندگی فعال و متصل پیدا نشد.")
         if scope_type == "plan":
-            if not conn.execute("SELECT 1 FROM plans WHERE code=?", (scope_key,)).fetchone():
+            if not conn.execute(
+                """SELECT 1 FROM plans p WHERE p.code=? AND (
+                    NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
+                    OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
+                )""",
+                (scope_key,),
+            ).fetchone():
                 conn.rollback()
-                raise ValueError("کد پلن در فهرست پلن‌ها پیدا نشد.")
+                raise ValueError("کد پلن در فهرست پلن‌های مدیر پیدا نشد.")
         elif scope_type == "protocol":
             from .protocols import SUPPORTED_PROTOCOLS
             scope_key = scope_key.lower()

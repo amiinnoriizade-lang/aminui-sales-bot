@@ -381,7 +381,11 @@ async def customer_referral_stats(path,uid):
   earned=await (await db.execute("SELECT COALESCE(SUM(amount),0) total FROM customer_wallet_ledger WHERE telegram_id=?",(uid,))).fetchone()
   return {"total":int(row['total'] or 0),"rewarded":int(row['rewarded'] or 0),"balance":int(wallet['balance'] if wallet else 0),"earned":int(earned['total'] or 0)}
 async def plans(path):
- async with connect(path) as db: return await (await db.execute('SELECT * FROM plans WHERE enabled=1 ORDER BY protocol,months,volume_gb')).fetchall()
+ async with connect(path) as db:
+  return await (await db.execute("""SELECT p.* FROM plans p WHERE p.enabled=1 AND (
+   NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
+  ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
 async def _representative_price(db,uid,base_amount,plan_code=None,protocol=None,inbound_id=None):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
  rid=row['representative_id'] if row else None
@@ -793,7 +797,10 @@ async def recent_orders(path,uid):
 
 async def all_plans(path):
  async with connect(path) as db:
-  return await (await db.execute('SELECT * FROM plans ORDER BY protocol,months,volume_gb')).fetchall()
+  return await (await db.execute("""SELECT p.* FROM plans p WHERE
+   NOT EXISTS (SELECT 1 FROM orders ro WHERE ro.plan_code=p.code AND ro.representative_id IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM orders mo WHERE mo.plan_code=p.code AND mo.representative_id IS NULL)
+   ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
 async def set_plan_enabled(path,code,enabled):
  async with connect(path) as db:
   cur=await db.execute('UPDATE plans SET enabled=? WHERE code=?',(1 if enabled else 0,code)); await db.commit(); return cur.rowcount
@@ -861,7 +868,11 @@ async def add_custom_order(path,uid,service_code,volume,username,inbound,promoti
   if not 0 < price <= 1000000000000: raise ValueError('مبلغ سفارش خارج از محدوده مجاز است')
   if await (await db.execute('SELECT 1 FROM accounts WHERE username=? COLLATE NOCASE',(username,))).fetchone(): raise ValueError('این نام کاربری قبلاً استفاده شده است')
   if await (await db.execute("SELECT 1 FROM orders WHERE username=? COLLATE NOCASE AND status IN ('awaiting_receipt','review','processing')",(username,))).fetchone(): raise ValueError('این نام کاربری در سفارش دیگری رزرو شده است')
-  await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES(?,?,?,?,?,?,1,?,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport,description=excluded.description',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport'],row['description']))
+  owner=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
+  # Dynamic orders from representatives are snapshots on the order itself; never
+  # publish their generated plan codes into the main administrator catalog.
+  if not owner or owner['representative_id'] is None:
+   await db.execute('INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES(?,?,?,?,?,?,1,?,?) ON CONFLICT(code) DO UPDATE SET protocol=excluded.protocol,inbound_id=excluded.inbound_id,volume_gb=excluded.volume_gb,months=excluded.months,price=excluded.price,enabled=1,transport=excluded.transport,description=excluded.description',(plan_code,row['protocol'],inbound,volume,row['months'],base_amount,row['transport'],row['description']))
   cur=await db.execute('INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,base_amount,transport,representative_id) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT representative_id FROM users WHERE telegram_id=?))',(uid,plan_code,username,row['protocol'],inbound,volume,row['months'],price,base_amount,row['transport'],uid))
   if promo: await db.execute('INSERT INTO promotion_redemptions(code,telegram_id,order_id,discount_amount) VALUES(?,?,?,?)',(promo[0],uid,cur.lastrowid,promo[1]))
   await _enqueue_payment_reminders(db,cur.lastrowid,uid)

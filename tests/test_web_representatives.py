@@ -452,6 +452,30 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertNotIn("Rep B".encode(), report.data)
         self.assertIn(b"1,000", report.data)
 
+
+    def test_price_book_hides_legacy_representative_only_dynamic_plans(self):
+        self._login_as_admin()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("INSERT INTO plans VALUES('rep-dyn-legacy','vless',1,20,1,20000,1,'udp')")
+            conn.execute("""INSERT INTO orders
+                (id,telegram_id,plan_code,username,protocol,amount,status,representative_id)
+                VALUES(33,1,'rep-dyn-legacy','rep-dyn-user','vless',20000,'paid',?)""",
+                (self.rep_a,))
+            conn.commit()
+        page = self.client.get(f"/representatives/{self.rep_a}/price-book")
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn(b"rep-dyn-legacy", page.data)
+        response = self.client.post(
+            f"/representatives/{self.rep_a}/price-book",
+            data={"_csrf":"test-csrf","scope_type":"plan","scope_key":"rep-dyn-legacy","price":"25000"},
+        )
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM representative_price_rules WHERE representative_id=? AND scope_key='rep-dyn-legacy'",
+                (self.rep_a,),
+            ).fetchone()[0],0)
+
     def test_admin_can_save_advanced_representative_sales_quotas(self):
         from unittest.mock import patch
         self._login_as_admin()
