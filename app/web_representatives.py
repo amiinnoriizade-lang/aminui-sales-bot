@@ -27,7 +27,7 @@ from .telegram_representatives import (review_representative_application, link_r
 from .config import load_config
 from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from .order_labels import protocol_display_label, order_display_label
-from .representative_panel import list_representative_inbounds
+from .representative_panel import list_representative_inbounds, representative_reseller_balance
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
 from .vpnui import VPNUIClient
@@ -877,6 +877,26 @@ def representative_dashboard():
         ).fetchone()
         rep_wallet = wallet_balance(conn, rid)
         rep_available = available_balance(conn, rid)
+    try:
+        reseller_balance = asyncio.run(representative_reseller_balance(load_config(), rid))
+        reseller_balance_error = ""
+    except Exception as exc:
+        reseller_balance = None
+        reseller_balance_error = str(exc)[:180]
+    balance_cards = []
+    if reseller_balance:
+        if reseller_balance["unlimited"]:
+            balance_cards = [
+                ("اعتبار کل VPN-UI", "نامحدود"),
+                ("حجم تخصیص‌یافته", "—"),
+                ("مانده قابل تخصیص", "نامحدود"),
+            ]
+        else:
+            balance_cards = [
+                ("اعتبار کل VPN-UI", f'{reseller_balance["allowance_gb"]:,.2f} GB'),
+                ("حجم تخصیص‌یافته از اعتبار", f'{reseller_balance["spent_gb"]:,.2f} GB'),
+                ("مانده قابل تخصیص", f'{reseller_balance["available_gb"]:,.2f} GB'),
+            ]
     body = '<section class="grid">' + "".join(
         f'<article class="glass stat"><small>{label}</small><strong>{value}</strong></article>'
         for label, value in (("مشتریان من", customers), ("سفارش‌ها", orders),
@@ -884,9 +904,12 @@ def representative_dashboard():
                              ("سود فروش (تومان)", f"{profit:,}"),
                              ("کیف پول (تومان)", f"{rep_wallet:,}"),
                              ("قابل تسویه (تومان)", f"{rep_available:,}"),
-                             ("اعتبار مجاز (تومان)", f"{rep_finance['credit_limit']:,}"))
+                             ("اعتبار مجاز (تومان)", f"{rep_finance['credit_limit']:,}"),
+                             *balance_cards)
     ) + "</section>"
-    body += '<section class="glass panel"><p>فروش از طریق ربات مرکزی با لینک اختصاصی شما ثبت می‌شود. مشتریان و سفارش‌های این بخش فقط متعلق به حساب نمایندگی شما هستند.</p></section>'
+    if reseller_balance_error:
+        body += '<section class="glass panel"><p>همگام‌سازی اعتبار VPN-UI ناموفق بود؛ مانده فعلی قابل تأیید نیست: ' + escape(reseller_balance_error) + '</p></section>'
+    body += '<section class="glass panel"><p>اعتبار حجم و مانده آن مستقیماً از حساب Reseller در VPN-UI خوانده می‌شود؛ ایجاد اکانت از پنل VPN-UI، وب‌پنل یا ربات در همین مانده مشترک منعکس می‌شود. این عدد حجم تخصیص‌یافته از اعتبار است، نه مصرف ترافیک کاربران.</p></section>'
     return _rep_page("داشبورد نماینده · " + escape(session.get("representative_name", "")), body)
 
 
