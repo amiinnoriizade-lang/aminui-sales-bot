@@ -1390,7 +1390,7 @@ def representative_orders():
         if row["status"] == "review":
             actions = (
                 f'<form method="post" action="/rep/orders/{rid}/approve" style="display:inline">'
-                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">تأیید و ساخت اکانت</button></form> '
+                f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn">{ "تأیید و افزایش حجم" if row["order_type"] == "topup" else "تأیید و ساخت اکانت" }</button></form> '
                 f'<form method="post" action="/rep/orders/{rid}/reject" style="display:inline">'
                 f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">رد رسید</button></form>'
             )
