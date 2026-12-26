@@ -699,7 +699,6 @@ def representative_vpnui_link(rep_id):
         encrypted = SecretBox(cfg.encryption_key).enc(password)
         with closing(db()) as conn:
             ensure_schema(conn)
-            ensure_plan_catalog_schema(conn)
             if not conn.execute("SELECT 1 FROM representatives WHERE id=?", (rep_id,)).fetchone():
                 abort(404)
             conn.execute(
@@ -2289,6 +2288,7 @@ def representative_price_book_save(rep_id):
             raise ValueError("محدوده یا مبلغ قیمت اختصاصی نامعتبر است.")
         with closing(db()) as conn:
             ensure_schema(conn)
+            ensure_plan_catalog_schema(conn)
             if not conn.execute("SELECT 1 FROM representatives WHERE id=?", (rep_id,)).fetchone():
                 abort(404)
             if scope_type == "plan":
