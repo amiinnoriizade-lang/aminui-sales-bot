@@ -839,9 +839,9 @@ async def main():
    if a['status']=='active':
     buttons.append([('📥 دریافت تنظیمات اتصال',f'getconfig:{a["id"]}')])
     buttons.append([('🔄 تمدید سرویس',f'renew:{a["id"]}')])
-    if int(a['volume_gb'] or 0)>0 or (int(a['volume_gb'] or 0)==0 and int(a['expiry_ms'] or 0)>0):
+    if int(a['volume_gb'] or 0)>0:
      buttons.append([('➕ افزایش حجم',f'topup:{a["id"]}')])
-   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {('بدون سقف حجم (زمان‌دار)' if int(a['expiry_ms'] or 0)>0 else 'نامحدود') if int(a['volume_gb'] or 0)==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
+   await c.message.answer(f"{protocol_display_label(a['protocol'])} | {a['username']}\nحجم: {'نامحدود' if int(a['volume_gb'] or 0)==0 else volume_display_label(a['volume_gb'])}{usage}\nانقضا: {exp}\nوضعیت: {a['status']}",
      reply_markup=kb(buttons) if buttons else None)
  @dp.callback_query(F.data.startswith('getconfig:'))
  async def get_account_config(c:CallbackQuery):
@@ -907,15 +907,15 @@ async def main():
      "SELECT * FROM accounts WHERE id=? AND telegram_id=? AND status='active'",
      (aid,int(c.from_user.id)))).fetchone()
    if not account: return await c.message.answer('اکانت فعال متعلق به شما پیدا نشد.')
-   if int(account['volume_gb'] or 0)<=0 and int(account['expiry_ms'] or 0)<=0:
-    return await c.message.answer('این اکانت هم از نظر حجم و هم از نظر زمان نامحدود است؛ افزایش حجم برای آن تعریف نشده است.')
+   if int(account['volume_gb'] or 0)<=0:
+    return await c.message.answer('افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.')
    price=await topup_price_per_gb(cfg.database_path,account['representative_id'])
    await state.update_data(topup_account_id=aid)
    await state.set_state(Flow.topup_gb)
    await c.message.answer(
     f'افزایش حجم اکانت <b>{escape(account["username"])}</b>\n'
     f'قیمت هر گیگ: <b>{price:,} تومان</b>\n'
-    ('این اکانت زمان‌دار و بدون سقف حجم است؛ با سفارش، سقف حجم برای آن تعیین می‌شود.\n' if int(account['volume_gb'] or 0)==0 else '')+'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\nبرای لغو /cancel')
+    'حجم دلخواه را به گیگابایت وارد کنید (حداقل 1 گیگ).\nبرای لغو /cancel')
   except Exception as exc:
    await c.message.answer('امکان ثبت افزایش حجم نیست: '+escape(str(exc)[:220]))
 
