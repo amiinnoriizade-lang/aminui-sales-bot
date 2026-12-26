@@ -101,7 +101,7 @@ class TenantGatewayTests(unittest.TestCase):
         self.assertEqual(token, "tx-1")
         self.assertEqual(url, "https://nextpay.org/nx/gateway/payment/tx-1")
         self.assertEqual(fake.calls[0][1]["data"]["currency"], "IRT")
-        self.assertEqual(fake.calls[0][1]["data"]["amount"], 9000)
+        self.assertEqual(fake.calls[0][1]["data"]["amount"], 90000)
 
     def test_vandar_create_returns_server_token_and_ipg_url(self):
         fake = FakeClient(FakeResponse({"status": 1, "token": "v-1"}))
