@@ -544,6 +544,9 @@ async def main():
     choices.append([('💳 کارت‌به‌کارت',f'reppay:card:{oid}')])
    for method in rep_crypto_methods:
     choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
+   gateway_labels={'idpay':'آیدی‌پی','payping':'پی‌پینگ','nextpay':'نکست‌پی','vandar':'وند‌ار'}
+   for provider in rep_gateway_providers:
+    choices.append([(f'🏦 پرداخت آنلاین · {gateway_labels.get(provider,provider)}',f'reppay:gateway:{oid}:{provider}')])
    await state.set_state(Flow.payment_choice)
    return await m.answer(
     f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\n'
