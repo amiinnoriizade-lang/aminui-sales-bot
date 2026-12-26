@@ -63,6 +63,46 @@ async def main():
   if admin(uid): rows.append([('⚙️ مدیریت ربات','admin:home')])
   return rows
 
+ @dp.message(F.text.startswith('/importaccount'))
+ async def import_existing_account_command(m:Message):
+  parts=(m.text or '').strip().split()
+  if len(parts)!=4 or not parts[1].isdigit() or not parts[3].isdigit():
+   return await m.answer('قالب دستور:\n/importaccount INBOUND_ID EMAIL TELEGRAM_ID\nابتدا مشتری باید ربات را Start کرده باشد.')
+  actor=int(m.from_user.id)
+  rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,actor)
+  rep_id=None
+  client=None
+  try:
+   from .account_linking import import_existing_panel_account
+   from .multi_vpnui import panel_client, list_panels
+   if admin(actor):
+    iid=int(parts[1])
+    panel_id=None
+    for item in list_panels(cfg.database_path):
+     try:
+      if iid in {int(x) for x in __import__('json').loads(item.get('inbound_ids_json') or '[]')}:
+       panel_id=int(item['id']); break
+     except (TypeError,ValueError):
+      continue
+    client=panel_client(cfg,inbound_id=iid)
+   else:
+    if not rep or not permission_enabled(rep,'accounts.manage'):
+     return await m.answer('دسترسی واردکردن حساب ندارید.')
+    from .representative_panel import panel_for_representative
+    rep_id=int(rep['id']); panel_id=None
+    client=panel_for_representative(cfg,rep_id)
+   result=await import_existing_panel_account(
+    cfg.database_path,client,box,int(parts[1]),parts[2],int(parts[3]),
+    representative_id=rep_id,panel_id=panel_id)
+   await m.answer(result)
+  except Exception as exc:
+   logging.exception('legacy VPN-UI account import failed')
+   await m.answer('واردکردن حساب ناموفق بود: '+escape(str(exc)[:250]))
+  finally:
+   if client:
+    try: await client.close()
+    except Exception: pass
+
  @dp.message(F.text.startswith('/linkaccount'))
  async def link_existing_account_command(m:Message):
   parts=(m.text or '').strip().split()
