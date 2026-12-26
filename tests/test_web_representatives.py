@@ -507,6 +507,34 @@ class TestRepresentativeWebIsolation(unittest.TestCase):
         self.assertEqual(row, (50000, 100000, 500000, 4, 75000, 120, 5000, 300, 2000, 800, 5.0))
 
 
+    def test_zero_representative_settings_are_saved_as_unlimited(self):
+        from unittest.mock import patch
+        self._login_as_admin()
+        fields = (
+            "max_customers", "max_active_accounts", "daily_sales_limit", "monthly_sales_limit",
+            "daily_sales_amount_limit", "monthly_sales_amount_limit", "max_pending_orders",
+            "max_order_amount", "max_total_accounts", "max_total_volume_gb",
+            "daily_volume_limit_gb", "monthly_volume_limit_gb", "max_actual_usage_gb",
+        )
+        form = {
+            "_csrf": "test-csrf", "protocols": "", "inbounds": [],
+            "markup_percent": "0", "discount_percent": "0", "commission_percent": "5",
+            "credit_limit": "0",
+        }
+        form.update({key: "0" for key in fields})
+        with patch("app.web_representatives.fetch_live_inbounds", return_value=[]):
+            response = self.client.post(f"/representatives/{self.rep_a}/settings", data=form)
+        self.assertEqual(response.status_code, 302)
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT "+",".join(fields)+",credit_limit FROM representatives WHERE id=?",
+                (self.rep_a,),
+            ).fetchone()
+        self.assertEqual(row, tuple(0 for _ in range(len(fields)+1)))
+        page = self.client.get(f"/representatives/{self.rep_a}/settings")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("۰ = نامحدود".encode(), page.data)
+
     def test_rep_can_create_edit_and_toggle_own_custom_plan(self):
         from unittest.mock import patch
         inbound_rows = [{"id": 4, "protocol": "vless", "remark": "Allowed", "enable": True}]
