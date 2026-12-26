@@ -366,6 +366,25 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b'name="description"', response.data)
         self.assertIn("برای این پلن هنوز توضیحی ثبت نشده است.".encode(), response.data)
 
+    def test_manager_plan_page_hides_legacy_representative_only_dynamic_plans(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("INSERT INTO users(telegram_id,username) VALUES(54321,'rep-owned-customer')")
+            db.execute("INSERT INTO plans(code,protocol,inbound_id,volume_gb,months,price,enabled,transport,description) VALUES('rep-only-legacy','vless',4,10,1,50000,1,'udp','')")
+            db.commit()
+        # The old fixture/schema has no representative_id columns; the page
+        # must migrate additively and infer ownership from the user's assignment.
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE users SET representative_id=77 WHERE telegram_id=54321")
+            db.execute("INSERT INTO orders(telegram_id,plan_code,username,protocol,inbound_id,volume_gb,months,amount,status) VALUES(54321,'rep-only-legacy','rep-owned-user','vless',4,10,1,50000,'paid')")
+            db.commit()
+        response = self.client.get("/plans")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"rep-only-legacy", response.data)
+        with sqlite3.connect(self.db_path) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(orders)").fetchall()}
+            self.assertIn("representative_id", columns)
+            self.assertIn("representative_plan_id", columns)
+
     def test_plan_delete_is_available_in_web_panel(self):
         page = self.client.get("/plans")
         self.assertEqual(page.status_code, 200)
