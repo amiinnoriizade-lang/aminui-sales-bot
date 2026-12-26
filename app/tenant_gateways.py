@@ -310,6 +310,8 @@ def create_tenant_checkout_link(db_path, order_id, provider, owner_type, owner_i
         existing = conn.execute("SELECT status FROM tenant_gateway_payments WHERE order_id=?", (int(order_id),)).fetchone()
         if existing and existing["status"] == "paid":
             raise ValueError("این سفارش قبلاً پرداخت شده است.")
+        if existing and existing["status"] == "pending":
+            raise ValueError("برای این سفارش قبلاً لینک پرداخت صادر شده است؛ همان لینک قبلی را استفاده کنید.")
         raw, digest = new_tenant_checkout_token()
         conn.execute("""INSERT INTO tenant_gateway_payments
             (order_id,owner_type,owner_id,provider,token_hash,amount_toman,status)
