@@ -104,6 +104,7 @@ def _rep_page(title, body):
         '<a href="/rep/traffic-topups">➕ قیمت افزایش حجم</a>'
         '<a href="/rep/plans">▦ پلن‌های من</a>'
         '<a href="/rep/payments">💳 روش پرداخت</a>'
+        '<a href="/rep/gateways">🏦 درگاه‌های بانکی مستقیم</a>'
         '<a href="/rep/finance">💰 کیف پول و تسویه</a>'
         '<a href="/rep/performance">📊 عملکرد فروش</a>'
         '<a href="/rep/branding">🎨 برند من</a>'

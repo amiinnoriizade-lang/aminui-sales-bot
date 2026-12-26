@@ -31,12 +31,13 @@ from .telegram_menu import MAIN_MENU_BUTTON, persistent_menu_kb
 from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 from .representative_bots import load_bots, representative_for_bot, representative_referral_link, BotProxy, BotContextMiddleware
+from .tenant_gateways import save_tenant_gateway_config, get_tenant_gateway_config, list_tenant_gateway_configs, create_tenant_checkout_link, initialize_tenant_gateway_storage
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State(); topup_price=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
 
 async def main():
- cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); box=SecretBox(cfg.encryption_key)
+ cfg=load_config(); await init_db(cfg.database_path,cfg.default_plans,{'vless':cfg.vless_inbound,'l2tp':cfg.l2tp_inbound}); await asyncio.to_thread(initialize_tenant_gateway_storage,cfg.database_path); box=SecretBox(cfg.encryption_key)
  main_bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(storage=MemoryStorage())
  rep_bot_entries=await load_bots(cfg.database_path,cfg.encryption_key,main_bot.id)
  rep_bots=[entry[1] for entry in rep_bot_entries]
@@ -474,6 +475,7 @@ async def main():
   rep_context=None
   rep_payment=None
   rep_crypto_methods=[]
+  rep_gateway_providers=[]
   try:
    rep_context=await get_user_representative(cfg.database_path,m.from_user.id)
    rep_payment=await representative_payment_method(cfg.database_path,m.from_user.id)
@@ -482,7 +484,10 @@ async def main():
      rep_crypto_methods=[dict(x) for x in await (await db.execute(
       "SELECT * FROM representative_crypto_methods WHERE representative_id=? AND active=1 ORDER BY id DESC",
       (int(rep_context['id']),))).fetchall()]
-    if not rep_payment and not rep_crypto_methods:
+     rep_gateway_providers=[str(x['provider']) for x in await (await db.execute(
+      "SELECT provider FROM tenant_gateway_configs WHERE owner_type='representative' AND owner_id=? AND enabled=1 ORDER BY provider",
+      (int(rep_context['id']),))).fetchall()]
+    if not rep_payment and not rep_crypto_methods and not rep_gateway_providers:
      raise ValueError('نماینده شما هنوز روش پرداخت فعالی ثبت نکرده است؛ سفارش فعلاً قابل ثبت نیست.')
     async with connect(cfg.database_path) as db:
      quota_row=await (await db.execute("SELECT max_actual_usage_gb FROM representatives WHERE id=?",(int(rep_context['id']),))).fetchone()
@@ -539,6 +544,9 @@ async def main():
     choices.append([('💳 کارت‌به‌کارت',f'reppay:card:{oid}')])
    for method in rep_crypto_methods:
     choices.append([(f'₿ {method["asset"]} · {method["network"]}',f'reppay:crypto:{oid}:{method["id"]}')])
+   gateway_labels={'idpay':'آیدی‌پی','payping':'پی‌پینگ','nextpay':'نکست‌پی','vandar':'وند‌ار'}
+   for provider in rep_gateway_providers:
+    choices.append([(f'🏦 پرداخت آنلاین · {gateway_labels.get(provider,provider)}',f'reppay:gateway:{oid}:{provider}')])
    await state.set_state(Flow.payment_choice)
    return await m.answer(
     f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\n'
@@ -549,12 +557,58 @@ async def main():
   cardholder=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)
   paytext=await get_setting(cfg.database_path,'payment_instructions',cfg.payment_instructions)
   digits=''.join(ch for ch in str(card_number) if ch.isdigit())
-  if len(digits)!=16 or not str(cardholder).strip():
+  async with connect(cfg.database_path) as db:
+   manager_gateway_providers=[str(x['provider']) for x in await (await db.execute(
+    "SELECT provider FROM tenant_gateway_configs WHERE owner_type='manager' AND owner_id=0 AND enabled=1 ORDER BY provider")).fetchall()]
+  choices=[]
+  if len(digits)==16 and str(cardholder).strip():
+   choices.append([('💳 کارت‌به‌کارت',f'paymethod:card:{oid}')])
+  gateway_labels={'idpay':'آیدی‌پی','payping':'پی‌پینگ','nextpay':'نکست‌پی','vandar':'وند‌ار'}
+  for provider in manager_gateway_providers:
+   choices.append([(f'🏦 پرداخت آنلاین · {gateway_labels.get(provider,provider)}',f'paygateway:{oid}:{provider}')])
+  if not choices:
    await state.clear()
-   return await m.answer('پرداخت فعلاً آماده نیست؛ اطلاعات کارت پرداخت باید توسط صاحب فروشگاه تکمیل شود.')
-  await state.set_state(Flow.receipt)
-  card=(f'\nشماره کارت: <code>{escape(str(card_number))}</code>\nبه نام: <b>{escape(str(cardholder))}</b>')
-  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}{card}\n{escape(str(paytext))}\n\nلطفاً مبلغ دقیق را به شماره کارت بالا واریز کنید و تصویر رسید را همین‌جا در ربات ارسال کنید.')
+   return await m.answer('پرداخت فعلاً آماده نیست؛ مدیر باید کارت یا حداقل یک درگاه بانکی فعال کند.')
+  await state.set_state(Flow.payment_choice)
+  await m.answer(f'سفارش #{oid} ثبت شد.\nپروتکل: {protocol_display_label(plan["protocol"])}\nحجم: {volume_display_label(plan["volume_gb"])} | مدت: {plan["months"]} ماه\nمبلغ قابل پرداخت: <b>{plan["price"]:,} تومان</b>{discount_line}\n\nروش پرداخت را انتخاب کنید:',reply_markup=kb(choices))
+
+ @dp.callback_query(F.data.startswith('paymethod:'))
+ async def manager_payment_method_choice(c:CallbackQuery,state):
+  parts=c.data.split(':')
+  try:
+   if len(parts)!=3 or parts[1]!='card': return await c.answer('روش پرداخت نامعتبر است.',show_alert=True)
+   oid=int(parts[2]); order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt' or order['representative_id']:
+    return await c.answer('این سفارش دیگر در انتظار پرداخت مدیر نیست.',show_alert=True)
+   card=await get_setting(cfg.database_path,'card_number','')
+   holder=await get_setting(cfg.database_path,'cardholder_name','')
+   instructions=await get_setting(cfg.database_path,'payment_instructions','')
+   if len(''.join(ch for ch in str(card) if ch.isdigit()))!=16 or not str(holder).strip():
+    return await c.answer('کارت مدیر فعال نیست.',show_alert=True)
+   await c.answer(); await state.update_data(order_id=oid); await state.set_state(Flow.receipt)
+   return await c.message.answer(
+    f'پرداخت سفارش #{oid}\nمبلغ: <b>{int(order["amount"]):,} تومان</b>\n'
+    f'شماره کارت: <code>{escape(str(card))}</code>\nبه نام: <b>{escape(str(holder))}</b>\n'
+    f'{escape(str(instructions))}\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+  except Exception as exc:
+   logging.exception('manager payment method selection failed')
+   return await c.answer(str(exc)[:180],show_alert=True)
+
+ @dp.callback_query(F.data.startswith('paygateway:'))
+ async def manager_gateway_payment_choice(c:CallbackQuery):
+  parts=c.data.split(':')
+  try:
+   if len(parts)!=3: return await c.answer('درخواست پرداخت نامعتبر است.',show_alert=True)
+   oid=int(parts[1]); provider=parts[2]
+   order=await get_order(cfg.database_path,oid)
+   if not order or int(order['telegram_id'])!=int(c.from_user.id) or order['status']!='awaiting_receipt' or order['representative_id']:
+    return await c.answer('این سفارش متعلق به شما نیست یا دیگر در انتظار پرداخت نیست.',show_alert=True)
+   link=await asyncio.to_thread(create_tenant_checkout_link,cfg.database_path,oid,provider,'manager',0)
+   await c.answer()
+   return await c.message.answer(f'برای پرداخت سفارش #{oid} روی لینک امن زیر بزنید:\n{escape(link)}')
+  except Exception as exc:
+   logging.exception('manager gateway checkout link failed')
+   return await c.answer(str(exc)[:180],show_alert=True)
 
  @dp.callback_query(F.data.startswith('reppay:'))
  async def representative_payment_choice(c:CallbackQuery,state):
@@ -578,6 +632,11 @@ async def main():
      f'شماره کارت: <code>{escape(str(method["card_number"]))}</code>\n'
      f'به نام: <b>{escape(str(method["cardholder"]))}</b>\n{escape(str(method["instructions"]))}\n\n'
      'پس از واریز، تصویر رسید را همین‌جا ارسال کنید.')
+   if parts[1]=='gateway' and len(parts)==4:
+    provider=parts[3]
+    link=await asyncio.to_thread(create_tenant_checkout_link,cfg.database_path,oid,provider,'representative',int(rep['id']))
+    await c.answer()
+    return await c.message.answer(f'برای پرداخت سفارش #{oid} از لینک امن زیر استفاده کنید:\n{escape(link)}')
    if parts[1]=='crypto' and len(parts)==4:
     method_id=int(parts[3])
     async with connect(cfg.database_path) as db:
@@ -3032,6 +3091,85 @@ async def main():
    await state.clear()
    return await m.answer('متن یادآوری ذخیره شد.',reply_markup=kb([[('اتوماسیون فروش','tgops:automation')]]))
   except Exception as e: return await m.answer('متن نامعتبر است: '+escape(str(e)[:200]))
+
+ @dp.message(Command('gateways'))
+ async def telegram_gateway_list(m:Message):
+  if getattr(m.chat,'type','private')!='private':
+   return await m.answer('برای امنیت کلیدها، مدیریت درگاه فقط در گفتگوی خصوصی ربات انجام می‌شود.')
+  owner_type='manager'; owner_id=0
+  if not admin(m.from_user.id):
+   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+   if not rep: return await m.answer('فقط مدیر یا نماینده فعال می‌تواند تنظیمات درگاه را مدیریت کند.')
+   owner_type='representative'; owner_id=int(rep['id'])
+  def read_rows():
+   import sqlite3
+   conn=sqlite3.connect(cfg.database_path); conn.row_factory=sqlite3.Row
+   try: return list_tenant_gateway_configs(conn,owner_type,owner_id)
+   finally: conn.close()
+  rows=await asyncio.to_thread(read_rows)
+  labels={'idpay':'آیدی‌پی','payping':'پی‌پینگ','nextpay':'نکست‌پی','vandar':'وند‌ار'}
+  states={x['provider']:x for x in rows}
+  lines=['🏦 <b>درگاه‌های بانکی شما</b>']
+  for provider in ('idpay','payping','nextpay','vandar'):
+   row=states.get(provider)
+   status='🟢 فعال' if row and row['enabled'] else ('⚪ ثبت‌شده و غیرفعال' if row else '🔴 تنظیم‌نشده')
+   mode='آزمایشی' if row and row['sandbox'] else 'واقعی'
+   lines.append(f'{labels[provider]}: {status}'+(f' · {mode}' if row else ''))
+  lines.append('\nثبت یا تغییر کلید: /gateway PROVIDER API_KEY sandbox')
+  lines.append('فعال‌سازی واقعی: /gateway PROVIDER API_KEY live')
+  lines.append('غیرفعال‌سازی: /gateway PROVIDER off')
+  return await m.answer('\n'.join(lines))
+
+ @dp.message(Command('gateway'))
+ async def telegram_gateway_configure(m:Message):
+  if getattr(m.chat,'type','private')!='private':
+   return await m.answer('برای امنیت کلید پذیرنده، این دستور را فقط در گفتگوی خصوصی ربات اجرا کنید.')
+  parts=(m.text or '').split()
+  if len(parts) not in (3,4):
+   return await m.answer('قالب:\n/gateway idpay API_KEY sandbox\n/gateway payping API_KEY live\n/gateway nextpay API_KEY sandbox\n/gateway vandar off')
+  provider=parts[1].strip().lower()
+  if provider not in ('idpay','payping','nextpay','vandar'):
+   return await m.answer('درگاه باید یکی از idpay، payping، nextpay یا vandar باشد.')
+  owner_type='manager'; owner_id=0
+  if not admin(m.from_user.id):
+   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+   if not rep: return await m.answer('فقط مدیر یا نماینده فعال می‌تواند درگاه ثبت کند.')
+   owner_type='representative'; owner_id=int(rep['id'])
+  raw_secret=parts[2].strip()
+  sandbox=True
+  if len(parts)==4:
+   mode=parts[3].strip().lower()
+   if mode not in ('sandbox','live'):
+    return await m.answer('حالت باید sandbox یا live باشد.')
+   sandbox=(mode=='sandbox')
+  try:
+   if raw_secret.lower()=='off':
+    def disable():
+     import sqlite3
+     conn=sqlite3.connect(cfg.database_path); conn.row_factory=sqlite3.Row
+     try:
+      old=get_tenant_gateway_config(conn,owner_type,owner_id,provider)
+      if not old: raise ValueError('برای این درگاه کلیدی ثبت نشده است.')
+      save_tenant_gateway_config(conn,owner_type,owner_id,provider,old['secret'],False,old['sandbox'])
+      conn.commit()
+     finally: conn.close()
+    await asyncio.to_thread(disable)
+    return await m.answer('درگاه غیرفعال شد؛ کلید ذخیره‌شده حذف نشد.')
+   if len(raw_secret)<8 or len(raw_secret)>2000:
+    return await m.answer('کلید پذیرنده از نظر طول معتبر نیست.')
+   try: await m.delete()
+   except Exception: logging.warning('could not delete Telegram message containing gateway credential')
+   def save():
+    import sqlite3
+    conn=sqlite3.connect(cfg.database_path)
+    try:
+     save_tenant_gateway_config(conn,owner_type,owner_id,provider,raw_secret,True,sandbox)
+     conn.commit()
+    finally: conn.close()
+   await asyncio.to_thread(save)
+   return await m.answer('کلید درگاه به‌صورت رمز‌شده ذخیره و درگاه فعال شد. ابتدا پرداخت آزمایشی را بررسی کنید.')
+  except Exception as exc:
+   return await m.answer('ذخیره تنظیمات ناموفق بود: '+escape(str(exc)[:180]))
 
  # Admin tools
  @dp.message(Command('orders'))
