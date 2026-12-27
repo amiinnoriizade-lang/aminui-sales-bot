@@ -1533,15 +1533,15 @@ async def main():
    current=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
    await state.set_state(Flow.welcome_text); return await c.message.answer('متن جدید خوش‌آمدگویی را ارسال کنید. برای لغو /cancel را بفرستید.\n\nمتن فعلی:\n'+escape(current))
   if action.startswith('catalogmove:'):
-   parts=action.split(':',4)
-   if len(parts)!=5 or parts[1] not in ('plans','dynamic_services') or parts[2] not in ('up','down'):
+   parts=action.split(':',3)
+   if len(parts)!=4 or parts[1] not in ('plans','dynamic_services') or parts[2] not in ('up','down'):
     return await c.message.answer('درخواست مرتب‌سازی نامعتبر است.')
    import sqlite3
    def move_item():
     conn=sqlite3.connect(cfg.database_path,timeout=10)
     try:
      conn.execute('BEGIN IMMEDIATE')
-     return move_catalog_item(conn,parts[1],parts[4],parts[2])
+     return move_catalog_item(conn,parts[1],parts[3],parts[2])
     finally: conn.close()
    moved=await asyncio.to_thread(move_item)
    return await c.message.answer('ترتیب نمایش ذخیره شد.' if moved else 'پلن/سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.',reply_markup=kb([[('↩️ بازگشت','admin:'+('plans' if parts[1]=='plans' else 'services'))]]))
