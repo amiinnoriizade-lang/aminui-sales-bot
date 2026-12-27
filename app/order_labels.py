@@ -1,5 +1,7 @@
 """Consistent customer/admin labels for VPN protocols and quotas."""
 
+import re
+
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 PROTOCOL_NAMES = {
     "vless": "V2Ray", "vmess": "V2Ray", "v2ray": "V2Ray",
@@ -24,6 +26,13 @@ def volume_display_label(volume_gb):
         volume = 0
     return "نامحدود" if volume == 0 else f"{volume}Gig"
 
+
+def plan_name_without_duration(name):
+    """Remove a duration embedded in a custom plan name; duration is shown separately."""
+    value = str(name or "").strip()
+    value = re.sub(r"(?i)(?:یک|[0-9۰-۹]+)\s*ماه(?:ه)?|ماهانه|(?:یک|[0-9۰-۹]+)[\u200c-]?ماهه", " ", value)
+    value = re.sub(r"\s+", " ", value)
+    return value.strip(" |·-–—")
 
 def order_display_label(order):
     """Format protocol, volume and duration consistently; hide dyn-* identifiers."""
