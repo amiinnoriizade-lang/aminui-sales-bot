@@ -1050,8 +1050,11 @@ def representative_plans_page():
     for row in rows:
         volume = ((f'انتخاب مشتری: حداقل {row["min_gb"]} GB · بدون سقف' if int(row["max_gb"] or 0)==0 else f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB') if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
         price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
-        body += (f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td>'
-          f'<td><form method="post" action="/rep/plans/{row["id"]}/order" style="display:flex;gap:5px;align-items:center"><input type="hidden" name="_csrf" value="{token()}"><input class="field" type="number" name="position" min="1" max="{len(rows)}" value="{row["sort_order"]}" required style="width:72px"><button class="btn" type="submit">ثبت ترتیب</button></form></td><td><a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form> <form method="post" action="/rep/plans/{row["id"]}/delete" onsubmit="return confirm(\\'این پلن برای همیشه حذف شود؟ سفارش‌های قبلی حفظ می‌شوند.\\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="background:#9f3030">حذف کامل</button></form></td></tr>')
+        body += (
+            f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td>'
+            f'<td><form method="post" action="/rep/plans/{row["id"]}/order" style="display:flex;gap:5px;align-items:center"><input type="hidden" name="_csrf" value="{token()}"><input class="field" type="number" name="position" min="1" max="{len(rows)}" value="{row["sort_order"]}" required style="width:72px"><button class="btn" type="submit">ثبت ترتیب</button></form></td>'
+            f'<td><a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form> <form method="post" action="/rep/plans/{row["id"]}/delete"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="background:#9f3030">حذف کامل</button></form></td></tr>'
+        )
     body += '</table></div></section>'
     return _rep_page("پلن‌های اختصاصی من", body)
 
