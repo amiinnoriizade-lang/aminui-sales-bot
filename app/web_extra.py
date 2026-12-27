@@ -19,7 +19,7 @@ from flask import Blueprint, request, redirect, flash, abort, send_file, jsonify
 
 from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
 from .system_health import collect_system_health
-from .catalog_order import move_catalog_item
+from .catalog_order import move_catalog_item, ensure_catalog_order_schema
 
 bp = Blueprint("web_extra", __name__)
 
@@ -686,6 +686,7 @@ def _ensure_dynamic_service_description(conn):
 def dynamic_service_admin():
     with closing(db()) as c:
         _ensure_dynamic_service_description(c)
+        ensure_catalog_order_schema(c)
         rows=c.execute("SELECT * FROM dynamic_services ORDER BY sort_order,code").fetchall()
     inbound_error=None
     try:
@@ -775,6 +776,7 @@ def dynamic_service_move(code, direction):
     if direction not in ("up", "down"):
         abort(404)
     with closing(db()) as conn:
+        ensure_catalog_order_schema(conn)
         if not move_catalog_item(conn, "dynamic_services", code, direction):
             flash("سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
         else:
