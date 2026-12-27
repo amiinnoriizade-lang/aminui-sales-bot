@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.2 — 2026-12-27
+- Standardize spacing in representative fixed-plan buttons: show the duration as `۱ ماه` rather than `۱ماه`.
+- Keep plan volume, duration values, prices, and purchase calculations unchanged.
+
 ## 2.2.1 — 2026-12-27
 - Simplify Telegram volume-service buttons to show only protocol, selectable volume range, and base price per GB.
 - Keep existing discount calculations and order totals unchanged; discount details and subscription duration are hidden from the button title.
