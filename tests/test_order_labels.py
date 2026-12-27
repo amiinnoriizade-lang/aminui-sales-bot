@@ -1,6 +1,6 @@
 import unittest
 
-from app.order_labels import order_display_label, protocol_display_label, volume_display_label
+from app.order_labels import order_display_label, protocol_display_label, volume_display_label, plan_name_without_duration
 
 
 class TestOrderDisplayLabel(unittest.TestCase):
@@ -15,6 +15,10 @@ class TestOrderDisplayLabel(unittest.TestCase):
     def test_fixed_vless_plan_displays_v2ray(self):
         order = {"plan_code": "gold-30", "protocol": "vless", "volume_gb": 30, "months": 1}
         self.assertEqual(order_display_label(order), "V2Ray · 30Gig · ۱ ماه")
+
+    def test_custom_plan_name_does_not_duplicate_one_month_duration(self):
+        self.assertEqual(plan_name_without_duration("L2TP 5GB یک ماه"), "L2TP 5GB")
+        self.assertEqual(plan_name_without_duration("V2Ray 10GB 1 ماه"), "V2Ray 10GB")
 
     def test_protocol_and_volume_labels_are_consistent(self):
         self.assertEqual(protocol_display_label("vless"), "V2Ray")
