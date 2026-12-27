@@ -9,13 +9,16 @@ class CatalogOrderTests(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
-            CREATE TABLE plans(code TEXT PRIMARY KEY, sort_order INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE plans(code TEXT PRIMARY KEY, sort_order INTEGER NOT NULL DEFAULT 0, catalog_owner_representative_id INTEGER);
             CREATE TABLE dynamic_services(code TEXT PRIMARY KEY, sort_order INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE orders(plan_code TEXT, representative_id INTEGER, representative_plan_id INTEGER, telegram_id INTEGER, id INTEGER);
+            CREATE TABLE users(telegram_id INTEGER, representative_id INTEGER);
+            CREATE TABLE accounts(order_id INTEGER, representative_id INTEGER);
             CREATE TABLE representative_plans(
                 id INTEGER PRIMARY KEY, representative_id INTEGER NOT NULL,
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
-            INSERT INTO plans VALUES('a',1),('b',2),('c',3);
+            INSERT INTO plans VALUES('a',1,NULL),('b',2,NULL),('c',3,NULL);
             INSERT INTO dynamic_services VALUES('v1',1),('v2',2);
             INSERT INTO representative_plans VALUES(1,10,1),(2,10,2),(3,20,1),(4,20,2);
         """)
