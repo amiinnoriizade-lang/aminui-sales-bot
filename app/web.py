@@ -4,6 +4,7 @@ from contextlib import closing
 from html import escape
 from .order_labels import protocol_display_label, volume_display_label
 from .plan_catalog import ensure_plan_catalog_schema, manager_plan_catalog_filter
+from .catalog_order import move_catalog_item
 from io import BytesIO
 from functools import wraps
 from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file, jsonify
@@ -738,7 +739,7 @@ def plans():
   ensure_plan_catalog_schema(c)
   rows=c.execute(
    "SELECT p.* FROM plans p WHERE " + manager_plan_catalog_filter("p") +
-   " ORDER BY p.protocol,p.months,p.volume_gb"
+   " ORDER BY p.sort_order,p.code"
   ).fetchall()
  inbound_error=None
  try:
@@ -790,6 +791,8 @@ def plans():
     f'<div class="wide"><label>توضیحات قابل نمایش به مشتری</label><textarea class="field" name="description" rows="4" maxlength="1000">{escape(str(r["description"] or ""))}</textarea><label style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="show_description" value="1" {"checked" if int(r["show_description"] or 0) else ""}> نمایش توضیحات به مشتری</label></div>'
     f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
     f'<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">ذخیره تغییرات</button></form>'
+    f'<form method="post" action="/plans/{code}/move/up"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↑ بالاتر</button></form>'
+    f'<form method="post" action="/plans/{code}/move/down"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↓ پایین‌تر</button></form>'
     f'<form method="post" action="/plans/{code}/delete" onsubmit="return confirm(\'حذف این پلن فقط در صورتی انجام می‌شود که هیچ سفارش ثبت‌شده‌ای نداشته باشد. ادامه می‌دهید؟\')">'
     f'<input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit" style="border-color:#ff6588">🗑 حذف پلن</button></form></div></article>')
  html+='</section>'
@@ -849,6 +852,17 @@ def plan_update(code):
   flash("پلن ذخیره شد.")
  except (ValueError,KeyError):flash("مقادیر نامعتبر است.")
  return redirect("/plans")
+@app.post("/plans/<code>/move/<direction>")
+@auth
+def plan_move(code, direction):
+ check()
+ if direction not in ("up", "down"): abort(404)
+ with closing(db()) as conn:
+  ensure_plan_catalog_schema(conn)
+  if not move_catalog_item(conn, "plans", code, direction): flash("پلن پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
+  else: flash("ترتیب نمایش پلن ذخیره شد.")
+ return redirect("/plans")
+
 @app.post("/plans/<code>/delete")
 @auth
 def plan_delete(code):
