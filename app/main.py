@@ -1532,25 +1532,25 @@ async def main():
   if action=='welcome':
    current=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
    await state.set_state(Flow.welcome_text); return await c.message.answer('متن جدید خوش‌آمدگویی را ارسال کنید. برای لغو /cancel را بفرستید.\n\nمتن فعلی:\n'+escape(current))
-  if action.startswith('catalogmove:'):
+  if action.startswith('ord:'):
    parts=action.split(':',3)
-   if len(parts)!=4 or parts[1] not in ('plans','dynamic_services') or parts[2] not in ('up','down'):
+   if len(parts)!=4 or parts[1] not in ('p','s') or parts[2] not in ('up','down'):
     return await c.message.answer('درخواست مرتب‌سازی نامعتبر است.')
    import sqlite3
    def move_item():
     conn=sqlite3.connect(cfg.database_path,timeout=10)
     try:
      conn.execute('BEGIN IMMEDIATE')
-     return move_catalog_item(conn,parts[1],parts[3],parts[2])
+     return move_catalog_item(conn,'plans' if parts[1]=='p' else 'dynamic_services',parts[3],parts[2])
     finally: conn.close()
    moved=await asyncio.to_thread(move_item)
-   return await c.message.answer('ترتیب نمایش ذخیره شد.' if moved else 'پلن/سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.',reply_markup=kb([[('↩️ بازگشت','admin:'+('plans' if parts[1]=='plans' else 'services'))]]))
+   return await c.message.answer('ترتیب نمایش ذخیره شد.' if moved else 'پلن/سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.',reply_markup=kb([[('↩️ بازگشت','admin:'+('plans' if parts[1]=='p' else 'services'))]]))
   if action=='services':
    rows=await dynamic_services(cfg.database_path,False); buttons=[]
    for x in rows:
      cap=(f"{x['min_gb']} تا {x['max_gb']}GB" if int(x['max_gb'] or 0)>0 else f"از {x['min_gb']}GB")
      buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {protocol_display_label(x['protocol'])} | {cap} | {x['months']} ماه | {x['rate']:,}/GB",f"admin:svc:{x['code']}")])
-     buttons.append([('⬆️',f"admin:catalogmove:dynamic_services:up:{x['code']}"),('⬇️',f"admin:catalogmove:dynamic_services:down:{x['code']}")])
+     buttons.append([('⬆️',f"admin:ord:s:up:{x['code']}"),('⬇️',f"admin:ord:s:down:{x['code']}")])
    buttons.append([('➕ افزودن سرویس','admin:svcadd'),('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت سرویس‌های قیمت‌گذاری حجمی:',reply_markup=kb(buttons))
   if action=='svcadd':
@@ -1652,7 +1652,7 @@ async def main():
    rows=await all_plans(cfg.database_path); buttons=[]
    for p in rows:
     status='🟢' if p['enabled'] else '🔴'; buttons.append([(f"{status} {p['code']} | {p['price']:,} تومان",f"admin:plan:{p['code']}")])
-    buttons.append([('⬆️',f"admin:catalogmove:plans:up:{p['code']}"),('⬇️',f"admin:catalogmove:plans:down:{p['code']}")])
+    buttons.append([('⬆️',f"admin:ord:p:up:{p['code']}"),('⬇️',f"admin:ord:p:down:{p['code']}")])
    buttons.append([('➕ افزودن پلن ثابت','admin:staticadd')]); buttons.append([('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت پلن‌ها (برای ویرایش هر پلن انتخاب کنید):',reply_markup=kb(buttons))
   if action=='staticadd':
