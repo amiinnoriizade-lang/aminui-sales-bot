@@ -27,7 +27,7 @@ from .telegram_representatives import (review_representative_application, link_r
 from .config import load_config
 from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from .order_labels import protocol_display_label, order_display_label
-from .catalog_order import move_catalog_item, ensure_catalog_order_schema
+from .catalog_order import set_catalog_item_order, ensure_catalog_order_schema
 from .representative_panel import list_representative_inbounds, representative_reseller_balance
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
@@ -144,7 +144,7 @@ def representative_contract_plans_admin():
         '<div><label>حداقل حجم (GB)</label><input class="field" type="number" name="min_gb" min="1" value="100"></div>'
         '<div><label>حداکثر حجم (GB)؛ صفر یعنی بدون سقف</label><input class="field" type="number" name="max_gb" min="0" value="0"></div>'
         '<div><button class="btn">ثبت پلن</button></div></form><script>(function(){const s=document.getElementById("contract-plan-type");if(!s)return;const f=document.querySelectorAll("[data-contract-account-fields]");function u(){const v=s.value==="per_account";f.forEach(e=>{e.hidden=!v;const i=e.querySelector("input");if(i)i.disabled=!v;});}s.addEventListener("change",u);u();})();</script></section>'
-        '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده / حجم</th><th>وضعیت</th><th>عملیات</th></tr>'
+        '<section class="glass panel"><h3>پلن‌های تعریف‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>مدت</th><th>قیمت</th><th>محدوده / حجم</th><th>وضعیت</th><th>ترتیب</th><th>عملیات</th></tr>'
     )
     for p in plans:
         if p["plan_type"] == "monthly":
@@ -1050,23 +1050,25 @@ def representative_plans_page():
     for row in rows:
         volume = ((f'انتخاب مشتری: حداقل {row["min_gb"]} GB · بدون سقف' if int(row["max_gb"] or 0)==0 else f'انتخاب مشتری: {row["min_gb"]} تا {row["max_gb"]} GB') if row["pricing_mode"] == "per_gb" else ("نامحدود" if int(row["volume_gb"]) == 0 else f'{row["volume_gb"]} GB'))
         price = (f'{row["price"]:,} تومان / هر گیگ / ماه' if row["pricing_mode"] == "per_gb" else f'{row["price"]:,} تومان')
-        body += (f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td><td>'
-          f'<form method="post" action="/rep/plans/{row["id"]}/move/up"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↑ بالاتر</button></form> <form method="post" action="/rep/plans/{row["id"]}/move/down"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↓ پایین‌تر</button></form> <a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form> <form method="post" action="/rep/plans/{row["id"]}/delete" onsubmit="return confirm(\'این پلن برای همیشه حذف شود؟ سفارش‌های قبلی حفظ می‌شوند.\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="background:#9f3030">حذف کامل</button></form></td></tr>')
+        body += (f'<tr><td>{escape(row["name"])}</td><td>{escape(row["protocol"].upper())}</td><td>{volume}</td><td>{row["months"]}</td><td>{price}</td><td>{"فعال" if row["enabled"] else "غیرفعال"}</td>'
+          f'<td><form method="post" action="/rep/plans/{row["id"]}/order" style="display:flex;gap:5px;align-items:center"><input type="hidden" name="_csrf" value="{token()}"><input class="field" type="number" name="position" min="1" max="{len(rows)}" value="{row["sort_order"]}" required style="width:72px"><button class="btn" type="submit">ثبت ترتیب</button></form></td><td><a class="pill" href="/rep/plans/{row["id"]}/edit">ویرایش</a> <form method="post" action="/rep/plans/{row["id"]}/toggle"><input type="hidden" name="_csrf" value="{token()}"><button class="btn">{"غیرفعال‌سازی" if row["enabled"] else "فعال‌سازی"}</button></form> <form method="post" action="/rep/plans/{row["id"]}/delete" onsubmit="return confirm(\\'این پلن برای همیشه حذف شود؟ سفارش‌های قبلی حفظ می‌شوند.\\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="background:#9f3030">حذف کامل</button></form></td></tr>')
     body += '</table></div></section>'
     return _rep_page("پلن‌های اختصاصی من", body)
 
-@app.post("/rep/plans/<int:plan_id>/move/<direction>")
+@app.post("/rep/plans/<int:plan_id>/order")
 @rep_auth
-def representative_plan_move(plan_id, direction):
+def representative_plan_set_order(plan_id):
     check()
-    if direction not in ("up", "down"):
-        abort(404)
-    with closing(db()) as conn:
-        ensure_catalog_order_schema(conn)
-        if not move_catalog_item(conn, "representative_plans", plan_id, direction, _rep_id()):
-            flash("پلن پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
-        else:
-            flash("ترتیب نمایش پلن‌های شما ذخیره شد.")
+    try:
+        position=int(request.form.get("position",""))
+        with closing(db()) as conn:
+            ensure_catalog_order_schema(conn)
+            if not set_catalog_item_order(conn,"representative_plans",plan_id,position,_rep_id()):
+                flash("پلن پیدا نشد یا متعلق به شما نیست.")
+            else:
+                flash("شماره ترتیب نمایش پلن ذخیره شد.")
+    except (TypeError,ValueError) as exc:
+        flash(str(exc) if str(exc).startswith("position must be") else "شماره ترتیب نامعتبر است.")
     return redirect("/rep/plans")
 
 
