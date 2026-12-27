@@ -353,7 +353,7 @@ async def main():
      label=f"{protocol_display_label(p['protocol'])} | {max_label} | هر گیگ {persian_number(format(int(p['price']), ','))} تومان"
     else:
      volume=('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}")
-     label=f"{protocol_display_label(p['protocol'])} | {p['name']} | {volume} | {persian_number(p['months'])}ماه | {persian_number(format(int(p['price']), ','))}تومان"
+     label=f"{protocol_display_label(p['protocol'])} | {p['name']} | {volume} | {persian_number(p['months'])} ماه | {persian_number(format(int(p['price']), ','))} تومان"
     rows.append([(label if p['pricing_mode']=='per_gb' else label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
