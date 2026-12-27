@@ -249,6 +249,18 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("INSERT INTO representative_plans ("+",".join(copy_columns)+") SELECT "+",".join(select_expr)+" FROM representative_plans_legacy")
    await db.execute("DROP TABLE representative_plans_legacy")
    await db.execute("CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog ON representative_plans(representative_id,enabled,id)")
+  # Recreate the representative ordering column after legacy table rebuilds.
+  rep_order_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(representative_plans)')).fetchall()}
+  if 'sort_order' not in rep_order_cols:
+   await db.execute('ALTER TABLE representative_plans ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+   rows=await (await db.execute('SELECT id FROM representative_plans ORDER BY representative_id,id')).fetchall()
+   for index,row in enumerate(rows,1): await db.execute('UPDATE representative_plans SET sort_order=? WHERE id=?',(index,row['id']))
+  await db.executescript("""
+   CREATE TRIGGER IF NOT EXISTS trg_representative_plans_order_append AFTER INSERT ON representative_plans
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE representative_plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM representative_plans WHERE representative_id=NEW.representative_id AND id<>NEW.id),0)+1 WHERE id=NEW.id;
+   END;
+  """)
   # Expand legacy representative contract plans to include volume contracts.
   contract_sql_row = await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_contract_plans'")).fetchone()
   contract_sql = "".join(str(contract_sql_row[0] if contract_sql_row else "").split()).lower()
