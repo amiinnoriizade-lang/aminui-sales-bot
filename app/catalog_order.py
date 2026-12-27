@@ -11,31 +11,39 @@ _ALLOWED = {
 
 def ensure_catalog_order_schema(conn) -> None:
     """Add ordering columns for web-only startup paths as well as bot startup."""
-    for table, key_column, initial_order in (
-        ("plans", "code", "protocol,months,volume_gb,code"),
-        ("dynamic_services", "code", "protocol,months,code"),
-        ("representative_plans", "id", "representative_id,id"),
-    ):
+    triggers = []
+    definitions = (
+        ("plans", "code", "protocol,months,volume_gb,code",
+         """CREATE TRIGGER IF NOT EXISTS trg_plans_order_append AFTER INSERT ON plans
+            WHEN NEW.sort_order=0 BEGIN
+             UPDATE plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM plans WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
+            END;"""),
+        ("dynamic_services", "code", "protocol,months,code",
+         """CREATE TRIGGER IF NOT EXISTS trg_dynamic_services_order_append AFTER INSERT ON dynamic_services
+            WHEN NEW.sort_order=0 BEGIN
+             UPDATE dynamic_services SET sort_order=COALESCE((SELECT MAX(sort_order) FROM dynamic_services WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
+            END;"""),
+        ("representative_plans", "id", "representative_id,id",
+         """CREATE TRIGGER IF NOT EXISTS trg_representative_plans_order_append AFTER INSERT ON representative_plans
+            WHEN NEW.sort_order=0 BEGIN
+             UPDATE representative_plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM representative_plans WHERE representative_id=NEW.representative_id AND id<>NEW.id),0)+1 WHERE id=NEW.id;
+            END;"""),
+    )
+    for table, key_column, initial_order, trigger_sql in definitions:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+        if not exists:
+            continue
         columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if "sort_order" not in columns:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
             rows = conn.execute(f"SELECT {key_column} FROM {table} ORDER BY {initial_order}").fetchall()
             for position, row in enumerate(rows, 1):
                 conn.execute(f"UPDATE {table} SET sort_order=? WHERE {key_column}=?", (position, row[0]))
-    conn.executescript("""
-        CREATE TRIGGER IF NOT EXISTS trg_plans_order_append AFTER INSERT ON plans
-        WHEN NEW.sort_order=0 BEGIN
-            UPDATE plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM plans WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
-        END;
-        CREATE TRIGGER IF NOT EXISTS trg_dynamic_services_order_append AFTER INSERT ON dynamic_services
-        WHEN NEW.sort_order=0 BEGIN
-            UPDATE dynamic_services SET sort_order=COALESCE((SELECT MAX(sort_order) FROM dynamic_services WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
-        END;
-        CREATE TRIGGER IF NOT EXISTS trg_representative_plans_order_append AFTER INSERT ON representative_plans
-        WHEN NEW.sort_order=0 BEGIN
-            UPDATE representative_plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM representative_plans WHERE representative_id=NEW.representative_id AND id<>NEW.id),0)+1 WHERE id=NEW.id;
-        END;
-    """)
+        triggers.append(trigger_sql)
+    if triggers:
+        conn.executescript("\\n".join(triggers))
     conn.commit()
 
 def move_catalog_item(conn, table: str, item_id, direction: str, owner_id=None) -> bool:
