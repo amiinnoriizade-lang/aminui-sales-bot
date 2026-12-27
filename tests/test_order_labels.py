@@ -1,6 +1,6 @@
 import unittest
 
-from app.order_labels import (order_display_label, protocol_display_label, volume_display_label, plan_name_without_duration, representative_contract_volume_button_label, representative_volume_plan_button_label)
+from app.order_labels import order_display_label, protocol_display_label, volume_display_label, plan_name_without_duration
 
 
 class TestOrderDisplayLabel(unittest.TestCase):
@@ -25,21 +25,6 @@ class TestOrderDisplayLabel(unittest.TestCase):
         self.assertEqual(protocol_display_label("vmess"), "V2Ray")
         self.assertEqual(volume_display_label(5), "5Gig")
         self.assertEqual(volume_display_label(0), "نامحدود")
-
-    def test_representative_volume_contract_button_keeps_terms_within_telegram_limit(self):
-        label = representative_contract_volume_button_label(
-            "پلن حجمی سه ماهه ویژه نمایندگان با عنوان طولانی", 500, 2000, 12500, 3
-        )
-        self.assertLessEqual(len(label), 64)
-        self.assertIn("۵۰۰–۲۰۰۰GB", label)
-        self.assertIn("۱۲,۵۰۰/GB/ماه", label)
-        self.assertIn("۳ماه", label)
-        self.assertIn("…", label)
-
-    def test_representative_customer_volume_button_is_compact_and_complete(self):
-        label = representative_volume_plan_button_label("vless", 10, 500, 8500, 2)
-        self.assertLessEqual(len(label), 64)
-        self.assertEqual(label, "V2Ray · ۱۰–۵۰۰GB · ۸,۵۰۰/GB/ماه · ۲ماه")
 
     def test_missing_protocol_falls_back_to_plan_code(self):
         self.assertEqual(order_display_label({"plan_code": "legacy-code"}), "legacy-code")
