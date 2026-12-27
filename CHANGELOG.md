@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.4 — 2026-12-27
+- Show the installed application version in the authenticated manager and representative web panels, read directly from VERSION.
+
+
 ## 2.2.3 — 2026-12-27
 - Add independent manual display ordering for manager fixed plans and volume services.
 - Add tenant-isolated manual ordering for each representative's fixed and volume plans.
