@@ -43,7 +43,7 @@ def ensure_catalog_order_schema(conn) -> None:
                 conn.execute(f"UPDATE {table} SET sort_order=? WHERE {key_column}=?", (position, row[0]))
         triggers.append(trigger_sql)
     if triggers:
-        conn.executescript("\\n".join(triggers))
+        conn.executescript("\n".join(triggers))
     conn.commit()
 
 def move_catalog_item(conn, table: str, item_id, direction: str, owner_id=None) -> bool:
