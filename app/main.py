@@ -18,7 +18,7 @@ from .representative_panel import list_representative_inbounds
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
-from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number, volume_service_button_label, plan_name_without_duration
+from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number, volume_service_button_label, plan_name_without_duration, representative_contract_volume_button_label, representative_volume_plan_button_label
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, set_representative_markup, set_representative_price_rule, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -221,9 +221,9 @@ async def main():
    elif p['plan_type']=='per_account':
     label=f"{p['name']} | کاربری | هر اکانت {int(p['price_per_account']):,} تومان / {p['duration_months']} ماه"
    else:
-    cap=f"تا {int(p['max_gb'])}GB" if int(p['max_gb'] or 0) else "بدون سقف"
-    label=f"{p['name']} | حجمی {p['min_gb']}GB-{cap} | هر GB/ماه {int(p['price_per_gb_month']):,} تومان / {p['duration_months']} ماه"
-   buttons.append([(label[:64],f"repcontract:{p['id']}")])
+    label=representative_contract_volume_button_label(
+     p['name'],p['min_gb'],p['max_gb'],p['price_per_gb_month'],p['duration_months'])
+   buttons.append([(label,f"repcontract:{p['id']}")])
   await state.clear()
   await c.message.answer('نوع پنل نمایندگی موردنظر را انتخاب کنید:',reply_markup=kb(buttons))
 
@@ -350,8 +350,8 @@ async def main():
    rows=[]
    for p in representative_plans:
     if p['pricing_mode']=='per_gb':
-     max_label=(f"از {persian_number(p['min_gb'])} تا {persian_number(p['max_gb'])} گیگ" if int(p['max_gb'] or 0)>0 else f"از {persian_number(p['min_gb'])} گیگ به بالا")
-     label=f"{protocol_display_label(p['protocol'])} | {max_label} | هر گیگ {persian_number(format(int(p['price']), ','))} تومان"
+     label=representative_volume_plan_button_label(
+      p['protocol'],p['min_gb'],p['max_gb'],p['price'],p['months'])
     else:
      volume=('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}")
      label=f"{protocol_display_label(p['protocol'])} | {plan_name_without_duration(p['name'])} | {volume} | {persian_number(p['months'])} ماه | {persian_number(format(int(p['price']), ','))} تومان"
@@ -412,7 +412,7 @@ async def main():
    await state.update_data(rep_volume_min=int(plan['min_gb']),rep_volume_max=int(plan['max_gb'] or 0))
    await state.set_state(Flow.rep_volume)
    cap=f"حداکثر: {plan['max_gb']} GB" if int(plan['max_gb'] or 0)>0 else "حداکثر: بدون سقف"
-   return await c.message.answer(f"حجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\n{cap}\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {persian_number(plan['months'])} ماه")
+   return await c.message.answer(f"📦 <b>{escape(str(plan['name']))}</b>\nحجم موردنظر را انتخاب کنید؛ عدد گیگابایت را ارسال کنید.\nحداقل: {plan['min_gb']} گیگ\n{cap}\nقیمت هر گیگ در ماه: {int(plan['price']):,} تومان\nمدت: {persian_number(plan['months'])} ماه")
   await state.set_state(Flow.username)
   await c.message.answer('نام کاربری دلخواه خود را برای این پلن وارد کنید:')
 
