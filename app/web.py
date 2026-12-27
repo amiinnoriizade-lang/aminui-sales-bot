@@ -4,7 +4,7 @@ from contextlib import closing
 from html import escape
 from .order_labels import protocol_display_label, volume_display_label
 from .plan_catalog import ensure_plan_catalog_schema, manager_plan_catalog_filter
-from .catalog_order import move_catalog_item
+from .catalog_order import move_catalog_item, ensure_catalog_order_schema
 from io import BytesIO
 from functools import wraps
 from flask import Flask, request, session, redirect, url_for, render_template_string, flash, abort, send_file, jsonify
@@ -737,6 +737,7 @@ def account_link_customer(account_id):
 def plans():
  with closing(db()) as c:
   ensure_plan_catalog_schema(c)
+  ensure_catalog_order_schema(c)
   rows=c.execute(
    "SELECT p.* FROM plans p WHERE " + manager_plan_catalog_filter("p") +
    " ORDER BY p.sort_order,p.code"
@@ -859,6 +860,7 @@ def plan_move(code, direction):
  if direction not in ("up", "down"): abort(404)
  with closing(db()) as conn:
   ensure_plan_catalog_schema(conn)
+  ensure_catalog_order_schema(conn)
   if not move_catalog_item(conn, "plans", code, direction): flash("پلن پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
   else: flash("ترتیب نمایش پلن ذخیره شد.")
  return redirect("/plans")
