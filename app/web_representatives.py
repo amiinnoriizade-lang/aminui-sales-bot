@@ -27,7 +27,7 @@ from .telegram_representatives import (review_representative_application, link_r
 from .config import load_config
 from .protocols import SUPPORTED_PROTOCOLS, normalize_protocol
 from .order_labels import protocol_display_label, order_display_label
-from .catalog_order import move_catalog_item
+from .catalog_order import move_catalog_item, ensure_catalog_order_schema
 from .representative_panel import list_representative_inbounds, representative_reseller_balance
 from .security import SecretBox
 from .representative_bots import save_bot as save_representative_bot, remove_bot as remove_representative_bot, ensure_schema as ensure_representative_bot_schema, referral_link as representative_referral_link, referral_bot_username
@@ -997,6 +997,7 @@ def representative_dashboard():
 def representative_plans_page():
     import json
     with closing(db()) as conn:
+        ensure_catalog_order_schema(conn)
         rep = conn.execute("SELECT allowed_protocols_json,allowed_inbounds_json FROM representatives WHERE id=?", (_rep_id(),)).fetchone()
         rows = conn.execute("SELECT * FROM representative_plans WHERE representative_id=? ORDER BY sort_order,id", (_rep_id(),)).fetchall()
     if not rep: abort(403)
@@ -1061,6 +1062,7 @@ def representative_plan_move(plan_id, direction):
     if direction not in ("up", "down"):
         abort(404)
     with closing(db()) as conn:
+        ensure_catalog_order_schema(conn)
         if not move_catalog_item(conn, "representative_plans", plan_id, direction, _rep_id()):
             flash("پلن پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
         else:
