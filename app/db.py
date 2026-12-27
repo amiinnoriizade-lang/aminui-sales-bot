@@ -319,6 +319,17 @@ async def init_db(path,plans,inbounds=None):
   if 'discount_rate' not in service_cols:
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_rate INTEGER NOT NULL DEFAULT 0")
   await db.execute("UPDATE dynamic_services SET discount_from_gb=50,discount_rate=7500 WHERE rate=10000 AND discount_from_gb=0 AND discount_rate=0")
+  service_order_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(dynamic_services)')).fetchall()}
+  if 'sort_order' not in service_order_cols:
+   await db.execute('ALTER TABLE dynamic_services ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+   rows=await (await db.execute('SELECT code FROM dynamic_services ORDER BY protocol,months,code')).fetchall()
+   for index,row in enumerate(rows,1): await db.execute('UPDATE dynamic_services SET sort_order=? WHERE code=?',(index,row['code']))
+  await db.executescript("""
+   CREATE TRIGGER IF NOT EXISTS trg_dynamic_services_order_append AFTER INSERT ON dynamic_services
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE dynamic_services SET sort_order=COALESCE((SELECT MAX(sort_order) FROM dynamic_services WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
+   END;
+  """)
   if inbounds:
    for proto,iid in inbounds.items():
     if proto in ('vless','l2tp') and int(iid)>0:
