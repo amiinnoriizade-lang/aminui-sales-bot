@@ -19,6 +19,7 @@ from flask import Blueprint, request, redirect, flash, abort, send_file, jsonify
 
 from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
 from .system_health import collect_system_health
+from .catalog_order import move_catalog_item
 
 bp = Blueprint("web_extra", __name__)
 
@@ -685,7 +686,7 @@ def _ensure_dynamic_service_description(conn):
 def dynamic_service_admin():
     with closing(db()) as c:
         _ensure_dynamic_service_description(c)
-        rows=c.execute("SELECT * FROM dynamic_services ORDER BY protocol,months").fetchall()
+        rows=c.execute("SELECT * FROM dynamic_services ORDER BY sort_order,code").fetchall()
     inbound_error=None
     try:
         live=fetch_live_inbounds()
@@ -761,13 +762,29 @@ def dynamic_service_admin():
           f'<div><label>انتقال</label><select class="field" name="transport"><option value="udp" {"selected" if r["transport"]=="udp" else ""}>UDP</option><option value="tcp" {"selected" if r["transport"]=="tcp" else ""}>TCP</option></select></div>'
           f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
           f'<div><button class="btn">ذخیره تغییرات</button></div></form>'
+          f'<form method="post" action="/services/{code}/move/up"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↑ بالاتر</button></form>'
+          f'<form method="post" action="/services/{code}/move/down"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↓ پایین‌تر</button></form>'
           f'<form method="post" action="/services/{code}/delete" onsubmit="return confirm(\'سرویس غیرفعال شود؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف / غیرفعال‌سازی</button></form></article>')
     if not rows: body+='<div class="empty">سرویس حجمی تعریف نشده است.</div>'
     return page("مدیریت سرویس‌های حجمی",body+'</section>')
 
+@bp.post("/services/<code>/move/<direction>")
+@auth
+def dynamic_service_move(code, direction):
+    check()
+    if direction not in ("up", "down"):
+        abort(404)
+    with closing(db()) as conn:
+        if not move_catalog_item(conn, "dynamic_services", code, direction):
+            flash("سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
+        else:
+            flash("ترتیب نمایش سرویس حجمی ذخیره شد.")
+    return redirect("/services")
+
+
 @bp.post("/services/add")
 @auth
-def dynamic_service_add():
+def dynamic_service_add()
     check()
     import re
     try:
