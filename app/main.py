@@ -248,7 +248,7 @@ async def main():
     prompt=f"تعداد اکانت موردنیاز را وارد کنید.\nحداقل: {plan['min_accounts']}\n{cap}\nقیمت هر اکانت: {int(plan['price_per_account']):,} تومان برای {plan['duration_months']} ماه."
    else:
     cap=f"حداکثر: {plan['max_gb']} GB" if int(plan['max_gb'] or 0) else "حداکثر: بدون سقف"
-    prompt=f"حجم موردنیاز را به GB وارد کنید.\nحداقل: {plan['min_gb']} GB\n{cap}\nنرخ هر GB در ماه: {int(plan['price_per_gb_month']):,} تومان\nمدت: {plan['duration_months']} ماه."
+    prompt=f"پلن: {plan['name']}\nحجم موردنیاز را به GB وارد کنید.\nحداقل: {plan['min_gb']} GB\n{cap}\nنرخ هر GB در ماه: {int(plan['price_per_gb_month']):,} تومان\nمدت: {plan['duration_months']} ماه."
    return await c.message.answer(prompt)
   await state.update_data(rep_contract_quantity=1)
   await state.set_state(Flow.rep_application)
