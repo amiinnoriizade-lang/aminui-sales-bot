@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.3 — 2026-12-27
+- Add independent manual display ordering for manager fixed plans and volume services.
+- Add tenant-isolated manual ordering for each representative's fixed and volume plans.
+- Keep catalog ordering separate from pricing, discounts, plan attributes, and historical orders; new items append to the end.
+
+
 ## 2.2.2 — 2026-12-27
 - Standardize spacing in representative fixed-plan buttons: show the duration as `۱ ماه` rather than `۱ماه`.
 - Keep plan volume, duration values, prices, and purchase calculations unchanged.
