@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.5 — 2026-12-27
+- Replace catalog up/down controls with explicit numeric display positions in manager and representative web panels and Telegram menus.
+- Apply ordering independently to manager fixed plans, manager volume services, and each representative's own plans.
+- Shift intervening items automatically when a new position is saved; validate positions and preserve tenant isolation.
+
 ## 2.2.4 — 2026-12-27
 - Show the installed application version in the authenticated manager and representative web panels, read directly from VERSION.
 
