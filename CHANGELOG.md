@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.7 — 2026-12-28
+- Revert only the representative volume-plan label changes from 2.2.6 and restore the previous Telegram display behavior.
+- Preserve all features and changes from earlier releases.
+
 ## 2.2.6 — 2026-12-27
 - Compact representative volume-plan buttons to fit Telegram's 64-character limit while preserving volume range, per-GB monthly price, and duration.
 - Show the full representative plan name and complete volume terms after selection; no pricing or ordering behavior changes.
