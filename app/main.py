@@ -2474,48 +2474,48 @@ async def main():
    return await c.message.answer('حداقل حجم قابل انتخاب مشتری را به GB وارد کنید. مثال: 10')
   return await c.message.answer('درخواست نامعتبر است.')
 
-  @dp.message(Flow.catalog_order)
-  async def catalog_order_input(m:Message,state):
-   raw=(m.text or '').strip()
-   if raw=='/cancel':
-    await state.clear()
-    return await m.answer('تنظیم ترتیب لغو شد.')
-   try: position=int(raw)
-   except ValueError: return await m.answer('فقط عدد صحیح وارد کنید؛ مثال: 1')
-   data=await state.get_data()
-   table=data.get('catalog_order_table'); item=data.get('catalog_order_item'); owner=data.get('catalog_order_owner')
-   if table not in ('plans','dynamic_services','representative_plans'):
-    await state.clear()
-    return await m.answer('درخواست مرتب‌سازی نامعتبر است.')
-   is_rep=table=='representative_plans'
-   if is_rep:
-    current_rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
-    if not current_rep or int(current_rep['id'])!=int(owner or 0) or not permission_enabled(current_rep,'sales'):
-     await state.clear()
-     return await m.answer('دسترسی نمایندگی برای این عملیات معتبر نیست.')
-   elif not admin(m.from_user.id):
-    await state.clear()
-    return await m.answer('فقط مدیر می‌تواند ترتیب کاتالوگ اصلی را تغییر دهد.')
-   import sqlite3
-   def save_order():
-    conn=sqlite3.connect(cfg.database_path,timeout=10)
-    try:
-     conn.execute('BEGIN IMMEDIATE')
-     from .catalog_order import ensure_catalog_order_schema
-     ensure_catalog_order_schema(conn)
-     return set_catalog_item_order(conn,table,item,position,int(owner) if is_rep else None)
-    finally: conn.close()
-   try:
-    saved=await asyncio.to_thread(save_order)
-    if not saved: return await m.answer('آیتم پیدا نشد یا متعلق به این حساب نیست. شماره دیگری وارد کنید.')
-   except ValueError as exc:
-    return await m.answer(escape(str(exc))+'؛ شماره معتبر را دوباره وارد کنید.')
+ @dp.message(Flow.catalog_order)
+ async def catalog_order_input(m:Message,state):
+  raw=(m.text or '').strip()
+  if raw=='/cancel':
    await state.clear()
-   back='repbot:plans' if is_rep else ('admin:plans' if table=='plans' else 'admin:services')
-   return await m.answer('✅ شماره ترتیب نمایش ذخیره شد.',reply_markup=kb([[('↩️ بازگشت به فهرست',back)]]))
+   return await m.answer('تنظیم ترتیب لغو شد.')
+  try: position=int(raw)
+  except ValueError: return await m.answer('فقط عدد صحیح وارد کنید؛ مثال: 1')
+  data=await state.get_data()
+  table=data.get('catalog_order_table'); item=data.get('catalog_order_item'); owner=data.get('catalog_order_owner')
+  if table not in ('plans','dynamic_services','representative_plans'):
+   await state.clear()
+   return await m.answer('درخواست مرتب‌سازی نامعتبر است.')
+  is_rep=table=='representative_plans'
+  if is_rep:
+   current_rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,m.from_user.id)
+   if not current_rep or int(current_rep['id'])!=int(owner or 0) or not permission_enabled(current_rep,'sales'):
+    await state.clear()
+    return await m.answer('دسترسی نمایندگی برای این عملیات معتبر نیست.')
+  elif not admin(m.from_user.id):
+   await state.clear()
+   return await m.answer('فقط مدیر می‌تواند ترتیب کاتالوگ اصلی را تغییر دهد.')
+  import sqlite3
+  def save_order():
+   conn=sqlite3.connect(cfg.database_path,timeout=10)
+   try:
+    conn.execute('BEGIN IMMEDIATE')
+    from .catalog_order import ensure_catalog_order_schema
+    ensure_catalog_order_schema(conn)
+    return set_catalog_item_order(conn,table,item,position,int(owner) if is_rep else None)
+   finally: conn.close()
+  try:
+   saved=await asyncio.to_thread(save_order)
+   if not saved: return await m.answer('آیتم پیدا نشد یا متعلق به این حساب نیست. شماره دیگری وارد کنید.')
+  except ValueError as exc:
+   return await m.answer(escape(str(exc))+'؛ شماره معتبر را دوباره وارد کنید.')
+  await state.clear()
+  back='repbot:plans' if is_rep else ('admin:plans' if table=='plans' else 'admin:services')
+  return await m.answer('✅ شماره ترتیب نمایش ذخیره شد.',reply_markup=kb([[('↩️ بازگشت به فهرست',back)]]))
 
  @dp.message(Flow.rep_plan_name)
-  async def representative_plan_name_input(m:Message,state):
+ async def representative_plan_name_input(m:Message,state):
   name=' '.join((m.text or '').split())
   if name=='/cancel': await state.clear(); return await m.answer('ساخت پلن لغو شد.')
   if not 2<=len(name)<=80: return await m.answer('نام پلن باید بین ۲ تا ۸۰ کاراکتر باشد.')
