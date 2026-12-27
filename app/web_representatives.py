@@ -1070,7 +1070,7 @@ def representative_plan_move(plan_id, direction):
 
 @app.post("/rep/plans")
 @rep_auth
-def representative_plan_create()
+def representative_plan_create():
     check()
     import json
     try:
