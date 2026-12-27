@@ -17,10 +17,19 @@ def move_catalog_item(conn, table: str, item_id, direction: str, owner_id=None) 
         raise ValueError("catalog owner is required")
     where = f"{owner_column}=?" if owner_column else "1=1"
     params = (int(owner_id),) if owner_column else ()
-    rows = conn.execute(
-        f"SELECT {key_column} FROM {table} WHERE {where} ORDER BY sort_order,{key_column}",
-        params,
-    ).fetchall()
+    if table == "plans":
+        from .plan_catalog import manager_plan_catalog_filter
+        select_where = manager_plan_catalog_filter("p")
+        update_where = manager_plan_catalog_filter("plans")
+        rows = conn.execute(
+            f"SELECT p.{key_column} FROM plans p WHERE {select_where} ORDER BY p.sort_order,p.{key_column}"
+        ).fetchall()
+    else:
+        update_where = where
+        rows = conn.execute(
+            f"SELECT {key_column} FROM {table} WHERE {where} ORDER BY sort_order,{key_column}",
+            params,
+        ).fetchall()
     values = [row[0] for row in rows]
     try:
         index = values.index(int(item_id) if key_column == "id" else str(item_id))
@@ -32,7 +41,7 @@ def move_catalog_item(conn, table: str, item_id, direction: str, owner_id=None) 
     values[index], values[target] = values[target], values[index]
     for position, value in enumerate(values, 1):
         conn.execute(
-            f"UPDATE {table} SET sort_order=? WHERE {key_column}=? AND {where}",
+            f"UPDATE {table} SET sort_order=? WHERE {key_column}=? AND {update_where}",
             (position, value, *params),
         )
     conn.commit()
