@@ -73,6 +73,48 @@ def order_display_label(order):
 
 
 
+def _representative_button_label(title, details, max_length=64):
+    """Keep Telegram labels within its 64-character limit without hiding plan terms."""
+    suffix = " · ".join(str(part) for part in details if str(part))
+    available = max_length - len(suffix) - (3 if suffix else 0)
+    name = str(title or "").strip()
+    if available < 0:
+        raise ValueError("Representative plan details exceed Telegram button length.")
+    if len(name) > available:
+        name = (name[: max(0, available - 1)] + "…") if available else ""
+    return f"{name} · {suffix}" if name and suffix else name or suffix
+
+
+def representative_contract_volume_button_label(name, minimum, maximum, rate, months):
+    """Compact volume representative-contract label; full terms follow on selection."""
+    minimum = int(minimum or 1)
+    maximum = int(maximum or 0)
+    rate = int(rate or 0)
+    months = int(months or 1)
+    volume_range = (
+        f"{persian_number(minimum)}–{persian_number(maximum)}GB"
+        if maximum > 0 else f"{persian_number(minimum)}GB+"
+    )
+    price = f"{persian_number(format(rate, ','))}/GB/ماه"
+    duration = f"{persian_number(months)}ماه"
+    return _representative_button_label(name, (volume_range, price, duration))
+
+
+def representative_volume_plan_button_label(protocol, minimum, maximum, rate, months):
+    """Compact customer-facing representative volume-plan label."""
+    protocol_name = protocol_display_label(protocol)
+    minimum = int(minimum or 1)
+    maximum = int(maximum or 0)
+    rate = int(rate or 0)
+    months = int(months or 1)
+    volume_range = (
+        f"{persian_number(minimum)}–{persian_number(maximum)}GB"
+        if maximum > 0 else f"{persian_number(minimum)}GB+"
+    )
+    price = f"{persian_number(format(rate, ','))}/GB/ماه"
+    duration = f"{persian_number(months)}ماه"
+    return _representative_button_label(protocol_name, (volume_range, price, duration))
+
 def volume_service_button_label(service):
     """Show only the selectable volume range and base per-GB price in the catalog."""
     protocol = protocol_display_label(service.get("protocol"))

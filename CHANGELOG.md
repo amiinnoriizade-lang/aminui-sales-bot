@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.6 — 2026-12-27
+- Compact representative volume-plan buttons to fit Telegram's 64-character limit while preserving volume range, per-GB monthly price, and duration.
+- Show the full representative plan name and complete volume terms after selection; no pricing or ordering behavior changes.
+
 ## 2.2.5 — 2026-12-27
 - Replace catalog up/down controls with explicit numeric display positions in manager and representative web panels and Telegram menus.
 - Apply ordering independently to manager fixed plans, manager volume services, and each representative's own plans.
