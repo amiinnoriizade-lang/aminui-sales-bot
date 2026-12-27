@@ -5,7 +5,7 @@ import aiosqlite, json
 SCHEMA='''
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
-CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), catalog_owner_representative_id INTEGER);
+CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), catalog_owner_representative_id INTEGER, sort_order INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER, paid_at TEXT, representative_plan_id INTEGER);
 CREATE TABLE IF NOT EXISTS sales_automation_jobs(
  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, telegram_id INTEGER NOT NULL,
@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_finance_adjustments_type ON finance_adjustments(e
 
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, panel_identity TEXT NOT NULL, credential_enc TEXT NOT NULL, email TEXT NOT NULL UNIQUE, volume_gb INTEGER NOT NULL, expiry_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', order_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS test_claims(telegram_id INTEGER PRIMARY KEY, claimed_at TEXT DEFAULT CURRENT_TIMESTAMP, account_id INTEGER);
-CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), discount_from_gb INTEGER NOT NULL DEFAULT 0, discount_rate INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS dynamic_services(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months BETWEEN 1 AND 36), rate INTEGER NOT NULL CHECK(rate BETWEEN 1 AND 100000000), min_gb INTEGER NOT NULL DEFAULT 1 CHECK(min_gb BETWEEN 1 AND 10000), max_gb INTEGER NOT NULL DEFAULT 1000 CHECK(max_gb = 0 OR max_gb BETWEEN min_gb AND 10000), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), discount_from_gb INTEGER NOT NULL DEFAULT 0, discount_rate INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS support_messages(
  id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, message TEXT NOT NULL,
  created_at TEXT DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL DEFAULT 'open',
@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS representative_plans(
  price INTEGER NOT NULL CHECK(price>0),
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, sort_order INTEGER NOT NULL DEFAULT 0,
  UNIQUE(representative_id,name COLLATE NOCASE));
 CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog
  ON representative_plans(representative_id,enabled,id);
@@ -188,6 +188,34 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  # Add independent manual display order to each sales catalog.
+  for table in ('plans','dynamic_services','representative_plans'):
+   cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
+   if 'sort_order' not in cols:
+    await db.execute('ALTER TABLE '+table+' ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+    if table=='plans':
+     rows=await (await db.execute('SELECT code FROM plans ORDER BY protocol,months,volume_gb,code')).fetchall()
+     for index,row in enumerate(rows,1): await db.execute('UPDATE plans SET sort_order=? WHERE code=?',(index,row['code']))
+    elif table=='dynamic_services':
+     rows=await (await db.execute('SELECT code FROM dynamic_services ORDER BY protocol,months,code')).fetchall()
+     for index,row in enumerate(rows,1): await db.execute('UPDATE dynamic_services SET sort_order=? WHERE code=?',(index,row['code']))
+    else:
+     rows=await (await db.execute('SELECT id FROM representative_plans ORDER BY representative_id,id')).fetchall()
+     for index,row in enumerate(rows,1): await db.execute('UPDATE representative_plans SET sort_order=? WHERE id=?',(index,row['id']))
+  await db.executescript("""
+   CREATE TRIGGER IF NOT EXISTS trg_plans_order_append AFTER INSERT ON plans
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM plans WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
+   END;
+   CREATE TRIGGER IF NOT EXISTS trg_dynamic_services_order_append AFTER INSERT ON dynamic_services
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE dynamic_services SET sort_order=COALESCE((SELECT MAX(sort_order) FROM dynamic_services WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
+   END;
+   CREATE TRIGGER IF NOT EXISTS trg_representative_plans_order_append AFTER INSERT ON representative_plans
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE representative_plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM representative_plans WHERE representative_id=NEW.representative_id AND id<>NEW.id),0)+1 WHERE id=NEW.id;
+   END;
+  """)
   for table in ('plans','dynamic_services','representative_plans'):
    cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
    if 'show_description' not in cols:
@@ -221,6 +249,18 @@ async def init_db(path,plans,inbounds=None):
    await db.execute("INSERT INTO representative_plans ("+",".join(copy_columns)+") SELECT "+",".join(select_expr)+" FROM representative_plans_legacy")
    await db.execute("DROP TABLE representative_plans_legacy")
    await db.execute("CREATE INDEX IF NOT EXISTS idx_rep_plans_catalog ON representative_plans(representative_id,enabled,id)")
+  # Recreate the representative ordering column after legacy table rebuilds.
+  rep_order_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(representative_plans)')).fetchall()}
+  if 'sort_order' not in rep_order_cols:
+   await db.execute('ALTER TABLE representative_plans ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+   rows=await (await db.execute('SELECT id FROM representative_plans ORDER BY representative_id,id')).fetchall()
+   for index,row in enumerate(rows,1): await db.execute('UPDATE representative_plans SET sort_order=? WHERE id=?',(index,row['id']))
+  await db.executescript("""
+   CREATE TRIGGER IF NOT EXISTS trg_representative_plans_order_append AFTER INSERT ON representative_plans
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE representative_plans SET sort_order=COALESCE((SELECT MAX(sort_order) FROM representative_plans WHERE representative_id=NEW.representative_id AND id<>NEW.id),0)+1 WHERE id=NEW.id;
+   END;
+  """)
   # Expand legacy representative contract plans to include volume contracts.
   contract_sql_row = await (await db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='representative_contract_plans'")).fetchone()
   contract_sql = "".join(str(contract_sql_row[0] if contract_sql_row else "").split()).lower()
@@ -279,6 +319,17 @@ async def init_db(path,plans,inbounds=None):
   if 'discount_rate' not in service_cols:
    await db.execute("ALTER TABLE dynamic_services ADD COLUMN discount_rate INTEGER NOT NULL DEFAULT 0")
   await db.execute("UPDATE dynamic_services SET discount_from_gb=50,discount_rate=7500 WHERE rate=10000 AND discount_from_gb=0 AND discount_rate=0")
+  service_order_cols={r['name'] for r in await (await db.execute('PRAGMA table_info(dynamic_services)')).fetchall()}
+  if 'sort_order' not in service_order_cols:
+   await db.execute('ALTER TABLE dynamic_services ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+   rows=await (await db.execute('SELECT code FROM dynamic_services ORDER BY protocol,months,code')).fetchall()
+   for index,row in enumerate(rows,1): await db.execute('UPDATE dynamic_services SET sort_order=? WHERE code=?',(index,row['code']))
+  await db.executescript("""
+   CREATE TRIGGER IF NOT EXISTS trg_dynamic_services_order_append AFTER INSERT ON dynamic_services
+   WHEN NEW.sort_order=0 BEGIN
+    UPDATE dynamic_services SET sort_order=COALESCE((SELECT MAX(sort_order) FROM dynamic_services WHERE code<>NEW.code),0)+1 WHERE code=NEW.code;
+   END;
+  """)
   if inbounds:
    for proto,iid in inbounds.items():
     if proto in ('vless','l2tp') and int(iid)>0:
@@ -497,7 +548,7 @@ async def plans(path):
     WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
    OR EXISTS (SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
     WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))
-  ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
+   ) ORDER BY p.sort_order,p.code""")).fetchall()
 async def _representative_price(db,uid,base_amount,plan_code=None,protocol=None,inbound_id=None):
  row=await (await db.execute('SELECT representative_id FROM users WHERE telegram_id=?',(uid,))).fetchone()
  rid=row['representative_id'] if row else None
@@ -695,7 +746,7 @@ async def representative_catalog(path, uid):
   if not row: return None
   rows=await (await db.execute("""SELECT id,name,description,show_description,protocol,inbound_id,volume_gb,min_gb,max_gb,
    months,pricing_mode,price FROM representative_plans
-   WHERE representative_id=? AND enabled=1 ORDER BY id""",(int(row['id']),))).fetchall()
+   WHERE representative_id=? AND enabled=1 ORDER BY sort_order,id""",(int(row['id']),))).fetchall()
   return [dict(x) for x in rows]
 
 
@@ -945,7 +996,7 @@ async def all_plans(path):
     WHERE ro.plan_code=p.code AND (ro.representative_id IS NOT NULL OR ro.representative_plan_id IS NOT NULL OR ru.representative_id IS NOT NULL OR EXISTS (SELECT 1 FROM accounts ra WHERE ra.order_id=ro.id AND ra.representative_id IS NOT NULL)))
    OR EXISTS (SELECT 1 FROM orders mo LEFT JOIN users mu ON mu.telegram_id=mo.telegram_id
     WHERE mo.plan_code=p.code AND mo.representative_id IS NULL AND mo.representative_plan_id IS NULL AND mu.representative_id IS NULL AND NOT EXISTS (SELECT 1 FROM accounts ma WHERE ma.order_id=mo.id AND ma.representative_id IS NOT NULL))
-   ) ORDER BY p.protocol,p.months,p.volume_gb""")).fetchall()
+    ) ORDER BY p.sort_order,p.code""")).fetchall()
 async def set_plan_enabled(path,code,enabled):
  async with connect(path) as db:
   cur=await db.execute('UPDATE plans SET enabled=? WHERE code=?',(1 if enabled else 0,code)); await db.commit(); return cur.rowcount
@@ -972,7 +1023,7 @@ async def recent_users(path,limit=30):
 
 async def dynamic_services(path, enabled_only=True):
  async with connect(path) as db:
-  q='SELECT * FROM dynamic_services'+(' WHERE enabled=1' if enabled_only else '')+' ORDER BY protocol,months'
+  q='SELECT * FROM dynamic_services'+(' WHERE enabled=1' if enabled_only else '')+' ORDER BY sort_order,code'
   return await (await db.execute(q)).fetchall()
 async def add_dynamic_service(path,code,protocol,months,rate,min_gb,max_gb,inbound_id=0,transport='udp',description='',discount_from_gb=0,discount_rate=0):
  description=str(description or '').strip(); discount_from_gb=int(discount_from_gb or 0); discount_rate=int(discount_rate or 0)

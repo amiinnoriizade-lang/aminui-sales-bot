@@ -32,6 +32,7 @@ from .representative_crypto import quote_crypto, verify_method_transaction
 from .web_ops import _approve_order_async
 from .representative_bots import load_bots, representative_for_bot, representative_referral_link, BotProxy, BotContextMiddleware
 from .tenant_gateways import save_tenant_gateway_config, get_tenant_gateway_config, list_tenant_gateway_configs, create_tenant_checkout_link, initialize_tenant_gateway_storage
+from .catalog_order import move_catalog_item
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 class Flow(StatesGroup): rep_contract_plan_form=State(); rep_application=State(); rep_application_quantity=State(); rep_volume=State(); username=State(); coupon=State(); payment_choice=State(); crypto_txid=State(); receipt=State(); support=State(); support_reply=State(); price=State(); broadcast=State(); card_number=State(); cardholder=State(); payment_text=State(); plan_price=State(); static_plan_volume=State(); static_plan_months=State(); static_plan_price=State(); static_plan_description=State(); plan_description=State(); static_plan_transport=State(); volume=State(); svc_months=State(); svc_rate=State(); svc_min=State(); svc_max=State(); svc_description=State(); welcome_text=State(); svc_edit_months=State(); svc_edit_rate=State(); svc_edit_min=State(); svc_edit_max=State(); svc_edit_discount_from=State(); svc_edit_discount_rate=State(); svc_edit_description=State(); svc_transport=State(); rep_settlement_amount=State(); rep_price_markup=State(); rep_price_rule=State(); rep_link_telegram=State(); rep_plan_name=State(); rep_plan_fixed_volume=State(); rep_plan_min=State(); rep_plan_max=State(); rep_plan_months=State(); rep_plan_price=State(); rep_plan_description=State(); crm_search=State(); crm_note=State(); crm_tags=State(); promotion_create=State(); referral_reward=State(); support_reply_admin=State(); finance_expense=State(); finance_adjustment=State(); renewal_days=State(); automation_hours=State(); automation_template=State(); staff_link_telegram=State(); brand_name=State(); brand_tagline=State(); brand_primary=State(); brand_secondary=State(); brand_public_url=State(); brand_logo=State(); rep_brand_name=State(); topup_gb=State(); topup_price=State()
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in r] for r in rows])
@@ -1531,11 +1532,25 @@ async def main():
   if action=='welcome':
    current=await get_setting(cfg.database_path,'welcome_message','سلام به فروشگاه ما خوش آمدید 🌹\n\nلطفاً پلن و حجم مورد نظر خود را انتخاب کنید.\n\nحداکثر ۱۰ دقیقه بعد از ارسال رسید، اکانت شما تحویل داده می‌شود. ✅')
    await state.set_state(Flow.welcome_text); return await c.message.answer('متن جدید خوش‌آمدگویی را ارسال کنید. برای لغو /cancel را بفرستید.\n\nمتن فعلی:\n'+escape(current))
+  if action.startswith('ord:'):
+   parts=action.split(':',3)
+   if len(parts)!=4 or parts[1] not in ('p','s') or parts[2] not in ('up','down'):
+    return await c.message.answer('درخواست مرتب‌سازی نامعتبر است.')
+   import sqlite3
+   def move_item():
+    conn=sqlite3.connect(cfg.database_path,timeout=10)
+    try:
+     conn.execute('BEGIN IMMEDIATE')
+     return move_catalog_item(conn,'plans' if parts[1]=='p' else 'dynamic_services',parts[3],parts[2])
+    finally: conn.close()
+   moved=await asyncio.to_thread(move_item)
+   return await c.message.answer('ترتیب نمایش ذخیره شد.' if moved else 'پلن/سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.',reply_markup=kb([[('↩️ بازگشت','admin:'+('plans' if parts[1]=='p' else 'services'))]]))
   if action=='services':
    rows=await dynamic_services(cfg.database_path,False); buttons=[]
    for x in rows:
      cap=(f"{x['min_gb']} تا {x['max_gb']}GB" if int(x['max_gb'] or 0)>0 else f"از {x['min_gb']}GB")
      buttons.append([(f"{'🟢' if x['enabled'] else '🔴'} {protocol_display_label(x['protocol'])} | {cap} | {x['months']} ماه | {x['rate']:,}/GB",f"admin:svc:{x['code']}")])
+     buttons.append([('⬆️',f"admin:ord:s:up:{x['code']}"),('⬇️',f"admin:ord:s:down:{x['code']}")])
    buttons.append([('➕ افزودن سرویس','admin:svcadd'),('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت سرویس‌های قیمت‌گذاری حجمی:',reply_markup=kb(buttons))
   if action=='svcadd':
@@ -1637,6 +1652,7 @@ async def main():
    rows=await all_plans(cfg.database_path); buttons=[]
    for p in rows:
     status='🟢' if p['enabled'] else '🔴'; buttons.append([(f"{status} {p['code']} | {p['price']:,} تومان",f"admin:plan:{p['code']}")])
+    buttons.append([('⬆️',f"admin:ord:p:up:{p['code']}"),('⬇️',f"admin:ord:p:down:{p['code']}")])
    buttons.append([('➕ افزودن پلن ثابت','admin:staticadd')]); buttons.append([('⬅️ بازگشت','admin:home')])
    return await c.message.answer('مدیریت پلن‌ها (برای ویرایش هر پلن انتخاب کنید):',reply_markup=kb(buttons))
   if action=='staticadd':
@@ -2224,13 +2240,14 @@ async def main():
   if action=='plans':
    if not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
    async with connect(cfg.database_path) as db:
-    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled,show_description FROM representative_plans WHERE representative_id=? ORDER BY id DESC',(rid,))).fetchall()
+    rows=await (await db.execute('SELECT id,name,protocol,volume_gb,min_gb,max_gb,months,pricing_mode,price,enabled,show_description FROM representative_plans WHERE representative_id=? ORDER BY sort_order,id',(rid,))).fetchall()
    lines=[]; buttons=[[('➕ ساخت پلن جدید','repplan:create')]]
    for p in rows:
     volume=(f"انتخاب حجم {p['min_gb']} تا {p['max_gb']}GB" if p['pricing_mode']=='per_gb' else ('نامحدود' if int(p['volume_gb'])==0 else f"{p['volume_gb']}GB"))
     price=(f"هر گیگ/ماه {int(p['price']):,}" if p['pricing_mode']=='per_gb' else f"{int(p['price']):,} تومان")
     lines.append(f"#{p['id']} · {escape(p['name'])} · {protocol_display_label(p['protocol'])} · {volume} · {p['months']} ماه · {price} · {'فعال' if p['enabled'] else 'غیرفعال'}")
     buttons.append([(f"{'⛔ غیرفعال‌کردن' if p['enabled'] else '✅ فعال‌کردن'} · {p['name'][:24]}",f"repplan:toggle:{p['id']}"),("نمایش توضیحات: روشن" if p['show_description'] else "نمایش توضیحات: خاموش",f"repplan:show:{p['id']}"),("🗑 حذف",f"repplan:delete:{p['id']}")])
+    buttons.append([('⬆️',f"repplan:move:up:{p['id']}"),('⬇️',f"repplan:move:down:{p['id']}")])
    buttons.append([('بازگشت','repbot:home')])
    return await c.message.answer('<b>پلن‌های اختصاصی من</b>\n'+('\n'.join(lines) if lines else 'هنوز پلنی نساخته‌اید.')+'\n\nپلن‌ها در فروشگاه مشتریان شما نمایش داده می‌شوند.',reply_markup=kb(buttons))
   if action=='topupprice':
@@ -2373,6 +2390,18 @@ async def main():
   rep=await asyncio.to_thread(representative_for_telegram,cfg.database_path,c.from_user.id)
   if not rep or not permission_enabled(rep,'sales'): return await c.message.answer('دسترسی مدیریت پلن‌ها فعال نیست.')
   action=c.data.split(':')
+  if len(action)==4 and action[1]=='move' and action[2] in ('up','down'):
+   try: plan_id=int(action[3])
+   except ValueError: return await c.message.answer('شناسه پلن نامعتبر است.')
+   import sqlite3
+   def move_rep_plan():
+    conn=sqlite3.connect(cfg.database_path,timeout=10)
+    try:
+     conn.execute('BEGIN IMMEDIATE')
+     return move_catalog_item(conn,'representative_plans',plan_id,action[2],int(rep['id']))
+    finally: conn.close()
+   moved=await asyncio.to_thread(move_rep_plan)
+   return await c.message.answer('ترتیب نمایش پلن‌های شما ذخیره شد.' if moved else 'پلن پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.',reply_markup=kb([[('🧩 بازگشت به پلن‌های من','repbot:plans')]]))
   if len(action)>=2 and action[1]=='create':
    await state.clear(); await state.set_state(Flow.rep_plan_name)
    return await c.message.answer('نام پلن را وارد کنید.\nمثال: V2Ray 50GB\nلغو: /cancel')
