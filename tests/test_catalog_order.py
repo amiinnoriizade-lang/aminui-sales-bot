@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 
-from app.catalog_order import move_catalog_item
+from app.catalog_order import move_catalog_item, set_catalog_item_order
 
 
 class CatalogOrderTests(unittest.TestCase):
@@ -49,6 +49,31 @@ class CatalogOrderTests(unittest.TestCase):
             "SELECT id FROM representative_plans WHERE representative_id=20 ORDER BY sort_order"
         ).fetchall()
         self.assertEqual([r[0] for r in rows], [3,4])
+
+
+    def test_numeric_position_moves_item_and_shifts_others(self):
+        self.assertTrue(set_catalog_item_order(self.db, "plans", "c", 1))
+        rows = self.db.execute("SELECT code,sort_order FROM plans ORDER BY sort_order").fetchall()
+        self.assertEqual([(r[0],r[1]) for r in rows], [("c",1),("a",2),("b",3)])
+
+    def test_numeric_position_can_move_item_down(self):
+        self.assertTrue(set_catalog_item_order(self.db, "dynamic_services", "v1", 2))
+        rows = self.db.execute("SELECT code FROM dynamic_services ORDER BY sort_order").fetchall()
+        self.assertEqual([r[0] for r in rows], ["v2","v1"])
+
+    def test_numeric_position_is_representative_scoped(self):
+        self.assertTrue(set_catalog_item_order(self.db, "representative_plans", 2, 1, 10))
+        rows = self.db.execute(
+            "SELECT id,representative_id FROM representative_plans ORDER BY representative_id,sort_order"
+        ).fetchall()
+        self.assertEqual([(r[0],r[1]) for r in rows], [(2,10),(1,10),(3,20),(4,20)])
+
+    def test_numeric_position_rejects_out_of_range(self):
+        with self.assertRaises(ValueError):
+            set_catalog_item_order(self.db, "plans", "a", 4)
+
+    def test_numeric_position_rejects_other_representative_item(self):
+        self.assertFalse(set_catalog_item_order(self.db, "representative_plans", 3, 1, 10))
 
     def test_invalid_table_is_rejected(self):
         with self.assertRaises(ValueError):

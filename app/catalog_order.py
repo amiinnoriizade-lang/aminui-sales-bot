@@ -84,3 +84,54 @@ def move_catalog_item(conn, table: str, item_id, direction: str, owner_id=None) 
         )
     conn.commit()
     return True
+
+def set_catalog_item_order(conn, table: str, item_id, position: int, owner_id=None) -> bool:
+    """Place an item at a 1-based position, shifting the other items safely."""
+    if table not in _ALLOWED:
+        raise ValueError("invalid catalog table")
+    try:
+        position = int(position)
+    except (TypeError, ValueError):
+        raise ValueError("position must be an integer")
+    if position < 1:
+        raise ValueError("position must be positive")
+
+    key_column, owner_column = _ALLOWED[table]
+    if owner_column and owner_id is None:
+        raise ValueError("catalog owner is required")
+    owner_params = (int(owner_id),) if owner_column else ()
+    owner_where = f"{owner_column}=?" if owner_column else "1=1"
+
+    if table == "plans":
+        from .plan_catalog import manager_plan_catalog_filter
+        select_where = manager_plan_catalog_filter("p")
+        update_where = manager_plan_catalog_filter("plans")
+        rows = conn.execute(
+            f"SELECT p.{key_column} FROM plans p WHERE {select_where} ORDER BY p.sort_order,p.{key_column}"
+        ).fetchall()
+    else:
+        update_where = owner_where
+        rows = conn.execute(
+            f"SELECT {key_column} FROM {table} WHERE {owner_where} ORDER BY sort_order,{key_column}",
+            owner_params,
+        ).fetchall()
+
+    values = [row[0] for row in rows]
+    lookup = int(item_id) if key_column == "id" else str(item_id)
+    try:
+        current = values.index(lookup)
+    except ValueError:
+        return False
+    if position > len(values):
+        raise ValueError(f"position must be between 1 and {len(values)}")
+
+    values.pop(current)
+    values.insert(position - 1, lookup)
+    for order, value in enumerate(values, 1):
+        conn.execute(
+            f"UPDATE {table} SET sort_order=? WHERE {key_column}=? AND {update_where}",
+            (order, value, *owner_params),
+        )
+    conn.commit()
+    return True
+

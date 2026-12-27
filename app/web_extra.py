@@ -19,7 +19,7 @@ from flask import Blueprint, request, redirect, flash, abort, send_file, jsonify
 
 from .web import app, auth, check, token, db, dbpath, page, fetch_live_inbounds, SUPPORTED_PLAN_PROTOCOLS
 from .system_health import collect_system_health
-from .catalog_order import move_catalog_item, ensure_catalog_order_schema
+from .catalog_order import set_catalog_item_order, ensure_catalog_order_schema
 
 bp = Blueprint("web_extra", __name__)
 
@@ -763,24 +763,25 @@ def dynamic_service_admin():
           f'<div><label>انتقال</label><select class="field" name="transport"><option value="udp" {"selected" if r["transport"]=="udp" else ""}>UDP</option><option value="tcp" {"selected" if r["transport"]=="tcp" else ""}>TCP</option></select></div>'
           f'<div><label>وضعیت</label><select class="field" name="enabled"><option value="1" {"selected" if r["enabled"] else ""}>فعال</option><option value="0" {"selected" if not r["enabled"] else ""}>غیرفعال</option></select></div>'
           f'<div><button class="btn">ذخیره تغییرات</button></div></form>'
-          f'<form method="post" action="/services/{code}/move/up"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↑ بالاتر</button></form>'
-          f'<form method="post" action="/services/{code}/move/down"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" type="submit">↓ پایین‌تر</button></form>'
+          f'<form method="post" action="/services/{code}/order" style="display:flex;align-items:end;gap:6px;flex-wrap:wrap"><input type="hidden" name="_csrf" value="{token()}"><div><label>شماره ترتیب نمایش</label><input class="field" type="number" name="position" min="1" max="{len(rows)}" value="{r["sort_order"]}" required style="width:90px"></div><button class="btn" type="submit">ثبت ترتیب</button></form>'
           f'<form method="post" action="/services/{code}/delete" onsubmit="return confirm(\'سرویس غیرفعال شود؟\')"><input type="hidden" name="_csrf" value="{token()}"><button class="btn" style="border-color:#ff6588">حذف / غیرفعال‌سازی</button></form></article>')
     if not rows: body+='<div class="empty">سرویس حجمی تعریف نشده است.</div>'
     return page("مدیریت سرویس‌های حجمی",body+'</section>')
 
-@bp.post("/services/<code>/move/<direction>")
+@bp.post("/services/<code>/order")
 @auth
-def dynamic_service_move(code, direction):
+def dynamic_service_set_order(code):
     check()
-    if direction not in ("up", "down"):
-        abort(404)
-    with closing(db()) as conn:
-        ensure_catalog_order_schema(conn)
-        if not move_catalog_item(conn, "dynamic_services", code, direction):
-            flash("سرویس پیدا نشد یا در این جهت امکان جابه‌جایی ندارد.")
-        else:
-            flash("ترتیب نمایش سرویس حجمی ذخیره شد.")
+    try:
+        position=int(request.form.get("position",""))
+        with closing(db()) as conn:
+            ensure_catalog_order_schema(conn)
+            if not set_catalog_item_order(conn,"dynamic_services",code,position):
+                flash("سرویس حجمی پیدا نشد.")
+            else:
+                flash("شماره ترتیب نمایش سرویس حجمی ذخیره شد.")
+    except (TypeError,ValueError) as exc:
+        flash(str(exc) if str(exc).startswith("position must be") else "شماره ترتیب نامعتبر است.")
     return redirect("/services")
 
 
