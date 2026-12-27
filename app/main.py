@@ -18,7 +18,7 @@ from .representative_panel import list_representative_inbounds
 from .sales_automation import run_sales_reminder_cycle
 from .renewals import run_renewal_reminder_cycle
 from .quota_alerts import run_quota_alert_cycle
-from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number, volume_service_button_label
+from .order_labels import order_display_label, protocol_display_label, volume_display_label, persian_number, volume_service_button_label, plan_name_without_duration
 from .telegram_representatives import (representative_for_telegram, permission_enabled, dashboard as representative_dashboard, representative_orders, representative_order_receipt, representative_customers, representative_accounts, representative_finances, representative_performance, representative_prices, set_representative_markup, set_representative_price_rule, create_settlement_request, pending_settlements, review_settlement, link_representative_telegram, representative_list, submit_representative_application, review_representative_application, representative_application_plans, consume_representative_telegram_token)
 from .telegram_admin import (customer_search, customer_profile, customer_add_note, customer_add_tags, customer_remove_tag, promotions_list, promotion_create, promotion_toggle, support_list, support_detail, support_update, support_save_reply)
 from .telegram_finance import (finance_summary, finance_add_expense, finance_add_adjustment, reconciliation_list, reconciliation_update, reconciliation_receipt)
@@ -353,7 +353,7 @@ async def main():
      label=f"{protocol_display_label(p['protocol'])} | {max_label} | هر گیگ {persian_number(format(int(p['price']), ','))} تومان"
     else:
      volume=('نامحدود' if int(p['volume_gb'])==0 else f"{volume_display_label(p['volume_gb'])}")
-     label=f"{protocol_display_label(p['protocol'])} | {p['name']} | {volume} | {persian_number(p['months'])} ماه | {persian_number(format(int(p['price']), ','))} تومان"
+     label=f"{protocol_display_label(p['protocol'])} | {plan_name_without_duration(p['name'])} | {volume} | {persian_number(p['months'])} ماه | {persian_number(format(int(p['price']), ','))} تومان"
     rows.append([(label if p['pricing_mode']=='per_gb' else label[:64],f"repbuy:{p['id']}")])
    if not rows:
     return await c.message.answer('نماینده شما هنوز پلن اختصاصی فعالی تعریف نکرده است.')
