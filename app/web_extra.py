@@ -784,7 +784,7 @@ def dynamic_service_move(code, direction):
 
 @bp.post("/services/add")
 @auth
-def dynamic_service_add()
+def dynamic_service_add():
     check()
     import re
     try:
