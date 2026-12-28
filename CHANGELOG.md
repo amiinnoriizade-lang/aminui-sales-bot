@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.2.8 — 2026-12-29
+- Make the desktop manager and representative side navigation independently vertically scrollable without changing the existing mobile horizontal navigation.
+
 ## 2.2.7 — 2026-12-28
 - Revert only the representative volume-plan label changes from 2.2.6 and restore the previous Telegram display behavior.
 - Preserve all features and changes from earlier releases.
