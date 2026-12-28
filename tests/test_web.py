@@ -83,6 +83,11 @@ class TestWebAdmin(unittest.TestCase):
         self.assertIn(b'amin-sales-theme', response.data)
         self.assertIn(b':root[data-theme="light"]', response.data)
 
+    def test_desktop_sidebar_has_its_own_vertical_scroll_container(self):
+        from app.web import STYLE
+        self.assertIn(".side{position:sticky;top:0;height:100vh;box-sizing:border-box;overflow-y:auto", STYLE)
+        self.assertIn("@media(max-width:760px){.layout{grid-template-columns:1fr}.side{position:relative;height:auto", STYLE)
+
     def test_theme_toggle_is_also_available_on_login_page(self):
         client = self.app.test_client()
         response = client.get("/login")
