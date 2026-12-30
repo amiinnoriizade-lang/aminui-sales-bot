@@ -13,7 +13,7 @@ def ensure_customer_crm_schema(conn):
     for column, definition in (("first_name", "TEXT"), ("last_name", "TEXT"), ("last_seen", "TEXT")):
         if column not in user_columns:
             conn.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
-    conn.execute("UPDATE users SET last_seen=COALESCE(NULLIF(last_seen,''),first_seen,CURRENT_TIMESTAMP)")
+    # Do not infer historical activity from first_seen; unknown stays NULL.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen)")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS customer_notes(

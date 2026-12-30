@@ -12,7 +12,7 @@ async def ensure_user_analytics_schema(db):
     for name, definition in (("first_name", "TEXT"), ("last_name", "TEXT"), ("last_seen", "TEXT")):
         if name not in columns:
             await db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
-    await db.execute("UPDATE users SET last_seen=COALESCE(NULLIF(last_seen,''),first_seen,CURRENT_TIMESTAMP)")
+    # Historical last activity is unknowable; keep NULL until a real interaction is observed.
     await db.execute("CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen)")
 
 
