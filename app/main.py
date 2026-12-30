@@ -9,6 +9,7 @@ from aiogram.enums import ParseMode
 from html import escape
 from .config import load_config
 from .db import *
+from .user_analytics import UserActivityMiddleware, user_activity_stats
 from .traffic_topups import create_topup_order, topup_price_per_gb
 from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
@@ -45,6 +46,8 @@ async def main():
  rep_bot_map={entry[0]:entry[1] for entry in rep_bot_entries}
  bot=BotProxy(main_bot,cfg.database_path,rep_bot_map,cfg.admin_ids)
  dp.update.outer_middleware(BotContextMiddleware())
+ dp.message.outer_middleware(UserActivityMiddleware(cfg.database_path))
+ dp.callback_query.outer_middleware(UserActivityMiddleware(cfg.database_path))
  panel=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,cfg.dry_run)
  def admin(uid): return uid in cfg.admin_ids
  async def bot_permission(uid, permission):
@@ -1316,7 +1319,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('➕ قیمت افزایش حجم','admin:topupprice')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('➕ قیمت افزایش حجم','admin:topupprice')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('📈 آمار کاربران','admin:userstats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -1491,6 +1494,18 @@ async def main():
     await asyncio.to_thread(review_settlement,cfg.database_path,sid,parts[2]=='approve',str(c.from_user.id),'بررسی از ربات تلگرام')
     return await c.message.answer('درخواست تسویه بررسی شد.',reply_markup=kb([[('درخواست‌های دیگر','admin:settlements')],[('مدیریت ربات','admin:home')]]))
    except Exception as e: return await c.message.answer('خطا: '+escape(str(e)[:250]))
+  if action=='stats':
+   u,a,s,o=await stats(cfg.database_path)
+   return await c.message.answer(f"📊 <b>گزارش فروش</b>\nکل مشتریان: {u}\nاشتراک فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}",reply_markup=kb([[('👥 آمار کاربران','admin:userstats')],[('⬅️ بازگشت','admin:home')]]))
+  if action in ('users','userstats'):
+   activity=await user_activity_stats(cfg.database_path)
+   if action=='userstats':
+    return await c.message.answer(f"👥 <b>آمار کاربران</b>\nکل کاربران: {activity['total']}\nورودی امروز: {activity['new_today']}\nورودی ۷ روز اخیر: {activity['new_7d']}\nورودی ۳۰ روز اخیر: {activity['new_30d']}\nفعال در ۲۴ ساعت: {activity['active_24h']}\nفعال در ۳۰ روز: {activity['active_30d']}",reply_markup=kb([[('👤 فهرست کاربران','admin:users')],[('⬅️ بازگشت','admin:home')]]))
+   async with connect(cfg.database_path) as db:
+    rows=await (await db.execute("SELECT telegram_id,username,first_name,last_name,last_seen FROM users ORDER BY first_seen DESC LIMIT 30")).fetchall()
+   lines=[f"👥 <b>کاربران ثبت‌شده: {activity['total']}</b>",f"جدید امروز: {activity['new_today']} | ۷ روز: {activity['new_7d']} | ۳۰ روز: {activity['new_30d']}",f"فعال ۲۴ ساعت: {activity['active_24h']} | فعال ۳۰ روز: {activity['active_30d']}","","<b>آخرین کاربران</b>"]
+   lines.extend(f"<code>{r['telegram_id']}</code> | {escape(((r['first_name'] or '')+' '+(r['last_name'] or '')).strip() or '-')} | @{escape(r['username'] or '-')} | {escape(r['last_seen'] or '-')}" for r in rows)
+   return await c.message.answer('\n'.join(lines),reply_markup=kb([[('📊 آمار کاربران','admin:userstats')],[('⬅️ بازگشت','admin:home')]]))
   if action=='home': return await c.message.answer('⚙️ پنل مدیریت ربات',reply_markup=admin_home_kb())
   if action=='inbounds':
    try:
@@ -2848,7 +2863,8 @@ async def main():
    buttons=[[('➕ یادداشت داخلی','tgadmin:note:'+str(uid)),('🏷 افزودن برچسب','tgadmin:tags:'+str(uid))]]
    for tag in x['tags']: buttons.append([(f"حذف برچسب: {tag['name']}",f"tgadmin:tagremove:{uid}:{tag['id']}")])
    buttons.append([('⬅️ جست‌وجوی مشتری','tgadmin:crm')])
-   return await c.message.answer(f"👤 <b>پرونده مشتری</b>\nشناسه: <code>{uid}</code>\nنام کاربری: @{escape(u['username'] or '-')}\nسفارش: {len(x['orders'])} | اشتراک: {len(x['accounts'])}\nبرچسب‌ها: {escape(tags)}\n\n<b>سفارش‌های اخیر</b>\n{orders}\n\n<b>یادداشت‌های داخلی</b>\n{notes}",reply_markup=kb(buttons))
+   full_name=((u.get('first_name') or '')+' '+(u.get('last_name') or '')).strip() or '-'
+   return await c.message.answer(f"👤 <b>پرونده مشتری</b>\nشناسه: <code>{uid}</code>\nنام: {escape(full_name)}\nنام کاربری: @{escape(u['username'] or '-')}\nاولین ورود: {escape(u.get('first_seen') or '-')}\nآخرین فعالیت: {escape(u.get('last_seen') or '-')}\nسفارش: {len(x['orders'])} | اشتراک: {len(x['accounts'])}\nبرچسب‌ها: {escape(tags)}\n\n<b>سفارش‌های اخیر</b>\n{orders}\n\n<b>یادداشت‌های داخلی</b>\n{notes}",reply_markup=kb(buttons))
   if action.startswith('note:') or action.startswith('tags:'):
    try: uid=int(action.split(':',1)[1])
    except ValueError: return await c.message.answer('شناسه مشتری نامعتبر است.')
@@ -2924,7 +2940,7 @@ async def main():
   items=await asyncio.to_thread(customer_search,cfg.database_path,query,10)
   await state.clear()
   buttons=[]
-  for x in items: buttons.append([(f"{x['telegram_id']} | @{x['username'] or '-'} | {x['order_count']} سفارش",f"tgadmin:customer:{x['telegram_id']}")])
+  for x in items: buttons.append([(f"{x['telegram_id']} | {((x.get('first_name') or '')+' '+(x.get('last_name') or '')).strip() or '-'} | @{x['username'] or '-'}",f"tgadmin:customer:{x['telegram_id']}")])
   buttons.append([('جست‌وجوی دوباره','tgadmin:crm')])
   return await m.answer('مشتری‌های پیدا‌شده:' if items else 'مشتری‌ای پیدا نشد.',reply_markup=kb(buttons))
 
@@ -3265,7 +3281,8 @@ async def main():
  @dp.message(Command('stats'))
  async def admin_stats(m:Message):
   if not admin(m.from_user.id): return
-  u,a,s,o=await stats(cfg.database_path); await m.answer(f'کاربران: {u}\nحساب فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}')
+  u,a,s,o=await stats(cfg.database_path); activity=await user_activity_stats(cfg.database_path)
+  await m.answer(f'👥 آمار کاربران\nکل کاربران: {activity["total"]}\nورودی امروز: {activity["new_today"]}\nورودی ۷ روز اخیر: {activity["new_7d"]}\nورودی ۳۰ روز اخیر: {activity["new_30d"]}\nفعال در ۲۴ ساعت: {activity["active_24h"]}\nفعال در ۳۰ روز: {activity["active_30d"]}\n\nاشتراک فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}')
  @dp.message(Command('plans'))
  async def admin_plans(m:Message):
   if not admin(m.from_user.id): return
@@ -3311,8 +3328,8 @@ async def main():
  @dp.message(Command('users'))
  async def admin_users(m:Message):
   if not admin(m.from_user.id): return
-  async with connect(cfg.database_path) as db: rows=await (await db.execute('SELECT telegram_id,username,first_seen FROM users ORDER BY first_seen DESC LIMIT 50')).fetchall()
-  await m.answer('\n'.join(f"{r['telegram_id']} @{r['username'] or '-'}" for r in rows) or 'کاربری ثبت نشده')
+  async with connect(cfg.database_path) as db: rows=await (await db.execute('SELECT telegram_id,username,first_name,last_name,first_seen,last_seen FROM users ORDER BY first_seen DESC LIMIT 50')).fetchall()
+  await m.answer('\n'.join(f"{r['telegram_id']} | {((r['first_name'] or '')+' '+(r['last_name'] or '')).strip() or '-'} | @{r['username'] or '-'} | آخرین فعالیت: {r['last_seen'] or '-'}" for r in rows) or 'کاربری ثبت نشده')
  @dp.message(Command('backup'))
  async def admin_backup(m:Message):
   if not admin(m.from_user.id): return

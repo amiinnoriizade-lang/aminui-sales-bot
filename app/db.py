@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import aiosqlite, json
 SCHEMA='''
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER);
+CREATE TABLE IF NOT EXISTS users(telegram_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, last_name TEXT, first_seen TEXT DEFAULT CURRENT_TIMESTAMP, last_seen TEXT, representative_id INTEGER);
 CREATE TABLE IF NOT EXISTS plans(code TEXT PRIMARY KEY, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL DEFAULT 0, volume_gb INTEGER NOT NULL CHECK(volume_gb>=0), months INTEGER NOT NULL CHECK(months>=1), price INTEGER NOT NULL CHECK(price>=0), enabled INTEGER NOT NULL DEFAULT 1, transport TEXT NOT NULL DEFAULT 'udp', description TEXT NOT NULL DEFAULT '', show_description INTEGER NOT NULL DEFAULT 1 CHECK(show_description IN (0,1)), catalog_owner_representative_id INTEGER, sort_order INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, plan_code TEXT NOT NULL, username TEXT NOT NULL, protocol TEXT NOT NULL, inbound_id INTEGER NOT NULL, volume_gb INTEGER NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, base_amount INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'awaiting_receipt', receipt_file_id TEXT, panel_client_id TEXT, error TEXT, renewal_account_id INTEGER, transport TEXT NOT NULL DEFAULT 'udp', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, representative_id INTEGER, paid_at TEXT, representative_plan_id INTEGER);
 CREATE TABLE IF NOT EXISTS sales_automation_jobs(
@@ -188,6 +188,8 @@ async def init_db(path,plans,inbounds=None):
  Path(path).parent.mkdir(parents=True,exist_ok=True)
  async with connect(path) as db:
   await db.executescript(SCHEMA)
+  from .user_analytics import ensure_user_analytics_schema
+  await ensure_user_analytics_schema(db)
   # Add independent manual display order to each sales catalog.
   for table in ('plans','dynamic_services','representative_plans'):
    cols={r['name'] for r in await (await db.execute('PRAGMA table_info('+table+')')).fetchall()}
@@ -505,7 +507,7 @@ async def init_db(path,plans,inbounds=None):
   await db.commit()
 async def save_user(path,user,referral_code=None,customer_referral_code=None):
  async with connect(path) as db:
-  await db.execute('INSERT INTO users(telegram_id,username) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username',(user.id,user.username))
+  await db.execute('''INSERT INTO users(telegram_id,username,first_name,last_name,first_seen,last_seen) VALUES(?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,last_seen=CURRENT_TIMESTAMP''',(user.id,user.username,getattr(user,'first_name',None),getattr(user,'last_name',None)))
   # First valid referral is immutable; only an explicit admin transfer may change it.
   if referral_code:
    await db.execute("""UPDATE users SET representative_id=(

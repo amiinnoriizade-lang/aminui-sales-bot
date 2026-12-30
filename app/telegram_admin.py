@@ -76,15 +76,16 @@ def customer_search(path: str, query: str, limit: int = 10):
         return []
     with closing(_db(path)) as conn:
         rows = conn.execute(
-            """SELECT u.telegram_id,u.username,u.first_seen,
+            """SELECT u.telegram_id,u.username,u.first_name,u.last_name,u.first_seen,u.last_seen,
             (SELECT COUNT(*) FROM orders o WHERE o.telegram_id=u.telegram_id) order_count,
             (SELECT COUNT(*) FROM accounts a WHERE a.telegram_id=u.telegram_id) account_count,
             (SELECT COALESCE(SUM(amount),0) FROM orders o
              WHERE o.telegram_id=u.telegram_id AND o.status='paid') paid_total
             FROM users u WHERE CAST(u.telegram_id AS TEXT) LIKE ?
-            OR COALESCE(u.username,'') LIKE ?
+            OR COALESCE(u.username,'') LIKE ? OR COALESCE(u.first_name,'') LIKE ?
+            OR COALESCE(u.last_name,'') LIKE ?
             ORDER BY u.first_seen DESC LIMIT ?""",
-            (f"%{query}%", f"%{query}%", max(1, min(int(limit), 20))),
+            (f"%{query}%", f"%{query}%", f"%{query}%", f"%{query}%", max(1, min(int(limit), 20))),
         ).fetchall()
         return [dict(row) for row in rows]
 
