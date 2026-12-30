@@ -75,6 +75,7 @@ def render_customers():
         ensure_customer_crm_schema(conn)
         tags = conn.execute("SELECT id,name FROM customer_tags ORDER BY name").fetchall()
         activity = conn.execute("""SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN date(first_seen)=date('now') THEN 1 ELSE 0 END),0) new_today, COALESCE(SUM(CASE WHEN datetime(first_seen)>=datetime('now','-6 days') THEN 1 ELSE 0 END),0) new_7d, COALESCE(SUM(CASE WHEN datetime(first_seen)>=datetime('now','-29 days') THEN 1 ELSE 0 END),0) new_30d, COALESCE(SUM(CASE WHEN datetime(last_seen)>=datetime('now','-1 day') THEN 1 ELSE 0 END),0) active_24h, COALESCE(SUM(CASE WHEN datetime(last_seen)>=datetime('now','-30 days') THEN 1 ELSE 0 END),0) active_30d FROM users""").fetchone()
+        daily_rows = conn.execute("""SELECT date(first_seen) day,COUNT(*) count FROM users WHERE datetime(first_seen)>=datetime('now','-29 days') GROUP BY date(first_seen) ORDER BY day""").fetchall()
         sql = """
             SELECT u.telegram_id,u.username,u.first_name,u.last_name,u.first_seen,u.last_seen,
                    COALESCE(a.account_count,0) AS account_count,
@@ -110,6 +111,13 @@ def render_customers():
             GROUP BY ta.telegram_id
         """).fetchall():
             tag_map[int(row["telegram_id"])] = row["names"] or ""
+    max_daily = max((int(row["count"] or 0) for row in daily_rows), default=1) or 1
+    chart_html = '<section class="glass panel"><h3>روند ورودی کاربران · ۳۰ روز اخیر</h3><div style="display:flex;align-items:flex-end;gap:4px;height:116px;padding:12px 0 0">'
+    for day in daily_rows:
+        count = int(day["count"] or 0)
+        height = max(4, round(count * 100 / max_daily))
+        chart_html += f'<div title="{escape(str(day["day"]))}: {count}" style="flex:1;min-width:3px;height:{height}px;border-radius:5px 5px 0 0;background:linear-gradient(180deg,#43d9e8,#a879ff)"></div>'
+    chart_html += '</div></section>'
     options = '<option value="">همه برچسب‌ها</option>'
     options += "".join(
         f'<option value="{tag["id"]}" {"selected" if tag_id == tag["id"] else ""}>{escape(tag["name"])}</option>'
@@ -117,9 +125,10 @@ def render_customers():
     )
     body = (
         '<section class="grid">' + ''.join(f'<article class="glass stat"><small>{label}</small><strong>{int(activity[key] or 0):,}</strong></article>' for label,key in (("کل کاربران","total"),("ورودی امروز","new_today"),("ورودی ۷ روز","new_7d"),("ورودی ۳۰ روز","new_30d"),("فعال ۲۴ ساعت","active_24h"),("فعال ۳۰ روز","active_30d"))) + '</section>'
-        '<section class="glass panel"><h3>جست‌وجو و فیلتر مشتریان</h3>'
+        + chart_html
+        + '<section class="glass panel"><h3>جست‌وجو و فیلتر مشتریان</h3>'
         '<form method="get" action="/customers" class="form-grid">'
-        f'<div><label>نام کاربری یا شناسه تلگرام</label><input class="field" name="q" value="{escape(query, quote=True)}" maxlength="100"></div>'
+        f'<div><label>نام، نام کاربری یا شناسه تلگرام</label><input class="field" name="q" value="{escape(query, quote=True)}" maxlength="100"></div>'
         f'<div><label>برچسب</label><select class="field" name="tag">{options}</select></div>'
         '<div><button class="btn">جست‌وجو</button> <a class="pill" href="/customers">پاک‌کردن فیلتر</a></div>'
         '</form></section>'

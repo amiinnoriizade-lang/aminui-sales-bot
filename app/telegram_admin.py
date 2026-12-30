@@ -82,9 +82,10 @@ def customer_search(path: str, query: str, limit: int = 10):
             (SELECT COALESCE(SUM(amount),0) FROM orders o
              WHERE o.telegram_id=u.telegram_id AND o.status='paid') paid_total
             FROM users u WHERE CAST(u.telegram_id AS TEXT) LIKE ?
-            OR COALESCE(u.username,'') LIKE ?
+            OR COALESCE(u.username,'') LIKE ? OR COALESCE(u.first_name,'') LIKE ?
+            OR COALESCE(u.last_name,'') LIKE ?
             ORDER BY u.first_seen DESC LIMIT ?""",
-            (f"%{query}%", f"%{query}%", max(1, min(int(limit), 20))),
+            (f"%{query}%", f"%{query}%", f"%{query}%", f"%{query}%", max(1, min(int(limit), 20))),
         ).fetchall()
         return [dict(row) for row in rows]
 
