@@ -1319,7 +1319,7 @@ async def main():
  # Graphical admin panel
  def admin_home_kb():
   return kb([[('🧩 مدیریت سرویس‌ها','admin:services'),('📦 مدیریت پلن‌های ثابت','admin:plans')],
-  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('➕ قیمت افزایش حجم','admin:topupprice')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
+  [('🌐 مشاهده Inboundهای پنل','admin:inbounds'),('🧪 Inbound اکانت تست','admin:trialinbound')],[('💬 متن خوش‌آمدگویی','admin:welcome')],[('➕ قیمت افزایش حجم','admin:topupprice')],[('🎨 شخصی‌سازی برند','admin:branding')],[('💳 تنظیمات پرداخت','admin:payment')],[('📋 سفارش‌های در انتظار','admin:orders'),('👥 کاربران','admin:users')],[('🧾 مدیریت حساب‌های VPN','admin:accounts')],[('📊 گزارش فروش','admin:stats'),('📈 آمار کاربران','admin:userstats'),('💾 پشتیبان دیتابیس','admin:backup')],[('📢 پیام همگانی','admin:broadcast')],[('🏢 مدیریت نمایندگان','admin:representatives')],[('📑 پلن‌های قرارداد نمایندگی','admin:repcontracts')],[('💸 درخواست‌های تسویه','admin:settlements')],[('👨‍💻 اپراتورها','admin:staff')],[('👤 CRM مشتریان','tgadmin:crm'),('🎟 تخفیف‌ها','tgadmin:promotions')],[('🎧 تیکت‌های پشتیبانی','tgadmin:support:open')],[('📊 گزارش‌های مالی','tgfinance:reports'),('💰 حسابداری','tgfinance:home')],[('🖥 وضعیت سیستم','tgops:health')],[('🔁 تمدید هوشمند','tgops:renewals'),('🤖 اتوماسیون فروش','tgops:automation')]])
  @dp.callback_query(F.data.startswith('admin:'))
  async def admin_menu(c:CallbackQuery,state):
   if not admin(c.from_user.id): return await c.answer('دسترسی ندارید.',show_alert=True)
@@ -1494,15 +1494,18 @@ async def main():
     await asyncio.to_thread(review_settlement,cfg.database_path,sid,parts[2]=='approve',str(c.from_user.id),'بررسی از ربات تلگرام')
     return await c.message.answer('درخواست تسویه بررسی شد.',reply_markup=kb([[('درخواست‌های دیگر','admin:settlements')],[('مدیریت ربات','admin:home')]]))
    except Exception as e: return await c.message.answer('خطا: '+escape(str(e)[:250]))
-  if action in ('users','stats'):
+  if action=='stats':
+   u,a,s,o=await stats(cfg.database_path)
+   return await c.message.answer(f"📊 <b>گزارش فروش</b>\nکل مشتریان: {u}\nاشتراک فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}",reply_markup=kb([[('👥 آمار کاربران','admin:userstats')],[('⬅️ بازگشت','admin:home')]]))
+  if action in ('users','userstats'):
    activity=await user_activity_stats(cfg.database_path)
-   if action=='stats':
+   if action=='userstats':
     return await c.message.answer(f"👥 <b>آمار کاربران</b>\nکل کاربران: {activity['total']}\nورودی امروز: {activity['new_today']}\nورودی ۷ روز اخیر: {activity['new_7d']}\nورودی ۳۰ روز اخیر: {activity['new_30d']}\nفعال در ۲۴ ساعت: {activity['active_24h']}\nفعال در ۳۰ روز: {activity['active_30d']}",reply_markup=kb([[('👤 فهرست کاربران','admin:users')],[('⬅️ بازگشت','admin:home')]]))
    async with connect(cfg.database_path) as db:
     rows=await (await db.execute("SELECT telegram_id,username,first_name,last_name,last_seen FROM users ORDER BY first_seen DESC LIMIT 30")).fetchall()
    lines=[f"👥 <b>کاربران ثبت‌شده: {activity['total']}</b>",f"جدید امروز: {activity['new_today']} | ۷ روز: {activity['new_7d']} | ۳۰ روز: {activity['new_30d']}",f"فعال ۲۴ ساعت: {activity['active_24h']} | فعال ۳۰ روز: {activity['active_30d']}","","<b>آخرین کاربران</b>"]
    lines.extend(f"<code>{r['telegram_id']}</code> | {escape(((r['first_name'] or '')+' '+(r['last_name'] or '')).strip() or '-')} | @{escape(r['username'] or '-')} | {escape(r['last_seen'] or '-')}" for r in rows)
-   return await c.message.answer('\n'.join(lines),reply_markup=kb([[('📊 آمار کاربران','admin:stats')],[('⬅️ بازگشت','admin:home')]]))
+   return await c.message.answer('\n'.join(lines),reply_markup=kb([[('📊 آمار کاربران','admin:userstats')],[('⬅️ بازگشت','admin:home')]]))
   if action=='home': return await c.message.answer('⚙️ پنل مدیریت ربات',reply_markup=admin_home_kb())
   if action=='inbounds':
    try:

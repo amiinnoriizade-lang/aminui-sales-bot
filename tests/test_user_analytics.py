@@ -24,6 +24,8 @@ class TestUserAnalytics(unittest.TestCase):
                     db.row_factory = aiosqlite.Row
                     await ensure_user_analytics_schema(db)
                     await db.commit()
+                    before = await (await db.execute("SELECT last_seen FROM users WHERE telegram_id=101")).fetchone()
+                    self.assertIsNone(before["last_seen"])
                 await record_user_activity(path, SimpleNamespace(id=101, username="updated_name", first_name="Amin", last_name="N"))
                 await record_user_activity(path, SimpleNamespace(id=202, username=None, first_name="New", last_name=""))
                 stats = await user_activity_stats(path)
