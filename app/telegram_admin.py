@@ -76,7 +76,7 @@ def customer_search(path: str, query: str, limit: int = 10):
         return []
     with closing(_db(path)) as conn:
         rows = conn.execute(
-            """SELECT u.telegram_id,u.username,u.first_seen,
+            """SELECT u.telegram_id,u.username,u.first_name,u.last_name,u.first_seen,u.last_seen,
             (SELECT COUNT(*) FROM orders o WHERE o.telegram_id=u.telegram_id) order_count,
             (SELECT COUNT(*) FROM accounts a WHERE a.telegram_id=u.telegram_id) account_count,
             (SELECT COALESCE(SUM(amount),0) FROM orders o

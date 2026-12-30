@@ -9,6 +9,7 @@ from aiogram.enums import ParseMode
 from html import escape
 from .config import load_config
 from .db import *
+from .user_analytics import UserActivityMiddleware, user_activity_stats
 from .traffic_topups import create_topup_order, topup_price_per_gb
 from .vpnui import VPNUIClient,VPNUIError
 from .security import SecretBox,valid_username
@@ -45,6 +46,8 @@ async def main():
  rep_bot_map={entry[0]:entry[1] for entry in rep_bot_entries}
  bot=BotProxy(main_bot,cfg.database_path,rep_bot_map,cfg.admin_ids)
  dp.update.outer_middleware(BotContextMiddleware())
+ dp.message.outer_middleware(UserActivityMiddleware(cfg.database_path))
+ dp.callback_query.outer_middleware(UserActivityMiddleware(cfg.database_path))
  panel=VPNUIClient(cfg.panel_base_url,cfg.panel_username,cfg.panel_password,cfg.verify_tls,cfg.dry_run)
  def admin(uid): return uid in cfg.admin_ids
  async def bot_permission(uid, permission):
@@ -1491,6 +1494,15 @@ async def main():
     await asyncio.to_thread(review_settlement,cfg.database_path,sid,parts[2]=='approve',str(c.from_user.id),'بررسی از ربات تلگرام')
     return await c.message.answer('درخواست تسویه بررسی شد.',reply_markup=kb([[('درخواست‌های دیگر','admin:settlements')],[('مدیریت ربات','admin:home')]]))
    except Exception as e: return await c.message.answer('خطا: '+escape(str(e)[:250]))
+  if action in ('users','stats'):
+   activity=await user_activity_stats(cfg.database_path)
+   if action=='stats':
+    return await c.message.answer(f"👥 <b>آمار کاربران</b>\nکل کاربران: {activity['total']}\nورودی امروز: {activity['new_today']}\nورودی ۷ روز اخیر: {activity['new_7d']}\nورودی ۳۰ روز اخیر: {activity['new_30d']}\nفعال در ۲۴ ساعت: {activity['active_24h']}\nفعال در ۳۰ روز: {activity['active_30d']}",reply_markup=kb([[('👤 فهرست کاربران','admin:users')],[('⬅️ بازگشت','admin:home')]]))
+   async with connect(cfg.database_path) as db:
+    rows=await (await db.execute("SELECT telegram_id,username,first_name,last_name,last_seen FROM users ORDER BY first_seen DESC LIMIT 30")).fetchall()
+   lines=[f"👥 <b>کاربران ثبت‌شده: {activity['total']}</b>",f"جدید امروز: {activity['new_today']} | ۷ روز: {activity['new_7d']} | ۳۰ روز: {activity['new_30d']}",f"فعال ۲۴ ساعت: {activity['active_24h']} | فعال ۳۰ روز: {activity['active_30d']}","","<b>آخرین کاربران</b>"]
+   lines.extend(f"<code>{r['telegram_id']}</code> | {escape(((r['first_name'] or '')+' '+(r['last_name'] or '')).strip() or '-')} | @{escape(r['username'] or '-')} | {escape(r['last_seen'] or '-')}" for r in rows)
+   return await c.message.answer('\n'.join(lines),reply_markup=kb([[('📊 آمار کاربران','admin:stats')],[('⬅️ بازگشت','admin:home')]]))
   if action=='home': return await c.message.answer('⚙️ پنل مدیریت ربات',reply_markup=admin_home_kb())
   if action=='inbounds':
    try:
@@ -3265,7 +3277,8 @@ async def main():
  @dp.message(Command('stats'))
  async def admin_stats(m:Message):
   if not admin(m.from_user.id): return
-  u,a,s,o=await stats(cfg.database_path); await m.answer(f'کاربران: {u}\nحساب فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}')
+  u,a,s,o=await stats(cfg.database_path); activity=await user_activity_stats(cfg.database_path)
+  await m.answer(f'👥 آمار کاربران\nکل کاربران: {activity["total"]}\nورودی امروز: {activity["new_today"]}\nورودی ۷ روز اخیر: {activity["new_7d"]}\nورودی ۳۰ روز اخیر: {activity["new_30d"]}\nفعال در ۲۴ ساعت: {activity["active_24h"]}\nفعال در ۳۰ روز: {activity["active_30d"]}\n\nاشتراک فعال: {a}\nفروش تأییدشده: {s:,} تومان\nکل سفارش‌ها: {o}')
  @dp.message(Command('plans'))
  async def admin_plans(m:Message):
   if not admin(m.from_user.id): return
@@ -3311,8 +3324,8 @@ async def main():
  @dp.message(Command('users'))
  async def admin_users(m:Message):
   if not admin(m.from_user.id): return
-  async with connect(cfg.database_path) as db: rows=await (await db.execute('SELECT telegram_id,username,first_seen FROM users ORDER BY first_seen DESC LIMIT 50')).fetchall()
-  await m.answer('\n'.join(f"{r['telegram_id']} @{r['username'] or '-'}" for r in rows) or 'کاربری ثبت نشده')
+  async with connect(cfg.database_path) as db: rows=await (await db.execute('SELECT telegram_id,username,first_name,last_name,first_seen,last_seen FROM users ORDER BY first_seen DESC LIMIT 50')).fetchall()
+  await m.answer('\n'.join(f"{r['telegram_id']} | {((r['first_name'] or '')+' '+(r['last_name'] or '')).strip() or '-'} | @{r['username'] or '-'} | آخرین فعالیت: {r['last_seen'] or '-'}" for r in rows) or 'کاربری ثبت نشده')
  @dp.message(Command('backup'))
  async def admin_backup(m:Message):
   if not admin(m.from_user.id): return

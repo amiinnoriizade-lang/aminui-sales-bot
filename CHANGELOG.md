@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.9 — 2026-12-30
+- Persist Telegram ID, username, first and last name for every user interaction.
+- Record first entry and last activity through a safe, additive SQLite migration that preserves existing customer records.
+- Show daily, weekly and monthly acquisition counts plus 24-hour and 30-day active-user counts in the web CRM and Telegram admin menu.
+- Extend customer search, profiles and the Telegram user directory with identity and last-activity details.
+
+
 ## 2.2.8 — 2026-12-29
 - Make the desktop manager and representative side navigation independently vertically scrollable without changing the existing mobile horizontal navigation.
 
