@@ -2860,7 +2860,8 @@ async def main():
    buttons=[[('➕ یادداشت داخلی','tgadmin:note:'+str(uid)),('🏷 افزودن برچسب','tgadmin:tags:'+str(uid))]]
    for tag in x['tags']: buttons.append([(f"حذف برچسب: {tag['name']}",f"tgadmin:tagremove:{uid}:{tag['id']}")])
    buttons.append([('⬅️ جست‌وجوی مشتری','tgadmin:crm')])
-   return await c.message.answer(f"👤 <b>پرونده مشتری</b>\nشناسه: <code>{uid}</code>\nنام کاربری: @{escape(u['username'] or '-')}\nسفارش: {len(x['orders'])} | اشتراک: {len(x['accounts'])}\nبرچسب‌ها: {escape(tags)}\n\n<b>سفارش‌های اخیر</b>\n{orders}\n\n<b>یادداشت‌های داخلی</b>\n{notes}",reply_markup=kb(buttons))
+   full_name=((u.get('first_name') or '')+' '+(u.get('last_name') or '')).strip() or '-'
+   return await c.message.answer(f"👤 <b>پرونده مشتری</b>\nشناسه: <code>{uid}</code>\nنام: {escape(full_name)}\nنام کاربری: @{escape(u['username'] or '-')}\nاولین ورود: {escape(u.get('first_seen') or '-')}\nآخرین فعالیت: {escape(u.get('last_seen') or '-')}\nسفارش: {len(x['orders'])} | اشتراک: {len(x['accounts'])}\nبرچسب‌ها: {escape(tags)}\n\n<b>سفارش‌های اخیر</b>\n{orders}\n\n<b>یادداشت‌های داخلی</b>\n{notes}",reply_markup=kb(buttons))
   if action.startswith('note:') or action.startswith('tags:'):
    try: uid=int(action.split(':',1)[1])
    except ValueError: return await c.message.answer('شناسه مشتری نامعتبر است.')
@@ -2936,7 +2937,7 @@ async def main():
   items=await asyncio.to_thread(customer_search,cfg.database_path,query,10)
   await state.clear()
   buttons=[]
-  for x in items: buttons.append([(f"{x['telegram_id']} | @{x['username'] or '-'} | {x['order_count']} سفارش",f"tgadmin:customer:{x['telegram_id']}")])
+  for x in items: buttons.append([(f"{x['telegram_id']} | {((x.get('first_name') or '')+' '+(x.get('last_name') or '')).strip() or '-'} | @{x['username'] or '-'}",f"tgadmin:customer:{x['telegram_id']}")])
   buttons.append([('جست‌وجوی دوباره','tgadmin:crm')])
   return await m.answer('مشتری‌های پیدا‌شده:' if items else 'مشتری‌ای پیدا نشد.',reply_markup=kb(buttons))
 
