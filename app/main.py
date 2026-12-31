@@ -915,7 +915,7 @@ async def main():
   for a in rows:
    cred=box.dec(a['credential_enc']); exp='بدون انقضا' if not a['expiry_ms'] else __import__('datetime').datetime.fromtimestamp(a['expiry_ms']/1000).strftime('%Y-%m-%d %H:%M')
    usage='\nمصرف: نامشخص'
-   topup_eligible=False
+   topup_eligible=(a['status']=='active' and int(a['volume_gb'] or 0)>0 and int(a['expiry_ms'] or 0)>int(__import__('time').time()*1000))
    try:
     if a['representative_id'] is not None:
      from .representative_panel import panel_for_representative
@@ -928,7 +928,6 @@ async def main():
      up=int(tr.get('up') or 0); down=int(tr.get('down') or 0)
      used=up+down
      usage=f"\nمصرف: {used/1024**3:.2f} GB"
-     topup_eligible=(int(a['volume_gb'] or 0)>0 and int(a['expiry_ms'] or 0)>int(__import__('time').time()*1000) and used>=int(a['volume_gb'])*1024**3)
      if a['volume_gb']:
       left=max(0,int(a['volume_gb'])*1024**3-used)
       usage+=f" از {volume_display_label(a['volume_gb'])} | باقی‌مانده: {left/1024**3:.2f} GB"
@@ -1017,15 +1016,8 @@ async def main():
    else:
     from .multi_vpnui import panel_client
     account_panel=panel_client(cfg,panel_id=account['panel_id'])
-   try:
-    traffic=await account_panel.get_client_traffic(account['panel_identity'])
-    used=int(traffic.get('up') or 0)+int(traffic.get('down') or 0)
-   finally:
-    await account_panel.close()
-   quota=int(account['volume_gb'])*1024**3
-   if used<quota:
-    remaining=(quota-used)/1024**3
-    return await c.message.answer(f'حجم این اکانت هنوز تمام نشده است؛ حدود {remaining:.2f} گیگابایت باقی مانده. افزایش حجم فقط پس از اتمام حجم و در زمان باقی‌مانده اعتبار ممکن است.')
+   # Top-ups are available at any time while a finite-quota account is active
+   # and unexpired; traffic lookup is only needed for display, not eligibility.
    price=await topup_price_per_gb(cfg.database_path,account['representative_id'])
    await state.update_data(topup_account_id=aid)
    await state.set_state(Flow.topup_gb)
@@ -1050,18 +1042,6 @@ async def main():
    if not pre: raise ValueError('اکانت فعال متعلق به شما پیدا نشد.')
    if int(pre['volume_gb'] or 0)<=0: raise ValueError('افزایش حجم فقط برای اکانت‌های حجمی امکان‌پذیر است.')
    if int(pre['expiry_ms'] or 0)<=int(__import__('time').time()*1000): raise ValueError('مهلت اکانت به پایان رسیده است؛ ابتدا باید تمدید شود.')
-   if pre['representative_id'] is not None:
-    from .representative_panel import panel_for_representative
-    account_panel=panel_for_representative(cfg,int(pre['representative_id']))
-   else:
-    from .multi_vpnui import panel_client
-    account_panel=panel_client(cfg,panel_id=pre['panel_id'])
-   try:
-    traffic=await account_panel.get_client_traffic(pre['panel_identity'])
-    used=int(traffic.get('up') or 0)+int(traffic.get('down') or 0)
-   finally:
-    await account_panel.close()
-   if used<int(pre['volume_gb'])*1024**3: raise ValueError('حجم اکانت هنوز تمام نشده است؛ فقط پس از اتمام حجم می‌توانید حجم اضافه بخرید.')
    if pre['representative_id'] is None:
     card_check=await get_setting(cfg.database_path,'card_number',cfg.card_number)
     holder_check=await get_setting(cfg.database_path,'cardholder_name',cfg.cardholder_name)

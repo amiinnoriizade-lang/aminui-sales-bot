@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.10 — 2026-12-31
+- Allow customers to purchase traffic top-ups for any active, unexpired, finite-quota account before the existing quota is exhausted.
+- Remove redundant live-traffic checks from top-up eligibility and order submission; keep unlimited and expired accounts ineligible.
+- Preserve the existing top-up behavior: add quota only after payment approval without changing expiry or consumed traffic.
+
 ## 2.2.9 — 2026-12-30
 - Persist Telegram ID, username, first and last name for every user interaction.
 - Record first entry and last activity through a safe, additive SQLite migration that preserves existing customer records.

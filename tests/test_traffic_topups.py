@@ -88,6 +88,21 @@ class TestTrafficTopups(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((account["volume_gb"], account["expiry_ms"]), (14, 1800000000000))
         self.assertEqual((order["status"], order["order_type"]), ("paid", "topup"))
 
+    async def test_topup_order_is_allowed_before_existing_quota_is_exhausted(self):
+        await self.seed_account()
+        order_id, quote = await create_topup_order(self.path, 100, 1, 2)
+        self.assertEqual(quote["gigabytes"], 2)
+        self.assertEqual(quote["amount"], 3000)
+        async with connect(self.path) as db:
+            order = await (await db.execute(
+                "SELECT order_type,topup_gb,renewal_account_id FROM orders WHERE id=?",
+                (order_id,),
+            )).fetchone()
+        self.assertEqual(
+            (order["order_type"], order["topup_gb"], order["renewal_account_id"]),
+            ("topup", 2, 1),
+        )
+
     async def test_missing_manager_price_is_rejected(self):
         await self.seed_account()
         async with connect(self.path) as db:
